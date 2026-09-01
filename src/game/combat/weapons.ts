@@ -1,0 +1,116 @@
+/**
+ * A small static table of SRD weapon stats for the weapons that show up in starting equipment,
+ * plus a resolver that picks a Character's primary weapon from their inventory. Kept static (not
+ * an async SRD fetch) so attack resolution stays synchronous.
+ *
+ * @module game/combat/weapons
+ */
+
+import type { Ability, Character } from '../../engine/character';
+
+export interface WeaponStats {
+  name: string;
+  /** One-handed damage notation without the ability modifier (added by the engine). */
+  dice: string;
+  type: string;
+  finesse?: boolean;
+  ranged?: boolean;
+  /** Two-handed damage notation, if the weapon has the Versatile property. */
+  versatile?: string;
+  /** Rough martial/simple tier, for the auto-picker's preference order. */
+  martial?: boolean;
+}
+
+const W = (
+  name: string,
+  dice: string,
+  type: string,
+  extra: Partial<WeaponStats> = {},
+): [string, WeaponStats] => [name.toLowerCase(), { name, dice, type, ...extra }];
+
+export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
+  // Simple melee
+  W('Club', '1d4', 'bludgeoning'),
+  W('Dagger', '1d4', 'piercing', { finesse: true }),
+  W('Greatclub', '1d8', 'bludgeoning'),
+  W('Handaxe', '1d6', 'slashing'),
+  W('Javelin', '1d6', 'piercing'),
+  W('Light Hammer', '1d4', 'bludgeoning'),
+  W('Mace', '1d6', 'bludgeoning'),
+  W('Quarterstaff', '1d6', 'bludgeoning', { versatile: '1d8' }),
+  W('Sickle', '1d4', 'slashing'),
+  W('Spear', '1d6', 'piercing', { versatile: '1d8' }),
+  // Simple ranged
+  W('Light Crossbow', '1d8', 'piercing', { ranged: true }),
+  W('Dart', '1d4', 'piercing', { finesse: true, ranged: true }),
+  W('Shortbow', '1d6', 'piercing', { ranged: true }),
+  W('Sling', '1d4', 'bludgeoning', { ranged: true }),
+  // Martial melee
+  W('Battleaxe', '1d8', 'slashing', { versatile: '1d10', martial: true }),
+  W('Flail', '1d8', 'bludgeoning', { martial: true }),
+  W('Glaive', '1d10', 'slashing', { martial: true }),
+  W('Greataxe', '1d12', 'slashing', { martial: true }),
+  W('Greatsword', '2d6', 'slashing', { martial: true }),
+  W('Halberd', '1d10', 'slashing', { martial: true }),
+  W('Longsword', '1d8', 'slashing', { versatile: '1d10', martial: true }),
+  W('Maul', '2d6', 'bludgeoning', { martial: true }),
+  W('Morningstar', '1d8', 'piercing', { martial: true }),
+  W('Rapier', '1d8', 'piercing', { finesse: true, martial: true }),
+  W('Scimitar', '1d6', 'slashing', { finesse: true, martial: true }),
+  W('Shortsword', '1d6', 'piercing', { finesse: true, martial: true }),
+  W('Trident', '1d6', 'piercing', { versatile: '1d8', martial: true }),
+  W('War Pick', '1d8', 'piercing', { martial: true }),
+  W('Warhammer', '1d8', 'bludgeoning', { versatile: '1d10', martial: true }),
+  W('Whip', '1d4', 'slashing', { finesse: true, martial: true }),
+  // Martial ranged
+  W('Hand Crossbow', '1d6', 'piercing', { ranged: true, martial: true }),
+  W('Heavy Crossbow', '1d10', 'piercing', { ranged: true, martial: true }),
+  W('Longbow', '1d8', 'piercing', { ranged: true, martial: true }),
+]);
+
+/**
+ * Unarmed strike fallback. 5e's unarmed strike is a flat 1 + STR mod; `1d2` (avg 1.5) is a close
+ * stand-in that keeps a valid dice notation. Only reached if a PC somehow carries no weapon.
+ */
+export const UNARMED: WeaponStats = { name: 'Unarmed Strike', dice: '1d2', type: 'bludgeoning' };
+
+/** Strips a leading quantity ("2 Daggers" -> "dagger") and normalises to singular-ish. */
+function normaliseItemName(raw: string): string {
+  return raw
+    .replace(/^\d+\s+/, '')
+    .replace(/\s*\(.*\)\s*$/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/s$/, '');
+}
+
+export interface ResolvedWeapon {
+  stats: WeaponStats;
+  /** Ability the attack uses: dex for a finesse/ranged weapon when dex beats str, else str. */
+  ability: Ability;
+  /** The damage notation actually used (versatile two-handed form when the wielder has a free hand). */
+  dice: string;
+}
+
+/**
+ * Picks a Character's primary weapon: the best-tier weapon in their inventory that resolves to a
+ * known SRD weapon, falling back to an unarmed strike. Chooses DEX for finesse/ranged weapons
+ * when DEX exceeds STR.
+ */
+export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
+  const candidates: WeaponStats[] = [];
+  for (const item of character.inventory) {
+    const stats = WEAPON_STATS[normaliseItemName(item.name)];
+    if (stats) candidates.push(stats);
+  }
+  candidates.sort((a, b) => Number(b.martial ?? false) - Number(a.martial ?? false));
+  const stats = candidates[0] ?? UNARMED;
+
+  const strMod = character.abilityModifier('str');
+  const dexMod = character.abilityModifier('dex');
+  const useDex = (stats.finesse || stats.ranged) && dexMod > strMod;
+  const ability: Ability = useDex ? 'dex' : 'str';
+  // Assume a free hand -> use the versatile two-handed die when available.
+  const dice = stats.versatile ?? stats.dice;
+  return { stats, ability, dice };
+}

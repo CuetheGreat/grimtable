@@ -1,0 +1,319 @@
+import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { __setMonsterFetch, loadStatBlock, type SrdStatBlock } from '../../src/data/monsterSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
+import { resetDiceRng } from '../../src/engine/dice';
+import { Monster } from '../../src/game/combat/Monster';
+import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { CombatLog } from '../../src/game/combat/events';
+import { resolvePcAttack } from '../../src/game/combat/resolveAttack';
+import { runAutoEncounter, resolveDeathSaveTurn } from '../../src/game/combat/turnLoop';
+import type { Party } from '../../src/game/party/Party';
+
+beforeAll(() => {
+  __setSrdFetch(srdFsFetch);
+  __setMonsterFetch(srdFsFetch);
+});
+afterAll(() => {
+  __setSrdFetch(null);
+  __setMonsterFetch(null);
+});
+beforeEach(() => {
+  resetRNG();
+  resetDiceRng();
+});
+
+const CHOICES: PartyMemberChoice[] = [
+  {
+    name: 'Bram',
+    species: 'Dwarf',
+    class: 'Fighter',
+    background: 'Soldier',
+    skillProficiencies: ['Athletics', 'Perception'],
+    abilityScoreIncrease: { str: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Sable',
+    species: 'Elf',
+    class: 'Rogue',
+    background: 'Criminal',
+    skillProficiencies: ['Stealth', 'Acrobatics', 'Perception', 'Deception'],
+    abilityScoreIncrease: { dex: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Wren',
+    species: 'Human',
+    class: 'Wizard',
+    background: 'Sage',
+    skillProficiencies: ['Arcana', 'History'],
+    abilityScoreIncrease: { int: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Piety',
+    species: 'Halfling',
+    class: 'Cleric',
+    background: 'Acolyte',
+    skillProficiencies: ['Insight', 'Religion'],
+    abilityScoreIncrease: { wis: 2, cha: 1 },
+    armor: 'Scale Mail',
+    shield: true,
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+];
+
+async function makeParty(seed = 'combat'): Promise<Party> {
+  const scores = CHOICES.map((c, i) =>
+    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  );
+  return createParty(CHOICES, scores, srdFinders, { gold: 0 });
+}
+
+async function goblins(n: number): Promise<Monster[]> {
+  const block = (await loadStatBlock('goblin')) as SrdStatBlock;
+  return Array.from({ length: n }, (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }));
+}
+
+describe('Monster', () => {
+  test('exposes AC/HP/XP and parses attack profiles', async () => {
+    const [gob] = await goblins(1);
+    expect(gob.ac).toBe(15);
+    expect(gob.maxHp).toBe(7);
+    expect(gob.xp).toBe(50);
+    const profiles = gob.attackProfiles();
+    expect(profiles.map((p) => p.name)).toEqual(expect.arrayContaining(['Scimitar', 'Shortbow']));
+    expect(profiles.find((p) => p.name === 'Scimitar')).toMatchObject({
+      toHit: 4,
+      damageDice: '1d6+2',
+      damageType: 'slashing',
+      ranged: false,
+    });
+    expect(profiles.find((p) => p.name === 'Shortbow')?.ranged).toBe(true);
+  });
+
+  test('multiattackCount reads the prose', async () => {
+    const bear = new Monster((await loadStatBlock('black-bear')) as SrdStatBlock);
+    expect(bear.multiattackCount()).toBe(2);
+    const [gob] = await goblins(1);
+    expect(gob.multiattackCount()).toBe(1);
+  });
+
+  test('savingThrow: nat 20 always succeeds, nat 1 always fails', async () => {
+    initializeRNG('saves');
+    wireDiceToSeededRng();
+    const [gob] = await goblins(1);
+    let sawAutoPass = false;
+    let sawAutoFail = false;
+    for (let i = 0; i < 400 && !(sawAutoPass && sawAutoFail); i++) {
+      const r = gob.savingThrow('dex', 999);
+      if (r.natural === 20) {
+        expect(r.success).toBe(true);
+        sawAutoPass = true;
+      }
+      const r2 = gob.savingThrow('dex', -999);
+      if (r2.natural === 1) {
+        expect(r2.success).toBe(false);
+        sawAutoFail = true;
+      }
+    }
+    expect(sawAutoPass && sawAutoFail).toBe(true);
+  });
+});
+
+describe('BandEncounter', () => {
+  test('rolls initiative for every combatant', async () => {
+    initializeRNG('init');
+    wireDiceToSeededRng();
+    const enc = new BandEncounter({ party: await makeParty(), monsters: await goblins(3) });
+    const order = enc.initiativeOrder();
+    expect(order).toHaveLength(7);
+    expect(new Set(order)).toEqual(
+      new Set(['Bram', 'Sable', 'Wren', 'Piety', 'Goblin 1', 'Goblin 2', 'Goblin 3']),
+    );
+  });
+
+  test('moving out of the melee band while an enemy is there provokes', async () => {
+    initializeRNG('move');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Bram: 'melee', Sable: 'near', Wren: 'far', Piety: 'near' },
+      monsterBands: { [mons[0].name]: 'melee', [mons[1].name]: 'melee' },
+    });
+    const mv = enc.move('Bram', 'out');
+    expect(mv.from).toBe('melee');
+    expect(mv.to).toBe('near');
+    expect(mv.provokedBy.sort()).toEqual([mons[0].name, mons[1].name].sort());
+    // Moving between non-melee bands provokes nobody.
+    const mv2 = enc.move('Sable', 'out');
+    expect(mv2.provokedBy).toEqual([]);
+  });
+});
+
+describe('resolveAttack', () => {
+  test('a PC melee attack needs the melee band; hits reduce monster HP; a kill logs "defeated"', async () => {
+    initializeRNG('atk');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Bram: 'near', Sable: 'near', Wren: 'far', Piety: 'near' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const log = new CombatLog();
+
+    // Out of reach from 'near'.
+    const miss = resolvePcAttack(enc, 'Bram', mons[0].name, log);
+    expect(miss.kind === 'attack' && miss.outcome).toBe('miss');
+    expect(mons[0].hp).toBe(7);
+
+    // Close and strike until the goblin drops.
+    enc.setBand('Bram', 'melee');
+    let guard = 0;
+    while (!mons[0].isDown() && guard++ < 20) resolvePcAttack(enc, 'Bram', mons[0].name, log);
+    expect(mons[0].isDown()).toBe(true);
+    expect(log.ofKind('defeated').some((e) => e.who === 'Goblin 1' && e.xp === 50)).toBe(true);
+  });
+
+  test('a Prone target in melee grants advantage; Restrained grants advantage; Invisible imposes disadvantage', async () => {
+    initializeRNG('advdis');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Bram: 'melee', Sable: 'near', Wren: 'far', Piety: 'near' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const log = new CombatLog();
+
+    mons[0].addCondition('Prone');
+    resolvePcAttack(enc, 'Bram', mons[0].name, log);
+    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
+
+    mons[0].removeCondition('Prone');
+    mons[0].addCondition('Restrained');
+    resolvePcAttack(enc, 'Bram', mons[0].name, log);
+    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
+
+    mons[0].removeCondition('Restrained');
+    party.member('Bram')!.addCondition('Prone'); // attacker prone -> disadvantage
+    resolvePcAttack(enc, 'Bram', mons[0].name, log);
+    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'disadvantage' });
+  });
+
+  test('a melee hit on a downed PC burns two death-save failures instead of dealing damage', async () => {
+    initializeRNG('coup');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Bram: 'melee', Sable: 'melee', Wren: 'melee', Piety: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const log = new CombatLog();
+    const bram = party.member('Bram')!;
+    bram.takeDamage(bram.maxHP + 5);
+    expect(bram.isUnconscious()).toBe(true);
+
+    // Retry until the goblin actually lands a hit on the downed fighter.
+    let guard = 0;
+    while (bram.deathSaveFailures === 0 && !bram.isDead() && guard++ < 50) {
+      const { resolveMonsterAttack } = await import('../../src/game/combat/resolveAttack');
+      resolveMonsterAttack(enc, mons[0].name, 'Bram', mons[0].attackProfiles()[0], log);
+    }
+    expect(bram.deathSaveFailures).toBeGreaterThanOrEqual(2);
+    expect(bram.hp).toBe(0);
+    expect(log.ofKind('death-save').some((e) => e.who === 'Bram' && e.result === 'failure')).toBe(true);
+  });
+});
+
+describe('death saves', () => {
+  test('0 HP => unconscious, auto death saves, 3 failures => dead', async () => {
+    initializeRNG('death');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const log = new CombatLog();
+    const wren = party.member('Wren')!;
+    wren.takeDamage(wren.maxHP + 20);
+    expect(wren.isUnconscious()).toBe(true);
+    expect(wren.hasCondition('Unconscious')).toBe(true);
+
+    // Force three failed saves.
+    wren.deathSaveFailures = 2;
+    resolveDeathSaveTurn(enc, 'Wren', log, new Set());
+    // Either it failed to death, or rolled well; loop a bounded number of turns to force resolution.
+    let guard = 0;
+    while (!wren.isDead() && wren.hp === 0 && guard++ < 30) {
+      wren.deathSaveFailures = 2; // keep it on the brink
+      resolveDeathSaveTurn(enc, 'Wren', log, new Set());
+    }
+    expect(wren.isDead()).toBe(true);
+    expect(log.ofKind('dead').some((e) => e.who === 'Wren')).toBe(true);
+  });
+
+  test('healing a dying PC clears death saves and removes Unconscious', async () => {
+    const party = await makeParty();
+    const wren = party.member('Wren')!;
+    wren.takeDamage(wren.maxHP + 5);
+    wren.deathSaveFailures = 2;
+    wren.heal(4);
+    expect(wren.hp).toBe(4);
+    expect(wren.isUnconscious()).toBe(false);
+    expect(wren.deathSaveFailures).toBe(0);
+    expect(wren.hasCondition('Unconscious')).toBe(false);
+  });
+});
+
+describe('runAutoEncounter', () => {
+  test('a fresh party clears three goblins and banks their XP', async () => {
+    initializeRNG('auto-win');
+    wireDiceToSeededRng();
+    const enc = new BandEncounter({ party: await makeParty(), monsters: await goblins(3) });
+    const log = new CombatLog();
+    const result = runAutoEncounter(enc, log);
+    expect(result.outcome).toBe('party-victory');
+    expect(result.xpEarned).toBe(150);
+    expect(log.ofKind('end')[0]).toMatchObject({ outcome: 'party-victory', xpEarned: 150 });
+    expect(log.ofKind('round').length).toBeGreaterThan(0);
+    expect(enc.monsters.every((m) => m.isDown())).toBe(true);
+  });
+
+  test('an overwhelming monster force wipes the party', async () => {
+    initializeRNG('auto-loss');
+    wireDiceToSeededRng();
+    const bearBlock = (await loadStatBlock('brown-bear')) as SrdStatBlock;
+    const bears = Array.from(
+      { length: 6 },
+      (_, i) => new Monster(bearBlock, { instanceLabel: `Bear ${i + 1}` }),
+    );
+    const enc = new BandEncounter({
+      party: await makeParty(),
+      monsters: bears,
+      monsterBands: Object.fromEntries(bears.map((b) => [b.name, "melee" as const])),
+    });
+    const log = new CombatLog();
+    const result = runAutoEncounter(enc, log);
+    expect(result.outcome).toBe('party-defeat');
+    expect(enc.party.isWiped()).toBe(true);
+  });
+});

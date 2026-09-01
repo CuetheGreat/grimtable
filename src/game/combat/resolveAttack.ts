@@ -1,0 +1,248 @@
+/**
+ * Resolves a single weapon attack — PC->target or monster->target — under the range-band rules
+ * and RAW to-hit/crit. Damage on a hit is applied to the live Character/Monster; a hit on a
+ * downed PC costs two death-save failures instead. Emits one structured attack event (plus any
+ * downed / defeated / death-save events).
+ *
+ * @module game/combat/resolveAttack
+ */
+
+import { Character, type Condition } from '../../engine/character';
+import { rollD20, rollDamage } from '../../engine/dice';
+import type { BandEncounter } from './BandEncounter';
+import { inMeleeReach } from './bands';
+import { Monster, type AttackProfile } from './Monster';
+import type { CombatEvent, CombatLog } from './events';
+import { resolvePrimaryWeapon } from './weapons';
+
+/** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
+function withMod(dice: string, mod: number): string {
+  if (mod === 0) return dice;
+  return `${dice}${mod > 0 ? '+' : ''}${mod}`;
+}
+
+type AdvState = { advantage?: boolean; disadvantage?: boolean };
+
+function combatantConditions(ref: Character | Monster): Condition[] {
+  return ref.conditions;
+}
+
+/** TARGET_CONDITION_EFFECTS is private in character.ts; this mirrors the attacker-facing subset. */
+function targetAdvDis(conds: Condition[], withinMelee: boolean): AdvState & { autoCrit: boolean } {
+  let advantage = false;
+  let disadvantage = false;
+  let autoCrit = false;
+  for (const c of conds) {
+    switch (c.name) {
+      case 'Prone':
+        if (withinMelee) advantage = true;
+        else disadvantage = true;
+        break;
+      case 'Blinded':
+      case 'Restrained':
+      case 'Petrified':
+      case 'Stunned':
+        advantage = true;
+        break;
+      case 'Paralyzed':
+      case 'Unconscious':
+        advantage = true;
+        if (withinMelee) autoCrit = true;
+        break;
+      case 'Invisible':
+        disadvantage = true;
+        break;
+    }
+  }
+  return { advantage, disadvantage, autoCrit };
+}
+
+function selfAdvDis(conds: Condition[]): AdvState {
+  let advantage = false;
+  let disadvantage = false;
+  for (const c of conds) {
+    if (c.name === 'Invisible') advantage = true;
+    if (c.name === 'Poisoned' || c.name === 'Prone' || c.name === 'Restrained' || c.name === 'Blinded')
+      disadvantage = true;
+  }
+  return { advantage, disadvantage };
+}
+
+function mergeAdvDis(...states: AdvState[]): { advantage: boolean; disadvantage: boolean } {
+  const advantage = states.some((s) => s.advantage);
+  const disadvantage = states.some((s) => s.disadvantage);
+  return { advantage, disadvantage };
+}
+
+interface AttackShape {
+  attackerName: string;
+  weapon: string;
+  toHit: number;
+  damageDice: string;
+  damageType: string;
+  ranged: boolean;
+  attackerConds: Condition[];
+}
+
+function runAttack(
+  enc: BandEncounter,
+  attackerId: string,
+  targetId: string,
+  shape: AttackShape,
+  log: CombatLog,
+  extra?: AdvState,
+): CombatEvent {
+  const attackerSlot = enc.slot(attackerId)!;
+  const targetSlot = enc.slot(targetId)!;
+  const withinMelee = inMeleeReach(attackerSlot.band, targetSlot.band);
+
+  // Range/reach gating.
+  if (!shape.ranged && !withinMelee) {
+    const ev: CombatEvent = {
+      kind: 'attack',
+      attacker: shape.attackerName,
+      target: targetSlot.id,
+      weapon: shape.weapon,
+      natural: 0,
+      total: 0,
+      targetAC: 0,
+      outcome: 'miss',
+      damage: 0,
+      damageType: shape.damageType,
+      mode: 'normal',
+    };
+    log.push(ev);
+    return ev;
+  }
+  const rangedInMelee =
+    shape.ranged &&
+    attackerSlot.band === 'melee' &&
+    enc.enemiesOf(attackerId).some((e) => e.band === 'melee');
+
+  const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
+  const self = selfAdvDis(shape.attackerConds);
+  const { advantage, disadvantage } = mergeAdvDis(
+    self,
+    tgt,
+    extra ?? {},
+    rangedInMelee ? { disadvantage: true } : {},
+  );
+
+  const targetAC =
+    targetSlot.ref instanceof Character ? targetSlot.ref.effectiveAC() : (targetSlot.ref as Monster).ac;
+  const roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+  const isCrit = roll.isCriticalHit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+  const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
+
+  let damage = 0;
+  let outcome: 'hit' | 'miss' | 'crit' | 'critical-miss';
+  if (roll.isCriticalMiss) outcome = 'critical-miss';
+  else if (!hit) outcome = 'miss';
+  else outcome = isCrit ? 'crit' : 'hit';
+
+  if (hit) {
+    // A hit on a downed PC in melee is two death-save failures, not damage.
+    if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious() && withinMelee) {
+      const c = targetSlot.ref;
+      c.deathSaveFailures = Math.min(c.deathSaveFailures + 2, 3);
+      log.push({
+        kind: 'death-save',
+        who: c.name,
+        natural: 0,
+        result: 'failure',
+        successes: c.deathSaveSuccesses,
+        failures: c.deathSaveFailures,
+      });
+      if (c.deathSaveFailures >= 3) log.push({ kind: 'dead', who: c.name });
+    } else {
+      const dmgRoll = rollDamage(shape.damageDice, isCrit);
+      damage = Math.max(0, dmgRoll.total);
+      if (targetSlot.ref instanceof Character) {
+        const before = targetSlot.ref.hp;
+        targetSlot.ref.takeDamage(damage);
+        if (before > 0 && targetSlot.ref.hp === 0) {
+          log.push({ kind: 'downed', who: targetSlot.ref.name });
+        }
+      } else {
+        const mon = targetSlot.ref as Monster;
+        mon.takeDamage(damage);
+        if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
+      }
+    }
+  }
+
+  const ev: CombatEvent = {
+    kind: 'attack',
+    attacker: shape.attackerName,
+    target: targetSlot.id,
+    weapon: shape.weapon,
+    natural: roll.chosen,
+    total: roll.total,
+    targetAC,
+    outcome,
+    damage,
+    damageType: shape.damageType,
+    mode: roll.mode,
+  };
+  log.push(ev);
+  return ev;
+}
+
+/** Resolve a PC's primary-weapon attack against a target. */
+export function resolvePcAttack(
+  enc: BandEncounter,
+  pcId: string,
+  targetId: string,
+  log: CombatLog,
+  opts?: AdvState,
+): CombatEvent {
+  const pc = enc.slot(pcId)!.ref as Character;
+  const weapon = resolvePrimaryWeapon(pc);
+  const abilityMod = pc.abilityModifier(weapon.ability);
+  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus();
+  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus());
+  return runAttack(
+    enc,
+    pcId,
+    targetId,
+    {
+      attackerName: pc.name,
+      weapon: weapon.stats.name,
+      toHit,
+      damageDice,
+      damageType: weapon.stats.type,
+      ranged: !!weapon.stats.ranged,
+      attackerConds: pc.conditions,
+    },
+    log,
+    opts,
+  );
+}
+
+/** Resolve one of a monster's attack profiles against a target. */
+export function resolveMonsterAttack(
+  enc: BandEncounter,
+  monId: string,
+  targetId: string,
+  profile: AttackProfile,
+  log: CombatLog,
+  opts?: AdvState,
+): CombatEvent {
+  const mon = enc.slot(monId)!.ref as Monster;
+  return runAttack(
+    enc,
+    monId,
+    targetId,
+    {
+      attackerName: mon.name,
+      weapon: profile.name,
+      toHit: profile.toHit,
+      damageDice: profile.damageDice,
+      damageType: profile.damageType,
+      ranged: profile.ranged,
+      attackerConds: mon.conditions,
+    },
+    log,
+    opts,
+  );
+}

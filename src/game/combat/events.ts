@@ -1,0 +1,54 @@
+/**
+ * Structured combat events. The engine emits these instead of pre-formatted strings so the UI
+ * (Phase 8) can render them as React nodes and the tests can assert on fields.
+ *
+ * @module game/combat/events
+ */
+
+import type { Band } from './bands';
+
+export type CombatEvent =
+  | { kind: 'round'; round: number }
+  | { kind: 'turn'; actor: string; band: Band }
+  | {
+      kind: 'attack';
+      attacker: string;
+      target: string;
+      weapon: string;
+      natural: number;
+      total: number;
+      targetAC: number;
+      outcome: 'hit' | 'miss' | 'crit' | 'critical-miss';
+      damage: number;
+      damageType: string;
+      mode: 'normal' | 'advantage' | 'disadvantage';
+    }
+  | {
+      kind: 'save';
+      who: string;
+      ability: string;
+      dc: number;
+      natural: number;
+      total: number;
+      success: boolean;
+      effect: string;
+    }
+  | { kind: 'move'; actor: string; from: Band; to: Band; provokedFrom?: string[] }
+  | { kind: 'condition'; who: string; condition: string; applied: boolean; note?: string }
+  | { kind: 'downed'; who: string }
+  | { kind: 'death-save'; who: string; natural: number; result: 'success' | 'failure' | 'revive'; successes: number; failures: number }
+  | { kind: 'dead'; who: string }
+  | { kind: 'stabilized'; who: string }
+  | { kind: 'defeated'; who: string; xp: number }
+  | { kind: 'concentration'; who: string; spell: string; broken: boolean; dc?: number }
+  | { kind: 'end'; outcome: 'party-victory' | 'party-defeat'; xpEarned: number };
+
+export class CombatLog {
+  readonly events: CombatEvent[] = [];
+  push(e: CombatEvent): void {
+    this.events.push(e);
+  }
+  ofKind<K extends CombatEvent['kind']>(kind: K): Array<Extract<CombatEvent, { kind: K }>> {
+    return this.events.filter((e): e is Extract<CombatEvent, { kind: K }> => e.kind === kind);
+  }
+}
