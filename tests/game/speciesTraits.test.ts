@@ -94,4 +94,14 @@ describe('applySpeciesTraits', () => {
     const elf = await buildOne({ species: 'Elf', speciesSkillChoice: 'Survival' });
     expect(elf.proficiencies).toContain('Survival');
   });
+
+  test('the chosen lineage spellcasting ability is recorded on the lineage trait', async () => {
+    const elf = await buildOne({
+      species: 'Elf',
+      speciesLineage: 'High Elf',
+      lineageSpellAbility: 'int',
+    });
+    const lineage = elf.traits.find((t) => t.name === 'Elven Lineage: High Elf');
+    expect(lineage?.spellcastingAbility).toBe('int');
+  });
 });

@@ -127,6 +127,8 @@ export async function applySpeciesTraits(
       const label = `${lineage.name}: ${row.name}`;
       const t: Trait = { name: label, source: 'species' };
       if (benefit.damageResistances) t.damageResistances = benefit.damageResistances;
+      // Recorded for the level-3 / level-5 lineage spells, which use this ability.
+      if (choice.lineageSpellAbility) t.spellcastingAbility = choice.lineageSpellAbility;
       character.addTrait(t);
 
       if (benefit.darkvision) {

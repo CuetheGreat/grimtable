@@ -199,6 +199,19 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         const originSkillCount = featName === 'Skilled' ? 3 : 0;
 
         if (cancelled) return;
+
+        // Seed a valid default ability boost when this PC has none yet, or when a background
+        // change left its boost pointing at abilities the new background doesn't allow. Left
+        // untouched on a plain tab revisit, so a chosen split survives navigating away.
+        const cur = drafts[active].asi;
+        const curValid =
+          Object.keys(cur).length > 0 &&
+          (Object.keys(cur) as Ability[]).every((a) => eligible.includes(a)) &&
+          Object.values(cur).reduce((s, n) => s + (n ?? 0), 0) === 3;
+        if (!curValid && eligible.length >= 2) {
+          patch(active, { asi: { [eligible[0]]: 2, [eligible[1]]: 1 } });
+        }
+
         setContexts((c) => ({
           ...c,
           [active]: {
@@ -226,24 +239,27 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     return () => {
       cancelled = true;
     };
+    // `drafts` is read only to decide whether to seed a default ability boost; re-running on
+    // every draft edit would be wrong. The seed patch itself uses a functional update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, draft.className, draft.background, draft.species]);
 
   const ctx = contexts[active];
 
-  // Reset choices that depend on class/background/species when any changes.
-  useEffect(() => {
+  // Downstream choices are cleared from the change handlers below (not a reactive effect), so
+  // that switching the active PC never wipes a PC's own picks. Each dropdown clears only what
+  // genuinely depends on it.
+  const setClass = (className: string) =>
+    patch(active, { className, skillProficiencies: [], scores: null, rerollCount: 0 });
+  const setBackground = (background: string) =>
+    patch(active, { background, asi: {}, originSkillChoices: [] });
+  const setSpecies = (species: string) =>
     patch(active, {
-      skillProficiencies: [],
-      asi: {},
-      scores: null,
-      rerollCount: 0,
+      species,
       speciesLineage: '',
       lineageSpellAbility: '',
       speciesSkillChoice: '',
-      originSkillChoices: [],
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.className, draft.background, draft.species]);
 
   const roll = () => {
     const next = draft.scores ? draft.rerollCount + 1 : 0;
@@ -263,10 +279,6 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     }
   };
 
-  const setAsi = (mode: '2-1' | '1-1-1', picks: Ability[]) => {
-    if (mode === '2-1') patch(active, { asi: { [picks[0]]: 2, [picks[1]]: 1 } });
-    else patch(active, { asi: { [picks[0]]: 1, [picks[1]]: 1, [picks[2]]: 1 } });
-  };
 
   // Party lookups and combat slots key on the (sanitized) PC name, so it must be non-empty and
   // unique across the four PCs.
@@ -423,23 +435,18 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         </label>
 
         <div style={S.row3}>
-          <Select
-            label="Class"
-            value={draft.className}
-            options={classNames}
-            onChange={(v) => patch(active, { className: v })}
-          />
+          <Select label="Class" value={draft.className} options={classNames} onChange={setClass} />
           <Select
             label="Species"
             value={draft.species}
             options={speciesNames}
-            onChange={(v) => patch(active, { species: v })}
+            onChange={setSpecies}
           />
           <Select
             label="Background"
             value={draft.background}
             options={backgroundNames}
-            onChange={(v) => patch(active, { background: v })}
+            onChange={setBackground}
           />
         </div>
 
@@ -587,7 +594,7 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
               <AsiPicker
                 eligible={ctx.eligibleAbilities}
                 value={draft.asi}
-                onPick={setAsi}
+                onChange={(asi) => patch(active, { asi })}
               />
               <p style={{ ...S.dim, color: asiTotal === 3 ? undefined : 'var(--accent-red)' }}>
                 current total: +{asiTotal}
@@ -757,41 +764,20 @@ function LetterPick({
   );
 }
 
-function AsiPicker({
+type Asi = Partial<Record<Ability, number>>;
+
+function AsiRow({
   eligible,
-  value,
+  weight,
+  picked,
   onPick,
 }: {
   eligible: Ability[];
-  value: Partial<Record<Ability, number>>;
-  onPick: (mode: '2-1' | '1-1-1', picks: Ability[]) => void;
+  weight: string;
+  picked: Ability;
+  onPick: (v: Ability) => void;
 }) {
-  const [mode, setMode] = useState<'2-1' | '1-1-1'>('2-1');
-  const [a, setA] = useState<Ability>(eligible[0]);
-  const [b, setB] = useState<Ability>(eligible[1] ?? eligible[0]);
-  const [c, setC] = useState<Ability>(eligible[2] ?? eligible[0]);
-
-  useEffect(() => {
-    setA(eligible[0]);
-    setB(eligible[1] ?? eligible[0]);
-    setC(eligible[2] ?? eligible[0]);
-  }, [eligible]);
-
-  useEffect(() => {
-    if (mode === '2-1' && a !== b) onPick('2-1', [a, b]);
-    if (mode === '1-1-1' && new Set([a, b, c]).size === 3) onPick('1-1-1', [a, b, c]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, a, b, c]);
-
-  const AbilityRow = ({
-    weight,
-    picked,
-    onPickAbility,
-  }: {
-    weight: string;
-    picked: Ability;
-    onPickAbility: (v: Ability) => void;
-  }) => (
+  return (
     <div style={S.asiRow}>
       <span style={S.asiWeight}>{weight}</span>
       <div style={S.skillGrid}>
@@ -799,7 +785,7 @@ function AsiPicker({
           <button
             key={v}
             type="button"
-            onClick={() => onPickAbility(v)}
+            onClick={() => onPick(v)}
             style={{ ...S.chip, ...(picked === v ? S.chipOn : null) }}
           >
             {ABILITY_LABEL[v]}
@@ -808,6 +794,39 @@ function AsiPicker({
       </div>
     </div>
   );
+}
+
+/**
+ * Controlled +3 ability-boost picker. Its whole state is `value` -- no internal state to drift
+ * out of sync when the parent swaps PCs. In "+2 / +1" mode the two rows can never land on the
+ * same ability: picking one bumps the other to a still-free choice.
+ */
+function AsiPicker({
+  eligible,
+  value,
+  onChange,
+}: {
+  eligible: Ability[];
+  value: Asi;
+  onChange: (asi: Asi) => void;
+}) {
+  const entries = Object.entries(value) as [Ability, number][];
+  const mode: '2-1' | '1-1-1' = entries.length >= 3 ? '1-1-1' : '2-1';
+  const two = entries.find(([, n]) => n === 2)?.[0] ?? eligible[0];
+  const one = entries.find(([, n]) => n === 1)?.[0] ?? eligible[1] ?? eligible[0];
+  const free = (avoid: Ability) => eligible.find((e) => e !== avoid) ?? avoid;
+
+  const setMode = (m: '2-1' | '1-1-1') => {
+    if (m === '1-1-1') {
+      const next: Asi = {};
+      for (const a of eligible.slice(0, 3)) next[a] = 1;
+      onChange(next);
+    } else {
+      onChange({ [two]: 2, [two === one ? free(two) : one]: 1 });
+    }
+  };
+  const pickTwo = (a: Ability) => onChange({ [a]: 2, [one === a ? free(a) : one]: 1 });
+  const pickOne = (a: Ability) => onChange({ [two === a ? free(a) : two]: 2, [a]: 1 });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
@@ -827,15 +846,20 @@ function AsiPicker({
         </div>
       </div>
 
-      <AbilityRow weight={mode === '2-1' ? '+2' : '+1'} picked={a} onPickAbility={setA} />
-      <AbilityRow weight="+1" picked={b} onPickAbility={setB} />
-      {mode === '1-1-1' && <AbilityRow weight="+1" picked={c} onPickAbility={setC} />}
-
-      {value && Object.keys(value).length > 0 && (
+      {mode === '2-1' ? (
+        <>
+          <AsiRow eligible={eligible} weight="+2" picked={two} onPick={pickTwo} />
+          <AsiRow eligible={eligible} weight="+1" picked={one} onPick={pickOne} />
+        </>
+      ) : (
         <span style={S.dim}>
-          {Object.entries(value)
-            .map(([k, v]) => `${ABILITY_LABEL[k as Ability]} +${v}`)
-            .join(', ')}
+          +1 to {eligible.slice(0, 3).map((a) => ABILITY_LABEL[a]).join(', ')}
+        </span>
+      )}
+
+      {entries.length > 0 && (
+        <span style={S.dim}>
+          {entries.map(([k, v]) => `${ABILITY_LABEL[k]} +${v}`).join(', ')}
         </span>
       )}
     </div>

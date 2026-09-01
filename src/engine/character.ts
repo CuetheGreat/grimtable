@@ -215,6 +215,8 @@ export interface Trait {
   saveAdvantageAbilities?: Ability[];
   /** Damage types this trait grants Resistance to, lowercase (e.g. Dwarven Resilience -> ['poison']). */
   damageResistances?: string[];
+  /** Spellcasting ability chosen for spells this trait grants (Elven Lineage / Fiendish Legacy). */
+  spellcastingAbility?: Ability;
 }
 
 /** Descriptive-only companion voice profile (never mechanically read). */
