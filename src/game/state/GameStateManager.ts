@@ -19,7 +19,7 @@ import { floorDifficulty } from '../dungeon/config';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
 import type { CombatEvent } from '../combat/events';
-import { CombatSession, type CombatChoice } from '../combat/CombatSession';
+import { CombatSession, type CombatChoice, type MonsterIntent } from '../combat/CombatSession';
 import { loadSpellbook } from '../combat/spellbook';
 import type { ActionResult, GameAction, GamePhase } from './actions';
 
@@ -94,15 +94,33 @@ export class GameStateManager {
     events: CombatEvent[];
     turn: { actorId: string; isPC: boolean; round: number } | null;
     choices: CombatChoice[];
-    bands: Array<{ id: string; side: 'party' | 'monsters'; band: string; hp: number; maxHp: number; down: boolean }>;
+    intents: MonsterIntent[];
+    /** Every combatant in initiative order (highest first), for the turn-order strip. */
+    order: Array<{
+      id: string;
+      side: 'party' | 'monsters';
+      down: boolean;
+      art?: string;
+      img?: string;
+    }>;
+    bands: Array<{
+      id: string;
+      side: 'party' | 'monsters';
+      band: string;
+      hp: number;
+      maxHp: number;
+      down: boolean;
+      /** Class (party) or monster stat-block slug — used to resolve art. */
+      art?: string;
+      /** Raw stat-block `image` path, monsters only. */
+      img?: string;
+      /** Active condition names (5e conditions + engine riders like "Raging", "Blessed"). */
+      conditions: string[];
+    }>;
   } | null {
     if (!this.combat) return null;
     const t = this.combat.turnState();
-    return {
-      events: [...this.combat.log.events],
-      turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
-      choices: this.combat.choices(),
-      bands: [
+    const bands = [
         ...this.party.members.map((m) => ({
           id: m.name,
           side: 'party' as const,
@@ -110,6 +128,9 @@ export class GameStateManager {
           hp: Math.max(0, m.hp),
           maxHp: m.maxHP,
           down: m.hp <= 0,
+          art: m.characterClass,
+          img: undefined as string | undefined,
+          conditions: m.conditions.map((c) => c.name),
         })),
         ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
           id: mon.name,
@@ -118,8 +139,24 @@ export class GameStateManager {
           hp: Math.max(0, mon.hp),
           maxHp: mon.maxHp,
           down: mon.isDown(),
+          art: mon.block.index,
+          img: mon.block.image,
+          conditions: mon.conditions.map((c) => c.name),
         })),
-      ],
+    ];
+    const byId = new Map(bands.map((b) => [b.id, b]));
+    const order = this.combat.enc
+      .initiativeOrder()
+      .map((name) => byId.get(name))
+      .filter((b): b is (typeof bands)[number] => !!b)
+      .map((b) => ({ id: b.id, side: b.side, down: b.down, art: b.art, img: b.img }));
+    return {
+      events: [...this.combat.log.events],
+      turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
+      choices: this.combat.choices(),
+      intents: this.combat.intents(),
+      order,
+      bands,
     };
   }
 

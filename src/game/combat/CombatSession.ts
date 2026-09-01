@@ -10,23 +10,33 @@
  */
 
 import { Character } from '../../engine/character';
-import { rollDamage } from '../../engine/dice';
+import { parseNotation, rollDamage } from '../../engine/dice';
 import { TUNING } from '../config/tuning';
 import type { BandEncounter } from './BandEncounter';
 import { Monster } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
-import { resolveMonsterAttack, resolvePcAttack } from './resolveAttack';
+import { resolveMonsterAttack, resolvePcAttack, withMod } from './resolveAttack';
 import { resolveSpell } from './resolveSpell';
 import { resolveDeathSaveTurn } from './turnLoop';
-import { bandMoveBudget, type Band } from './bands';
-import { resolvePrimaryWeapon } from './weapons';
+import { BANDS, bandMoveBudget, bandsBetween, reaches, type Band } from './bands';
+import { resolvePrimaryWeapon, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
 
 export type CombatChoice =
-  | { kind: 'attack'; targetId: string; label: string }
-  | { kind: 'cast'; spellSlug: string; slotLevel: number; targetIds: string[]; label: string }
+  | { kind: 'attack'; targetId: string; label: string; preview?: string }
+  | {
+      kind: 'cast';
+      spellSlug: string;
+      slotLevel: number;
+      targetIds: string[];
+      label: string;
+      /** 'support' = heal/buff (ally-facing); 'attack' = damage/save (enemy-facing). */
+      castKind: 'support' | 'attack';
+      /** Short "2d10 fire" / "1d8 healing" hint for the UI; absent for a no-dice spell. */
+      preview?: string;
+    }
   | { kind: 'move'; direction: 'in' | 'out'; label: string }
   | { kind: 'dodge'; label: string }
   | { kind: 'dash'; label: string }
@@ -34,6 +44,26 @@ export type CombatChoice =
   | { kind: 'rage'; label: string }
   | { kind: 'secondWind'; label: string }
   | { kind: 'endTurn'; label: string };
+
+/**
+ * A read-only preview of what a monster would do if its turn came right now — the same
+ * lowest-HP-first targeting `runMonsterTurn` uses, without resolving anything. Recomputed live
+ * off the current board, so it tracks reality as the party's HP/position changes turn to turn
+ * (the same "recompute after every action" approximation Slay the Spire's intent icons use).
+ */
+export interface MonsterIntent {
+  monsterId: string;
+  /** Predicted target, or null if the monster has no usable attack action at all. */
+  targetId: string | null;
+  /** How many attacks it will make (multiattack), 0 if it has no attack action. */
+  attacks: number;
+  /** Predicted total damage range across all its attacks this turn. */
+  dmgLo: number;
+  dmgHi: number;
+  ranged: boolean;
+  /** True if it must close/open distance before it can land a hit this turn. */
+  willMove: boolean;
+}
 
 export interface TurnState {
   actorId: string;
@@ -104,14 +134,17 @@ export class CombatSession {
     const canAttack = (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
     if (canAttack) {
       const weapon = resolvePrimaryWeapon(pc);
+      const [, longRange] = weaponRange(weapon.stats);
       const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
       const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
+      const atkPreview = `${withMod(weapon.dice, pc.abilityModifier(weapon.ability))} ${weapon.stats.type}`;
       for (const e of enemies) {
-        if (weapon.stats.ranged || e.band === band) {
+        if (reaches(band, e.band as Band, longRange)) {
           out.push({
             kind: 'attack',
             targetId: e.id,
             label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
+            preview: atkPreview,
           });
         }
       }
@@ -147,6 +180,44 @@ export class CombatSession {
     return out;
   }
 
+  /** Live intent preview for every monster still standing — see {@link MonsterIntent}. */
+  intents(): MonsterIntent[] {
+    const out: MonsterIntent[] = [];
+    for (const mon of this.enc.monsters) {
+      if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+      const monId = mon.name;
+      const enemies = this.enc.enemiesOf(monId);
+      if (enemies.length === 0) continue;
+
+      const profiles = mon.attackProfiles();
+      if (profiles.length === 0) {
+        out.push({ monsterId: monId, targetId: null, attacks: 0, dmgLo: 0, dmgHi: 0, ranged: false, willMove: false });
+        continue;
+      }
+
+      const monBand = this.enc.bandOf(monId);
+      const hasRanged = profiles.some((p) => p.ranged);
+      const reachable = hasRanged ? enemies : enemies.filter((e) => e.band === monBand);
+      const willMove = reachable.length === 0;
+      const pool = willMove ? enemies : reachable;
+      const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
+      const ranged = target.band !== monBand;
+      const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
+      const attacks = mon.multiattackCount();
+      const { lo, hi } = diceRange(profile.damageDice);
+      out.push({
+        monsterId: monId,
+        targetId: target.id,
+        attacks,
+        dmgLo: lo * attacks,
+        dmgHi: hi * attacks,
+        ranged: profile.ranged,
+        willMove,
+      });
+    }
+    return out;
+  }
+
   private castChoices(
     pc: Character,
     enemies: ReturnType<BandEncounter['enemiesOf']>,
@@ -155,12 +226,27 @@ export class CombatSession {
     const out: CombatChoice[] = [];
     const known = [...new Set([...pc.cantripsKnown, ...pc.spellsPrepared])];
     const allies = this.enc.alliesOf(this.turn.actorId);
+    const casterBand = this.enc.bandOf(this.turn.actorId);
 
     for (const slug of known) {
       const eff = this.book.get(slug);
       if (!eff) continue;
+      // Non-combat "utility long tail" spells have no resolvable effect here — hide them.
+      if (eff.kind === 'narrative') continue;
       const slot = eff.isCantrip ? 0 : pc.lowestAvailableSlot(eff.level);
       if (!eff.isCantrip && slot === 0) continue;
+
+      const castKind: 'support' | 'attack' =
+        eff.kind === 'heal' || eff.kind === 'buff' ? 'support' : 'attack';
+      const canReach = (b: Band) => reaches(casterBand, b, eff.range);
+
+      const dice = diceForCast(eff, slot, pc.level ?? 1);
+      const preview =
+        eff.kind === 'heal' && dice
+          ? `${dice} healing`
+          : dice && eff.damageTypes[0]
+            ? `${dice} ${eff.damageTypes[0]}`
+            : dice || eff.condition?.toLowerCase() || undefined;
 
       if (eff.kind === 'heal') {
         // Healing can target a downed ally (to revive) — use the full party, not just the
@@ -168,27 +254,34 @@ export class CombatSession {
         for (const m of this.enc.party.members) {
           if (m.isDead()) continue;
           if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (!canReach(this.enc.bandOf(m.name))) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [m.name],
             label: `${eff.name} → ${m.name}`,
+            castKind,
+            preview,
           });
         }
       } else if (eff.kind === 'buff') {
         for (const a of allies) {
+          if (!canReach(a.band)) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [a.id],
             label: `${eff.name} → ${a.id}`,
+            castKind,
+            preview,
           });
         }
       } else if (eff.aoe === 'band' || eff.aoe === 'cluster') {
         const bands = new Set(enemies.map((e) => e.band));
         for (const b of bands) {
+          if (!canReach(b)) continue;
           const ids = enemies.filter((e) => e.band === b).map((e) => e.id);
           out.push({
             kind: 'cast',
@@ -196,16 +289,21 @@ export class CombatSession {
             slotLevel: slot,
             targetIds: ids,
             label: `${eff.name} → ${b} (${ids.length})`,
+            castKind,
+            preview,
           });
         }
       } else {
         for (const e of enemies) {
+          if (!canReach(e.band)) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [e.id],
             label: `${eff.name} → ${e.id}`,
+            castKind,
+            preview,
           });
         }
       }
@@ -368,7 +466,6 @@ export class CombatSession {
     const profiles = mon.attackProfiles();
     if (profiles.length === 0) return;
 
-    const BAND_INDEX: Record<Band, number> = { melee: 0, near: 1, far: 2 };
     const monBand = this.enc.bandOf(monId);
     const enemies = this.enc.enemiesOf(monId);
     if (enemies.length === 0) return;
@@ -377,10 +474,10 @@ export class CombatSession {
     if (reachable.length === 0) {
       const nearest = [...enemies].sort(
         (a, b) =>
-          Math.abs(BAND_INDEX[a.band as Band] - BAND_INDEX[monBand]) -
-          Math.abs(BAND_INDEX[b.band as Band] - BAND_INDEX[monBand]),
+          bandsBetween(a.band as Band, monBand) - bandsBetween(b.band as Band, monBand),
       )[0];
-      const dir = BAND_INDEX[monBand] > BAND_INDEX[nearest.band as Band] ? 'in' : 'out';
+      const dir =
+        BANDS.indexOf(monBand) > BANDS.indexOf(nearest.band as Band) ? 'in' : 'out';
       const mv = this.enc.move(monId, dir);
       this.log.push({ kind: 'move', actor: monId, from: mv.from, to: mv.to });
     }
@@ -565,5 +662,15 @@ export class CombatSession {
         next.kind === 'attack' || (this.turn.bandStepsLeft > 0 && next.kind === 'move');
       if (this.turn.hasActed && !productiveFollowUp) this.endTurn();
     }
+  }
+}
+
+/** Min/max total for a dice notation (e.g. "2d6+3" -> {lo: 5, hi: 15}), without rolling. */
+function diceRange(notation: string): { lo: number; hi: number } {
+  try {
+    const { count, sides, modifier } = parseNotation(notation);
+    return { lo: Math.max(0, count + modifier), hi: count * sides + modifier };
+  } catch {
+    return { lo: 0, hi: 0 };
   }
 }
