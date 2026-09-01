@@ -209,6 +209,12 @@ export interface Trait {
   damageBonus?: number;
   savingThrowBonus?: number;
   abilityCheckBonus?: number;
+  /** Condition names this trait grants Advantage on saves to avoid or end (e.g. Fey Ancestry -> ['Charmed']). */
+  saveAdvantageVs?: string[];
+  /** Abilities whose saving throws this trait always makes at Advantage (e.g. Gnomish Cunning -> ['int','wis','cha']). */
+  saveAdvantageAbilities?: Ability[];
+  /** Damage types this trait grants Resistance to, lowercase (e.g. Dwarven Resilience -> ['poison']). */
+  damageResistances?: string[];
 }
 
 /** Descriptive-only companion voice profile (never mechanically read). */
@@ -536,6 +542,12 @@ export class Character {
       }
     }
 
+    // Traits that grant blanket Advantage on a whole ability's saves (e.g. Gnomish Cunning).
+    let traitAdvantage = false;
+    if (isSavingThrow) {
+      traitAdvantage = this.traits.some((t) => (t.saveAdvantageAbilities ?? []).includes(ability));
+    }
+
     let modifier = this.abilityModifier(ability);
     if (proficient) {
       modifier += this.proficiencyBonus;
@@ -549,7 +561,7 @@ export class Character {
 
     const result = rollCheck(dc, {
       modifier,
-      advantage,
+      advantage: advantage || traitAdvantage,
       disadvantage: disadvantage || conditionDisadvantage,
     });
     if (isSavingThrow) {
@@ -834,6 +846,22 @@ export class Character {
 
   addTrait(trait: Trait): void {
     this.traits.push(trait);
+  }
+
+  /** True if any trait grants Advantage on saves to avoid or end the named condition. */
+  hasSaveAdvantageAgainst(condition: string): boolean {
+    const want = condition.toLowerCase();
+    return this.traits.some((t) =>
+      (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want),
+    );
+  }
+
+  /** True if any trait grants Resistance to the named damage type. */
+  resistsDamageType(type: string): boolean {
+    const want = type.toLowerCase();
+    return this.traits.some((t) =>
+      (t.damageResistances ?? []).some((d) => d.toLowerCase() === want),
+    );
   }
 
   removeTrait(name: string): void {

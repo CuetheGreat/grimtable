@@ -1,0 +1,115 @@
+import { describe, test, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { resetRNG } from '../../src/game/rng/seed';
+import { resetDiceRng } from '../../src/engine/dice';
+import type { Character } from '../../src/engine/character';
+
+beforeAll(() => {
+  __setSrdFetch(srdFsFetch);
+});
+afterAll(() => {
+  __setSrdFetch(null);
+});
+beforeEach(() => {
+  resetRNG();
+  resetDiceRng();
+});
+
+const base: Omit<PartyMemberChoice, 'species' | 'class' | 'background' | 'abilityScoreIncrease'> = {
+  name: 'Test',
+  skillProficiencies: ['Athletics', 'Perception'],
+  classEquipmentChoice: 'A',
+  backgroundEquipmentChoice: 'A',
+};
+
+/** A valid +2/+1 split drawn from whatever the background actually allows. */
+async function eligibleAsi(background: string) {
+  const bg = await srdFinders.findBackground(background);
+  const abilities = (bg.benefits.find((b) => b.type === 'ability_score')?.desc ?? '')
+    .split(',')
+    .map((n) => n.trim().slice(0, 3).toLowerCase());
+  return { [abilities[0]]: 2, [abilities[1]]: 1 };
+}
+
+async function buildOne(overrides: Partial<PartyMemberChoice>): Promise<Character> {
+  const background = overrides.background ?? 'Soldier';
+  const choice = {
+    ...base,
+    species: 'Human',
+    class: 'Fighter',
+    background,
+    abilityScoreIncrease: await eligibleAsi(background),
+    ...overrides,
+  } as PartyMemberChoice;
+  const scores = rollAndAssignAbilityScores('feat-test', 0, 0, {
+    name: choice.class,
+    saving_throws: [],
+  }).scores;
+  const party = await createParty([choice], [scores], srdFinders);
+  return party.members[0];
+}
+
+describe('applyOriginFeat', () => {
+  test('Soldier grants the Savage Attacker feat', async () => {
+    const pc = await buildOne({ background: 'Soldier' });
+    expect(pc.feats).toContain('Savage Attacker');
+  });
+
+  test('Farmer grants Tough: +2 max HP per level at creation', async () => {
+    const pc = await buildOne({ background: 'Farmer' });
+    expect(pc.feats).toContain('Tough');
+    const conMod = Math.floor((pc.abilityScores.con - 10) / 2);
+    // Human Fighter: d10 + CON mod + Tough's +2 at level 1 (no species HP trait).
+    expect(pc.maxHP).toBe(10 + conMod + 2);
+    expect(pc.hp).toBe(pc.maxHP);
+  });
+
+  test('Guard grants the Alert feat', async () => {
+    const alert = await buildOne({ background: 'Guard' });
+    expect(alert.feats).toContain('Alert');
+    // The +PB-to-initiative wiring lives in BandEncounter's combatant construction, keyed on
+    // `feats.includes('Alert')`.
+  });
+
+  test('Magic Initiate on a non-caster seeds a tiny loadout', async () => {
+    const fighter = await buildOne({ background: 'Acolyte' }); // Magic Initiate (Cleric)
+    expect(fighter.feats).toContain('Magic Initiate');
+    expect(fighter.cantripsKnown).toHaveLength(2);
+    expect(fighter.spellsPrepared).toHaveLength(1);
+    expect(fighter.spellSlotsMax).toEqual([0, 1]);
+    expect(fighter.spellSlotRecharge).toBe('longRest');
+  });
+
+  test('Magic Initiate on a full caster is recorded but leaves the loadout pristine', async () => {
+    const cleric = await buildOne({
+      class: 'Cleric',
+      background: 'Acolyte',
+      skillProficiencies: ['Insight', 'Religion'],
+    });
+    expect(cleric.feats).toContain('Magic Initiate');
+    // Cleric level-1 table: 3 cantrips, slots [0,2,...]; unchanged by the feat.
+    expect(cleric.cantripsKnown).toHaveLength(3);
+    expect(cleric.spellSlotsMax).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  test('Merchant grants Lucky: a Luck resource pool of proficiency bonus', async () => {
+    const pc = await buildOne({ background: 'Merchant' });
+    expect(pc.feats).toContain('Lucky');
+    const luck = pc.getResource('Luck');
+    expect(luck?.max).toBe(pc.proficiencyBonus);
+    expect(luck?.recharge).toBe('longRest');
+  });
+
+  test('Noble + Skilled: the three chosen skills land in proficiencies', async () => {
+    const pc = await buildOne({
+      background: 'Noble',
+      originSkillChoices: ['Arcana', 'Nature', 'Survival'],
+    });
+    expect(pc.feats).toContain('Skilled');
+    expect(pc.proficiencies).toEqual(expect.arrayContaining(['Arcana', 'Nature', 'Survival']));
+  });
+});

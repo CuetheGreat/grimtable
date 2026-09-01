@@ -28,6 +28,7 @@ import {
   parseSpeedFeet,
   parseUnarmoredDefenseAbilities,
   splitEquipmentItems,
+  extractStartingGold,
 } from './srd2024parse';
 import { findSpeciesHPTrait } from './srd2024parse';
 import type {
@@ -271,6 +272,13 @@ export async function buildCharacterFromSRD(
 
   const seededResource = await seedClassResource(classData, 1);
 
+  // SRD equipment options bundle a coin amount ("...and 4 GP", or a bare "155 GP"). Pull it out
+  // of the item list and surface it as starting gold rather than a phantom inventory entry.
+  const { items: startingItems, gold: startingGold } = extractStartingGold([
+    ...splitEquipmentItems(classEquipment),
+    ...splitEquipmentItems(backgroundEquipment),
+  ]);
+
   return {
     name: options.name,
     abilityScores: finalScores,
@@ -282,12 +290,10 @@ export async function buildCharacterFromSRD(
     backgroundFeat: await resolveBackgroundFeat(background, srd),
     level: 1,
     speed,
+    gold: startingGold,
     proficiencies,
     savingThrowProficiencies,
-    inventory: [
-      ...splitEquipmentItems(classEquipment),
-      ...splitEquipmentItems(backgroundEquipment),
-    ].map((name) => ({ name, equipped: true })),
+    inventory: startingItems.map((name) => ({ name, equipped: true })),
     resources: seededResource ? [{ ...seededResource, current: seededResource.max }] : [],
   };
 }
@@ -517,6 +523,13 @@ export async function resolveLevelUp(
       character.hp += perLevel;
       summary.hpGained += perLevel;
     }
+  }
+
+  // Tough (origin feat): +2 max HP on every level gained after taking it.
+  if ((character.feats ?? []).includes('Tough')) {
+    character.maxHP += 2;
+    character.hp += 2;
+    summary.hpGained += 2;
   }
 
   if (options.subclass) {

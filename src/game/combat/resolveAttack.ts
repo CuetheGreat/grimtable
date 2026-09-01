@@ -92,6 +92,8 @@ interface AttackShape {
   bonusDamageDice?: string;
   /** Final damage is multiplied by this (monster attacks use TUNING.MONSTER_DAMAGE_SCALE). */
   damageScale?: number;
+  /** Savage Attacker: roll the weapon's damage dice twice on a hit and keep the higher total. */
+  savageAttacker?: boolean;
 }
 
 function runAttack(
@@ -174,6 +176,11 @@ function runAttack(
     } else {
       const dmgRoll = rollDamage(shape.damageDice, isCrit);
       damage = Math.max(0, dmgRoll.total);
+      if (shape.savageAttacker) {
+        // Roll the weapon dice a second time and keep the better total. Approximated as
+        // once per attack rather than strictly once per turn.
+        damage = Math.max(damage, Math.max(0, rollDamage(shape.damageDice, isCrit).total));
+      }
       if (shape.bonusDamageDice) {
         damage += Math.max(0, rollDamage(shape.bonusDamageDice, isCrit).total);
       }
@@ -186,6 +193,10 @@ function runAttack(
           targetSlot.ref.hasCondition('Raging') &&
           ['bludgeoning', 'piercing', 'slashing'].includes(shape.damageType)
         ) {
+          damage = Math.floor(damage / 2);
+        }
+        // Species / feat damage resistance (Dwarven Resilience, Fiendish Legacy, …).
+        if (targetSlot.ref.resistsDamageType(shape.damageType)) {
           damage = Math.floor(damage / 2);
         }
         const before = targetSlot.ref.hp;
@@ -258,6 +269,7 @@ export function resolvePcAttack(
       attackerConds: pc.conditions,
       critRange: feat.critRange,
       bonusDamageDice: opts?.sneakDice,
+      savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
     },
     log,
     opts,

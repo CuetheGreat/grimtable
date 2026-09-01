@@ -17,8 +17,14 @@ import {
   parseSkillChoice,
   parseEquipmentChoice,
   parseCoreTraitsTable,
+  parseLineageTable,
   abilityKeyFromName,
+  SKILL_NAMES,
 } from '../../../engine/srd2024parse';
+import {
+  lineageTrait,
+  skillChoiceOptions,
+} from '../../../game/progression/speciesTraits';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../../game/progression/createParty';
 import type { Party } from '../../../game/party/Party';
@@ -26,6 +32,8 @@ import type { Ability, AbilityScores } from '../../../engine/character';
 import type {
   Open5eBackground,
   Open5eClass,
+  Open5eFeat,
+  Open5eSpecies,
 } from '../../../engine/srdTypes';
 import { sanitizeName } from '../../../game/textUtils';
 import { Sigil } from '../../art/Sigil';
@@ -54,15 +62,38 @@ interface DraftPC {
   backgroundEquipmentChoice: string;
   armor: string;
   shield: boolean;
+  /** Elven Lineage / Fiendish Legacy row name. */
+  speciesLineage: string;
+  /** Spellcasting ability for a lineage's granted spells. */
+  lineageSpellAbility: Ability | '';
+  /** Embedded species skill pick (Elf Keen Senses, Human Skillful). */
+  speciesSkillChoice: string;
+  /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
+  originSkillChoices: string[];
 }
 
-/** Everything derived from a PC's chosen class + background records. */
+/** Everything derived from a PC's chosen class + background + species records. */
 interface DraftContext {
   skillCount: number;
   skillOptions: string[];
   classLetters: string[];
   backgroundLetters: string[];
   eligibleAbilities: Ability[];
+  /** SRD species traits, minus the structural Size/Speed rows. */
+  speciesTraits: Array<{ name: string; desc: string }>;
+  /** Lineage/Legacy trait name + row options, when the species has one. */
+  lineageName?: string;
+  lineageOptions: string[];
+  lineageAbilityChoices: Ability[];
+  /** Embedded species skill choice (Keen Senses / Skillful). */
+  speciesSkillName?: string;
+  speciesSkillOptions: string[];
+  /** The background's origin feat. */
+  originFeatName: string;
+  originFeatDesc: string;
+  /** Extra skill picks the origin feat grants (Skilled -> 3). */
+  originSkillCount: number;
+  originSkillOptions: string[];
 }
 
 const DEFAULT_PARTY: Array<Pick<DraftPC, 'name' | 'className' | 'species' | 'background'>> = [
@@ -83,6 +114,10 @@ function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'backgr
     backgroundEquipmentChoice: 'A',
     armor: '',
     shield: false,
+    speciesLineage: '',
+    lineageSpellAbility: '',
+    speciesSkillChoice: '',
+    originSkillChoices: [],
   };
 }
 
@@ -107,15 +142,16 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
   const patch = (i: number, p: Partial<DraftPC>) =>
     setDrafts((d) => d.map((pc, idx) => (idx === i ? { ...pc, ...p } : pc)));
 
-  // Resolve the class + background records for the active PC and derive its choice context.
+  // Resolve the class + background + species records for the active PC and derive its context.
   const draft = drafts[active];
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [classData, background] = await Promise.all([
+        const [classData, background, species] = await Promise.all([
           srdFinders.findClass(draft.className) as Promise<Open5eClass>,
           srdFinders.findBackground(draft.background) as Promise<Open5eBackground>,
+          srdFinders.findSpecies(draft.species) as Promise<Open5eSpecies>,
         ]);
         const traits = parseCoreTraitsTable(
           classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE')?.desc ?? '',
@@ -127,6 +163,41 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         const eligible = (firstBenefitDesc(background, 'ability_score') ?? '')
           .split(',')
           .map((n) => abilityKeyFromName(n));
+
+        // Species traits (drop the structural Size/Speed rows).
+        const speciesTraits = species.traits
+          .filter((t) => t.type !== 'SIZE' && t.type !== 'SPEED')
+          .map((t) => ({ name: t.name, desc: t.desc }));
+
+        // Lineage / Legacy pick, if the species has one.
+        const lin = lineageTrait(species);
+        const lineageRows = lin ? parseLineageTable(lin.desc) : [];
+        const lineageAbilityChoices: Ability[] =
+          lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc)
+            ? ['int', 'wis', 'cha']
+            : [];
+
+        // Embedded species skill choice (Keen Senses / Skillful).
+        const skillTrait = species.traits.find(
+          (t) => /proficiency in .*skill/i.test(t.desc) && !parseLineageTable(t.desc).length,
+        );
+        const speciesSkillOptions = skillTrait ? skillChoiceOptions(skillTrait.desc) : [];
+
+        // Origin feat granted by the background.
+        const featBenefit = background.benefits.find((b) => b.type === 'feat');
+        const featRaw = featBenefit?.desc ?? '';
+        const featName = featRaw.replace(/\s*\(.*\)\s*$/, '').trim();
+        let originFeatDesc = featRaw;
+        if (featName) {
+          try {
+            const feat = (await srdFinders.findFeat(featName)) as Open5eFeat;
+            originFeatDesc = feat.benefits.map((b) => b.desc).join(' ');
+          } catch {
+            /* keep the raw benefit text */
+          }
+        }
+        const originSkillCount = featName === 'Skilled' ? 3 : 0;
+
         if (cancelled) return;
         setContexts((c) => ({
           ...c,
@@ -136,6 +207,16 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
             classLetters,
             backgroundLetters,
             eligibleAbilities: eligible,
+            speciesTraits,
+            lineageName: lin?.name,
+            lineageOptions: lineageRows.map((r) => r.name),
+            lineageAbilityChoices,
+            speciesSkillName: skillTrait?.name,
+            speciesSkillOptions,
+            originFeatName: featRaw || '—',
+            originFeatDesc,
+            originSkillCount,
+            originSkillOptions: [...SKILL_NAMES],
           },
         }));
       } catch {
@@ -145,15 +226,24 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     return () => {
       cancelled = true;
     };
-  }, [active, draft.className, draft.background]);
+  }, [active, draft.className, draft.background, draft.species]);
 
   const ctx = contexts[active];
 
-  // Reset choices that depend on class/background when either changes.
+  // Reset choices that depend on class/background/species when any changes.
   useEffect(() => {
-    patch(active, { skillProficiencies: [], asi: {}, scores: null, rerollCount: 0 });
+    patch(active, {
+      skillProficiencies: [],
+      asi: {},
+      scores: null,
+      rerollCount: 0,
+      speciesLineage: '',
+      lineageSpellAbility: '',
+      speciesSkillChoice: '',
+      originSkillChoices: [],
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.className, draft.background]);
+  }, [draft.className, draft.background, draft.species]);
 
   const roll = () => {
     const next = draft.scores ? draft.rerollCount + 1 : 0;
@@ -178,19 +268,35 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     else patch(active, { asi: { [picks[0]]: 1, [picks[1]]: 1, [picks[2]]: 1 } });
   };
 
+  // Party lookups and combat slots key on the (sanitized) PC name, so it must be non-empty and
+  // unique across the four PCs.
+  const cleanNames = drafts.map((pc) => sanitizeName(pc.name).toLowerCase());
+  const nameIssue = (i: number): 'empty' | 'duplicate' | null => {
+    const n = cleanNames[i];
+    if (!n) return 'empty';
+    if (cleanNames.filter((x) => x === n).length > 1) return 'duplicate';
+    return null;
+  };
+
   const asiTotal = Object.values(draft.asi).reduce((a, b) => a + (b ?? 0), 0);
-  const pcValid = (pc: DraftPC, c: DraftContext | undefined): boolean =>
+  const pcValid = (pc: DraftPC, c: DraftContext | undefined, i: number): boolean =>
     !!c &&
     !!pc.scores &&
     pc.skillProficiencies.length === c.skillCount &&
     asiTotalOf(pc) === 3 &&
-    pc.name.trim().length > 0;
+    nameIssue(i) === null &&
+    (c.lineageOptions.length === 0 || !!pc.speciesLineage) &&
+    (c.lineageAbilityChoices.length === 0 ||
+      pc.speciesLineage === '' ||
+      !!pc.lineageSpellAbility) &&
+    (c.speciesSkillOptions.length === 0 || !!pc.speciesSkillChoice) &&
+    pc.originSkillChoices.length === c.originSkillCount;
 
   function asiTotalOf(pc: DraftPC) {
     return Object.values(pc.asi).reduce((a, b) => a + (b ?? 0), 0);
   }
 
-  const allValid = drafts.every((pc, i) => pcValid(pc, contexts[i]));
+  const allValid = drafts.every((pc, i) => pcValid(pc, contexts[i], i));
 
   const begin = async () => {
     setBuilding(true);
@@ -207,9 +313,14 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         shield: pc.shield || undefined,
         classEquipmentChoice: pc.classEquipmentChoice,
         backgroundEquipmentChoice: pc.backgroundEquipmentChoice,
+        speciesLineage: pc.speciesLineage || undefined,
+        lineageSpellAbility: pc.lineageSpellAbility || undefined,
+        speciesSkillChoice: pc.speciesSkillChoice || undefined,
+        originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
       }));
       const scores = drafts.map((pc) => pc.scores as AbilityScores);
-      const party = await createParty(choices, scores, srdFinders, { gold: 25 });
+      // Starting gold comes from each PC's chosen equipment option; no flat stipend.
+      const party = await createParty(choices, scores, srdFinders);
       onComplete(party);
     } catch (e) {
       setBuildError(String(e));
@@ -239,14 +350,14 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
           Assemble your party
         </span>
         <span style={S.readyPill}>
-          {drafts.filter((pc, i) => pcValid(pc, contexts[i])).length}/4 ready
+          {drafts.filter((pc, i) => pcValid(pc, contexts[i], i)).length}/4 ready
         </span>
       </header>
 
       <div className="gt-gutter gt-scroll" style={{ ...S.layout, ...(narrow ? S.layoutNarrow : null) }}>
         <aside style={{ ...S.rail, ...(narrow ? S.railNarrow : null) }}>
           {drafts.map((pc, i) => {
-            const ok = pcValid(pc, contexts[i]);
+            const ok = pcValid(pc, contexts[i], i);
             return (
               <button
                 key={i}
@@ -296,9 +407,19 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
           <input
             value={draft.name}
             onChange={(e) => patch(active, { name: e.target.value })}
-            style={S.input}
+            style={{
+              ...S.input,
+              borderColor: nameIssue(active) ? 'var(--accent-red)' : 'var(--line-lit)',
+            }}
             maxLength={20}
           />
+          {nameIssue(active) && (
+            <span style={{ ...S.dim, color: 'var(--accent-red)' }}>
+              {nameIssue(active) === 'empty'
+                ? 'Give this adventurer a name.'
+                : 'Each adventurer needs a distinct name.'}
+            </span>
+          )}
         </label>
 
         <div style={S.row3}>
@@ -321,6 +442,115 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
             onChange={(v) => patch(active, { background: v })}
           />
         </div>
+
+        {ctx && (
+          <section style={S.section}>
+            <h3 style={S.h3}>
+              {draft.species} traits <span style={S.dim}>({ctx.speciesTraits.length})</span>
+            </h3>
+            <ul style={S.traitList}>
+              {ctx.speciesTraits.map((t) => (
+                <li key={t.name} style={S.traitItem}>
+                  <span style={S.traitName}>{t.name}</span>
+                  <span style={S.traitDesc}>{t.desc}</span>
+                </li>
+              ))}
+            </ul>
+
+            {ctx.lineageOptions.length > 0 && (
+              <div style={{ ...S.row3, marginTop: 'var(--space-md)' }}>
+                <Select
+                  label={ctx.lineageName ?? 'Lineage'}
+                  value={draft.speciesLineage}
+                  options={['', ...ctx.lineageOptions]}
+                  onChange={(v) => patch(active, { speciesLineage: v })}
+                />
+                {ctx.lineageAbilityChoices.length > 0 && draft.speciesLineage !== '' && (
+                  <div style={S.field}>
+                    <span style={S.label}>Lineage spellcasting ability</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {ctx.lineageAbilityChoices.map((a) => (
+                        <button
+                          key={a}
+                          type="button"
+                          onClick={() => patch(active, { lineageSpellAbility: a })}
+                          style={{
+                            ...S.chip,
+                            ...(draft.lineageSpellAbility === a ? S.chipOn : null),
+                          }}
+                        >
+                          {ABILITY_LABEL[a]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {ctx.speciesSkillOptions.length > 0 && (
+              <div style={{ marginTop: 'var(--space-md)' }}>
+                <span style={S.label}>{ctx.speciesSkillName ?? 'Species skill'} — pick one</span>
+                <div style={{ ...S.skillGrid, marginTop: 4 }}>
+                  {ctx.speciesSkillOptions.map((skill) => (
+                    <button
+                      key={skill}
+                      onClick={() => patch(active, { speciesSkillChoice: skill })}
+                      style={{
+                        ...S.chip,
+                        ...(draft.speciesSkillChoice === skill ? S.chipOn : null),
+                      }}
+                    >
+                      {skill}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {ctx && (
+          <section style={S.section}>
+            <h3 style={S.h3}>
+              Origin feat <span style={S.dim}>· {draft.background}</span>
+            </h3>
+            <p style={S.traitName}>{ctx.originFeatName}</p>
+            <p style={S.traitDesc}>{ctx.originFeatDesc}</p>
+            {ctx.originSkillCount > 0 && (
+              <div style={{ marginTop: 'var(--space-sm)' }}>
+                <span style={S.label}>
+                  Skilled — pick {ctx.originSkillCount} ({draft.originSkillChoices.length}/
+                  {ctx.originSkillCount})
+                </span>
+                <div style={{ ...S.skillGrid, marginTop: 4 }}>
+                  {ctx.originSkillOptions.map((skill) => {
+                    const on = draft.originSkillChoices.includes(skill);
+                    return (
+                      <button
+                        key={skill}
+                        onClick={() => {
+                          if (on) {
+                            patch(active, {
+                              originSkillChoices: draft.originSkillChoices.filter((s) => s !== skill),
+                            });
+                          } else if (draft.originSkillChoices.length < ctx.originSkillCount) {
+                            patch(active, {
+                              originSkillChoices: [...draft.originSkillChoices, skill],
+                            });
+                          }
+                        }}
+                        style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                      >
+                        {skill}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         <section style={S.section}>
           <div style={S.sectionHead}>
@@ -429,7 +659,7 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
 
           <div style={S.footer}>
             <span style={S.dim}>
-              {drafts.filter((pc, i) => pcValid(pc, contexts[i])).length}/4 ready
+              {drafts.filter((pc, i) => pcValid(pc, contexts[i], i)).length}/4 ready
             </span>
             <button
               style={{ ...S.btnPrimary, opacity: allValid && !building ? 1 : 0.5 }}
@@ -813,4 +1043,28 @@ const S: Record<string, React.CSSProperties> = {
     marginTop: 'var(--space-lg)',
   },
   dim: { color: 'var(--ash)', fontSize: '0.82rem' },
+  traitList: {
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+  },
+  traitItem: { display: 'flex', flexDirection: 'column', gap: 2 },
+  traitName: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    fontSize: '0.82rem',
+    letterSpacing: '0.06em',
+    color: 'var(--brass-lit)',
+    margin: 0,
+  },
+  traitDesc: {
+    fontSize: '0.8rem',
+    color: 'var(--bone-dim)',
+    lineHeight: 1.45,
+    margin: 0,
+    whiteSpace: 'pre-line',
+  },
 };

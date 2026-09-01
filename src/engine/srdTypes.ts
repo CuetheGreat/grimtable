@@ -28,7 +28,7 @@ export interface Open5eSubclass {
 
 export interface Open5eSpecies {
   name: string;
-  traits: Array<{ name: string; desc: string }>;
+  traits: Array<{ name: string; desc: string; type?: string | null; order?: number }>;
 }
 
 export interface Open5eBackground {

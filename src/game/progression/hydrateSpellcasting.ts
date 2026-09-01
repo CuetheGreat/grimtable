@@ -22,6 +22,25 @@ function prepRank(slug: string): number {
   return 2;
 }
 
+const byRank = (a: { slug: string; level: number }, b: { slug: string; level: number }) =>
+  prepRank(a.slug) - prepRank(b.slug) || a.level - b.level || a.slug.localeCompare(b.slug);
+
+/**
+ * Pick `count` spell slugs of exactly `level` from a class's SRD list, fight-defining spells
+ * first (same ranking `hydrateSpellcasting` uses). Used by Magic Initiate. Returns fewer than
+ * `count` only if the class list is that short.
+ */
+export async function pickSpells(
+  className: string,
+  opts: { level: number; count: number },
+): Promise<string[]> {
+  const spells = await listSpells2024({ className });
+  return [...spells.filter((s) => s.level === opts.level)]
+    .sort(byRank)
+    .slice(0, opts.count)
+    .map((s) => s.slug);
+}
+
 /** Set slots + the cantrip/prepared loadout on `character` in place. No-op for a non-caster. */
 export async function hydrateSpellcasting(character: Character): Promise<void> {
   const className = character.characterClass;
@@ -47,9 +66,6 @@ export async function hydrateSpellcasting(character: Character): Promise<void> {
     cantripCap = parseInt(prog['Cantrips'] ?? '', 10) || 0;
     preparedCap = parseInt(prog['Prepared Spells'] ?? '', 10) || 0;
   }
-
-  const byRank = (a: { slug: string; level: number }, b: { slug: string; level: number }) =>
-    prepRank(a.slug) - prepRank(b.slug) || a.level - b.level || a.slug.localeCompare(b.slug);
 
   const cantrips = [...classSpells.filter((s) => s.level === 0)].sort(byRank);
   // Paladin/Ranger genuinely get no cantrips; otherwise fall back to a sane count if the table is missing.

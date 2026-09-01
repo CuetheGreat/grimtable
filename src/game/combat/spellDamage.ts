@@ -20,13 +20,16 @@ export function dealDamage(
   targetId: string,
   amount: number,
   log: CombatLog,
+  damageType?: string,
 ): void {
   const slot = enc.slot(targetId);
   if (!slot) return;
   const ref = slot.ref as Ref;
-  const dmg = Math.max(0, Math.floor(amount));
+  let dmg = Math.max(0, Math.floor(amount));
 
   if (ref instanceof Character) {
+    // Species / feat damage resistance (Dwarven Resilience, Fiendish Legacy, …).
+    if (damageType && ref.resistsDamageType(damageType)) dmg = Math.floor(dmg / 2);
     if (ref.isUnconscious()) {
       // A downed PC taking damage loses a death save (two if it was a crit; callers pass the
       // pre-doubled amount so we can't tell — count one here, the melee coup-de-grace path in

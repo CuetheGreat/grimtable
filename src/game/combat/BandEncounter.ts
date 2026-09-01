@@ -52,7 +52,10 @@ export class BandEncounter {
         ac: pc.effectiveAC(),
         hp: pc.hp,
         maxHp: pc.maxHP,
-        initiative: rollDie(20) + pc.abilityModifier('dex'),
+        initiative:
+          rollDie(20) +
+          pc.abilityModifier('dex') +
+          ((pc.feats ?? []).includes('Alert') ? pc.proficiencyBonus : 0),
         isPersistedCharacter: true,
         xp: 0,
         team: 'party',

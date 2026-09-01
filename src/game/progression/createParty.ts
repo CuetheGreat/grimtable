@@ -13,6 +13,8 @@ import type { Ability, AbilityScores, CharacterOptions } from '../../engine/char
 import { Party } from '../party/Party';
 import { hydrateSpellcasting } from './hydrateSpellcasting';
 import { applyClassFeatures } from './classFeatures';
+import { applySpeciesTraits } from './speciesTraits';
+import { applyOriginFeat } from './originFeats';
 
 export interface PartyMemberChoice {
   name: string;
@@ -28,6 +30,14 @@ export interface PartyMemberChoice {
   toolProficiencies?: string[];
   classEquipmentChoice: string;
   backgroundEquipmentChoice: string;
+  /** Elven Lineage / Fiendish Legacy row name (e.g. "Wood Elf", "Infernal"). */
+  speciesLineage?: string;
+  /** Spellcasting ability chosen for a lineage's granted spells. */
+  lineageSpellAbility?: Ability;
+  /** Embedded species skill pick (Elf Keen Senses, Human Skillful). */
+  speciesSkillChoice?: string;
+  /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
+  originSkillChoices?: string[];
 }
 
 /** Builds one Character's CharacterOptions from a choice + its rolled base ability scores. */
@@ -70,13 +80,22 @@ export async function createParty(
     choices.map((choice, i) => createPartyMember(choice, rolledScores[i], srd)),
   );
   // Hydrate spellcasting on real Character instances, then hand the party their JSON.
+  let startingGold = opts?.gold ?? 0;
   const hydrated = await Promise.all(
-    memberOptions.map(async (options) => {
+    memberOptions.map(async (options, i) => {
       const c = Character.fromJSON(options);
       await hydrateSpellcasting(c);
       applyClassFeatures(c);
+      // Species traits + origin feat run after spellcasting so lineage cantrips / Magic Initiate
+      // can extend an already-built loadout (and seed one for a non-caster).
+      await applySpeciesTraits(c, choices[i], srd);
+      await applyOriginFeat(c, choices[i], srd);
+      // Party-based play pools gold: fold each PC's starting coins into the shared purse and
+      // zero their personal pouch.
+      startingGold += c.gold;
+      c.gold = 0;
       return c.toJSON();
     }),
   );
-  return new Party({ members: hydrated, gold: opts?.gold ?? 0 });
+  return new Party({ members: hydrated, gold: startingGold });
 }

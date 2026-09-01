@@ -115,6 +115,23 @@ describe('buildCharacterFromSRD', () => {
     expect(built.inventory!.every((i) => i.equipped)).toBe(true);
   });
 
+  test('pulls starting gold out of the equipment options instead of leaving it in inventory', async () => {
+    // Fighter option A ends "...and 4 GP"; Soldier background option A ends "...14 GP".
+    const built = await buildCharacterFromSRD(base, srdFinders);
+    expect(built.gold).toBe(18);
+    expect(built.inventory!.some((i) => /\bGP\b/i.test(i.name))).toBe(false);
+  });
+
+  test('the all-cash equipment option becomes gold, not an item', async () => {
+    // Fighter option C is a bare "155 GP"; Soldier option B is "50 GP".
+    const built = await buildCharacterFromSRD(
+      { ...base, classEquipmentChoice: 'C', backgroundEquipmentChoice: 'B' },
+      srdFinders,
+    );
+    expect(built.gold).toBe(205);
+    expect(built.inventory!.some((i) => /\bGP\b/i.test(i.name))).toBe(false);
+  });
+
   test('throws for an invalid equipment letter', async () => {
     await expect(
       buildCharacterFromSRD({ ...base, classEquipmentChoice: 'Z' }, srdFinders),

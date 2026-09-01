@@ -44,7 +44,12 @@ function targetAC(ref: Character | Monster): number {
   return ref instanceof Character ? ref.effectiveAC() : ref.ac;
 }
 
-function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'], dc: number): {
+function targetSave(
+  ref: Character | Monster,
+  ability: SpellEffect['saveAbility'],
+  dc: number,
+  condition?: string,
+): {
   natural: number;
   total: number;
   success: boolean;
@@ -52,7 +57,9 @@ function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'
   if (!ability) return { natural: 0, total: 0, success: false };
   if (ref instanceof Monster) return ref.savingThrow(ability, dc);
   const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
-  const check = ref.rollAbilityCheck(ability, dc, { isSavingThrow: true, proficient });
+  // Species traits (Fey Ancestry vs Charmed, Dwarven Resilience vs Poisoned, …).
+  const advantage = !!condition && ref.hasSaveAdvantageAgainst(condition);
+  const check = ref.rollAbilityCheck(ability, dc, { isSavingThrow: true, proficient, advantage });
   return { natural: check.roll.chosen, total: check.roll.total, success: check.success };
 }
 
@@ -108,7 +115,7 @@ export function resolveSpell(
         let dmg = 0;
         if (hit && dice) {
           dmg = Math.max(0, rollDamage(dice, crit).total);
-          dealDamage(enc, targetId, dmg, log);
+          dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         }
         log.push({
           kind: 'attack',
@@ -126,7 +133,7 @@ export function resolveSpell(
         break;
       }
       case 'save-damage': {
-        const save = targetSave(tRef, effect.saveAbility, dc);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
         let dmg = dice ? Math.max(0, rollDamage(dice, false).total) : 0;
         if (save.success) dmg = effect.onSave === 'half' ? Math.floor(dmg / 2) : 0;
         log.push({
@@ -139,7 +146,7 @@ export function resolveSpell(
           success: save.success,
           effect: `${effect.name} (${dmg} ${effect.damageTypes[0] ?? 'damage'})`,
         });
-        if (dmg > 0) dealDamage(enc, targetId, dmg, log);
+        if (dmg > 0) dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         break;
       }
       case 'auto-damage': {
@@ -147,7 +154,7 @@ export function resolveSpell(
         const darts = 3 + Math.max(0, (slotLevel || 1) - 1);
         let total = 0;
         for (let i = 0; i < darts; i++) total += rollDie(4) + 1;
-        dealDamage(enc, targetId, total, log);
+        dealDamage(enc, targetId, total, log, 'force');
         log.push({
           kind: 'attack',
           attacker: caster.name,
@@ -164,7 +171,7 @@ export function resolveSpell(
         break;
       }
       case 'save-condition': {
-        const save = targetSave(tRef, effect.saveAbility, dc);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),

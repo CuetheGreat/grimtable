@@ -99,17 +99,31 @@ describe('createParty', () => {
   test('mismatched array lengths throw', async () => {
     await expect(createParty(CHOICES, [], srdFinders)).rejects.toThrow(/same length/);
   });
+
+  test('folds each PC starting gold into the shared purse and zeroes personal pouches', async () => {
+    const scores = CHOICES.map((c, i) =>
+      rollAndAssignAbilityScores('gold-seed', i, 0, { name: c.class, saving_throws: [] }).scores,
+    );
+    const party = await createParty(CHOICES, scores, srdFinders, { gold: 25 });
+    // 25 stipend + parsed coins from four option-A picks (Fighter 4 + Soldier 14 + Rogue 8 +
+    // Criminal 10 + Wizard 5 + Sage 8 + Cleric 7 + Acolyte 8).
+    expect(party.gold).toBe(95);
+    expect(party.members.every((m) => m.gold === 0)).toBe(true);
+    expect(party.members.every((m) => !m.inventory.some((i) => /\bGP\b/i.test(i.name)))).toBe(true);
+  });
 });
 
 describe('Party', () => {
   test('shared gold pool', async () => {
     const party = await makeParty();
-    expect(party.gold).toBe(25);
+    // 25 stipend + each PC's parsed starting coins from their equipment option.
+    const start = party.gold;
+    expect(start).toBeGreaterThan(25);
     expect(party.spendGold(10)).toBe(true);
-    expect(party.gold).toBe(15);
-    expect(party.spendGold(100)).toBe(false);
+    expect(party.gold).toBe(start - 10);
+    expect(party.spendGold(start * 10)).toBe(false);
     party.addGold(5);
-    expect(party.gold).toBe(20);
+    expect(party.gold).toBe(start - 5);
   });
 
   test('isWiped only when every member is down; isDead needs all dead', async () => {
@@ -126,7 +140,7 @@ describe('Party', () => {
     const party = await makeParty();
     party.spendGold(5);
     const restored = Party.fromJSON(JSON.parse(JSON.stringify(party.toJSON())));
-    expect(restored.gold).toBe(20);
+    expect(restored.gold).toBe(party.gold);
     expect(restored.members.map((m) => m.name)).toEqual(['Bram', 'Sable', 'Wren', 'Piety']);
     expect(restored.member('Bram')!.effectiveAC()).toBe(party.member('Bram')!.effectiveAC());
     restored.longRestAll();
