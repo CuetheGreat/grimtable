@@ -7,7 +7,7 @@
  * @module game/state/GameStateManager
  */
 
-import type { Party } from '../party/Party';
+import { Party } from '../party/Party';
 import { resolveLevelUp } from '../../engine/characterBuilder';
 import { hydrateSpellcasting } from '../progression/hydrateSpellcasting';
 import { applyClassFeatures } from '../progression/classFeatures';
@@ -363,6 +363,58 @@ export class GameStateManager {
       notes: [`Short rest (${SHORT_RESTS_PER_FLOOR - this.shortRestsUsed} left this floor).`],
     };
   }
+
+  /* -- persistence -- */
+
+  /** True when the run can be saved (not mid-combat, not on a terminal screen). */
+  canSave(): boolean {
+    return this.phase === 'exploration' || this.phase === 'rest' || this.phase === 'shop';
+  }
+
+  serialize(): RunSave {
+    return {
+      version: 1,
+      seed: this.seed,
+      party: this.party.toJSON(),
+      map: this.map,
+      run: {
+        phase: this.phase,
+        floor: this.floor,
+        currentRoomId: this.currentRoomId,
+        shortRestsUsed: this.shortRestsUsed,
+        stats: this.stats,
+        shopStock: this.shopStock,
+      },
+    };
+  }
+
+  static restore(save: RunSave): GameStateManager {
+    const party = Party.fromJSON(save.party);
+    const gsm = new GameStateManager(party, save.map, save.seed);
+    gsm.phase = save.run.phase;
+    gsm.floor = save.run.floor;
+    gsm.currentRoomId = save.run.currentRoomId;
+    gsm.shortRestsUsed = save.run.shortRestsUsed;
+    gsm.stats = { ...save.run.stats };
+    gsm.shopStock = save.run.shopStock ?? [];
+    return gsm;
+  }
+}
+
+/** The serialized shape of a run. */
+export interface RunSave {
+  version: 1;
+  seed: string;
+  party: ReturnType<Party['toJSON']>;
+  map: DungeonMap;
+  run: {
+    phase: GamePhase;
+    floor: number;
+    currentRoomId: string;
+    shortRestsUsed: number;
+    stats: RunStats;
+    shopStock: ShopEntry[];
+  };
 }
 
 /** Rough hit-die size by class (matches the SRD class hit dice; used for short-rest healing). */

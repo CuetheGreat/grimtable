@@ -12,7 +12,7 @@ type Screen = { name: 'start' } | { name: 'create'; seed: string } | { name: 'ru
 function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
-  const { startRun, snapshot } = useGame();
+  const { startRun, continueRun, snapshot, saveMeta } = useGame();
 
   // When the run context is cleared (RunScreen's end-screen "New run"), return to the start.
   useEffect(() => {
@@ -24,6 +24,16 @@ function Shell() {
       <div style={S.center}>
         <h1 style={S.title}>grimtable</h1>
         <p style={S.tag}>A faithful 5e SRD party roguelike</p>
+        {saveMeta && (
+          <button
+            style={{ ...S.primary, background: 'var(--accent-green)' }}
+            onClick={() => {
+              if (continueRun()) setScreen({ name: 'run' });
+            }}
+          >
+            Continue — floor {saveMeta.floor}, level {saveMeta.level} ({saveMeta.party.join(', ')})
+          </button>
+        )}
         <div style={S.startRow}>
           <input
             placeholder="run seed (optional)"
