@@ -10,6 +10,7 @@
 import type { Party } from '../party/Party';
 import { resolveLevelUp } from '../../engine/characterBuilder';
 import { hydrateSpellcasting } from '../progression/hydrateSpellcasting';
+import { applyClassFeatures } from '../progression/classFeatures';
 import { srdFinders } from '../../data/srdFinders';
 import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
@@ -271,6 +272,7 @@ export class GameStateManager {
         member.addCondition('Unconscious');
       }
       await hydrateSpellcasting(member); // refresh slots for the new level
+      applyClassFeatures(member);
     }
   }
 

@@ -12,6 +12,7 @@ import type { SrdFinders } from '../../engine/srdTypes';
 import type { Ability, AbilityScores, CharacterOptions } from '../../engine/character';
 import { Party } from '../party/Party';
 import { hydrateSpellcasting } from './hydrateSpellcasting';
+import { applyClassFeatures } from './classFeatures';
 
 export interface PartyMemberChoice {
   name: string;
@@ -73,6 +74,7 @@ export async function createParty(
     memberOptions.map(async (options) => {
       const c = Character.fromJSON(options);
       await hydrateSpellcasting(c);
+      applyClassFeatures(c);
       return c.toJSON();
     }),
   );

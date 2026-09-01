@@ -320,6 +320,12 @@ export interface CharacterOptions {
   spellsPrepared?: string[];
   /** The spell currently being concentrated on, if any. */
   concentratingOn?: { spell: string; roundsRemaining?: number };
+  /**
+   * Free-form per-class feature state (grimtable extension): extra-attack count, Sneak Attack
+   * dice, Rage damage/rounds, Ki die, crit range, fighting styles, etc. Written by
+   * applyClassFeatures; read by the combat resolvers.
+   */
+  featureState?: Record<string, unknown>;
   hasInspiration?: boolean;
   gold?: number;
   persona?: CharacterPersona;
@@ -370,6 +376,7 @@ export class Character {
   cantripsKnown: string[];
   spellsPrepared: string[];
   concentratingOn?: { spell: string; roundsRemaining?: number };
+  featureState: Record<string, unknown>;
   hasInspiration: boolean;
   gold: number;
   persona?: CharacterPersona;
@@ -425,6 +432,7 @@ export class Character {
     this.cantripsKnown = params.cantripsKnown ?? [];
     this.spellsPrepared = params.spellsPrepared ?? [];
     this.concentratingOn = params.concentratingOn;
+    this.featureState = params.featureState ?? {};
     this.hasInspiration = params.hasInspiration ?? false;
     this.gold = params.gold ?? 0;
     this.persona = params.persona;
@@ -1111,6 +1119,7 @@ export class Character {
       cantripsKnown: this.cantripsKnown,
       spellsPrepared: this.spellsPrepared,
       concentratingOn: this.concentratingOn,
+      featureState: this.featureState,
       hasInspiration: this.hasInspiration,
       gold: this.gold,
       persona: this.persona,

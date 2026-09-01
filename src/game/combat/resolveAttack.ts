@@ -14,6 +14,7 @@ import { inMeleeReach } from './bands';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
 import { resolvePrimaryWeapon } from './weapons';
+import { featureState } from '../progression/classFeatures';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
 function withMod(dice: string, mod: number): string {
@@ -82,6 +83,10 @@ interface AttackShape {
   damageType: string;
   ranged: boolean;
   attackerConds: Condition[];
+  /** Lowest natural d20 that crits (20 normally; 19/18 for a Champion). */
+  critRange?: number;
+  /** Extra damage dice added on a hit and doubled on a crit (e.g. Sneak Attack "3d6"). */
+  bonusDamageDice?: string;
 }
 
 function runAttack(
@@ -131,8 +136,10 @@ function runAttack(
   const targetAC =
     targetSlot.ref instanceof Character ? targetSlot.ref.effectiveAC() : (targetSlot.ref as Monster).ac;
   const roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
-  const isCrit = roll.isCriticalHit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
-  const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
+  const critRange = shape.critRange ?? 20;
+  const rolledCrit = roll.chosen >= critRange && !roll.isCriticalMiss;
+  const isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+  const hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
 
   let damage = 0;
   let outcome: 'hit' | 'miss' | 'crit' | 'critical-miss';
@@ -157,6 +164,9 @@ function runAttack(
     } else {
       const dmgRoll = rollDamage(shape.damageDice, isCrit);
       damage = Math.max(0, dmgRoll.total);
+      if (shape.bonusDamageDice) {
+        damage += Math.max(0, rollDamage(shape.bonusDamageDice, isCrit).total);
+      }
       if (targetSlot.ref instanceof Character) {
         const before = targetSlot.ref.hp;
         targetSlot.ref.takeDamage(damage);
@@ -188,19 +198,30 @@ function runAttack(
   return ev;
 }
 
-/** Resolve a PC's primary-weapon attack against a target. */
+/**
+ * Resolve a PC's primary-weapon attack. Applies Fighting Style (Archery +2 to hit, Dueling +2
+ * damage with a one-handed melee weapon), Champion crit range, and an optional Sneak Attack
+ * rider (`sneakDice`, e.g. "3d6") when the caller has established the once-per-turn condition.
+ */
 export function resolvePcAttack(
   enc: BandEncounter,
   pcId: string,
   targetId: string,
   log: CombatLog,
-  opts?: AdvState,
+  opts?: AdvState & { sneakDice?: string },
 ): CombatEvent {
   const pc = enc.slot(pcId)!.ref as Character;
   const weapon = resolvePrimaryWeapon(pc);
+  const feat = featureState(pc);
   const abilityMod = pc.abilityModifier(weapon.ability);
-  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus();
-  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus());
+
+  const archery = weapon.stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
+  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile;
+  const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
+
+  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery;
+  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling);
+
   return runAttack(
     enc,
     pcId,
@@ -213,6 +234,8 @@ export function resolvePcAttack(
       damageType: weapon.stats.type,
       ranged: !!weapon.stats.ranged,
       attackerConds: pc.conditions,
+      critRange: feat.critRange,
+      bonusDamageDice: opts?.sneakDice,
     },
     log,
     opts,

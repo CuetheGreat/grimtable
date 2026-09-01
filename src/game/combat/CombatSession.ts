@@ -20,6 +20,7 @@ import { bandMoveBudget, type Band } from './bands';
 import { resolvePrimaryWeapon } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
+import { featureState } from '../progression/classFeatures';
 
 export type CombatChoice =
   | { kind: 'attack'; targetId: string; label: string }
@@ -34,9 +35,14 @@ export interface TurnState {
   actorId: string;
   isPC: boolean;
   round: number;
+  /** The action for the turn has been spent (attack / cast / dodge / dash / disengage). */
   hasActed: boolean;
+  /** Weapon attacks still available this turn (1 + Extra Attack). */
+  attacksLeft: number;
   bandStepsLeft: number;
   dodging: boolean;
+  /** Sneak Attack already applied this turn. */
+  sneakUsed: boolean;
 }
 
 export interface CombatOptions {
@@ -90,19 +96,24 @@ export class CombatSession {
     const band = this.enc.bandOf(this.turn.actorId);
     const enemies = this.enc.enemiesOf(this.turn.actorId);
 
-    if (!this.turn.hasActed) {
-      // Weapon attacks against reachable enemies.
+    // Weapon attacks: available for the first attack (uses the action) and any Extra Attacks.
+    const canAttack = (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
+    if (canAttack) {
       const weapon = resolvePrimaryWeapon(pc);
+      const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
+      const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
       for (const e of enemies) {
-        const reachable = weapon.stats.ranged || e.band === band;
-        if (reachable) {
+        if (weapon.stats.ranged || e.band === band) {
           out.push({
             kind: 'attack',
             targetId: e.id,
-            label: `Attack ${e.id} (${weapon.stats.name})`,
+            label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
           });
         }
       }
+    }
+
+    if (!this.turn.hasActed) {
       // Spells.
       if (this.book) {
         for (const c of this.castChoices(pc, enemies)) out.push(c);
@@ -198,10 +209,17 @@ export class CombatSession {
     const actorId = this.turn.actorId;
 
     switch (choice.kind) {
-      case 'attack':
-        resolvePcAttack(this.enc, actorId, choice.targetId, this.log, this.dodgeMod(choice.targetId));
+      case 'attack': {
+        const sneakDice = this.sneakAttackDice(actorId, choice.targetId);
+        resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
+          ...this.dodgeMod(choice.targetId),
+          sneakDice,
+        });
+        if (sneakDice) this.turn.sneakUsed = true;
+        this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
         this.turn.hasActed = true;
         break;
+      }
       case 'cast': {
         const eff = this.book?.get(choice.spellSlug);
         if (eff) {
@@ -258,13 +276,16 @@ export class CombatSession {
     const slot = this.enc.slot(actorId)!;
     const isPC = slot.ref instanceof Character;
     const steps = isPC ? bandMoveBudget(this.pcSpeed(actorId)) : 0;
+    const attacks = isPC ? featureState(slot.ref as Character).extraAttacks + 1 : 0;
     return {
       actorId,
       isPC,
       round: this.enc.round,
       hasActed: false,
+      attacksLeft: attacks,
       bandStepsLeft: steps,
       dodging: false,
+      sneakUsed: false,
     };
   }
 
@@ -357,6 +378,28 @@ export class CombatSession {
     return this.dodgers.has(targetId) ? { disadvantage: true } : {};
   }
 
+  /**
+   * Rogue Sneak Attack dice for this attack, or undefined. Triggers once per turn when the
+   * attacker has an ally in the target's band or the target is Prone/Restrained/Stunned/
+   * Paralyzed (a stand-in for "you have advantage").
+   */
+  private sneakAttackDice(attackerId: string, targetId: string): string | undefined {
+    if (this.turn.sneakUsed) return undefined;
+    const pc = this.enc.slot(attackerId)?.ref;
+    if (!(pc instanceof Character)) return undefined;
+    const dice = featureState(pc).sneakAttackDice;
+    if (dice <= 0) return undefined;
+    const target = this.enc.slot(targetId);
+    if (!target) return undefined;
+    const allyAdjacent = this.enc
+      .alliesOf(attackerId)
+      .some((a) => a.band === target.band);
+    const exposed = target.ref.conditions.some((c) =>
+      ['Prone', 'Restrained', 'Stunned', 'Paralyzed'].includes(c.name),
+    );
+    return allyAdjacent || exposed ? `${dice}d6` : undefined;
+  }
+
   private pcSpeed(id: string): number {
     const ref = this.enc.slot(id)?.ref;
     return ref instanceof Character ? ref.effectiveSpeed() ?? 30 : 30;
@@ -392,6 +435,8 @@ export class CombatSession {
       if (heal) return heal;
     }
 
+    const isCaster = pc.cantripsKnown.length > 0 || pc.spellsPrepared.length > 0;
+
     if (!this.turn.hasActed) {
       // AoE the most-crowded enemy band (2+ targets).
       const aoe = casts
@@ -405,18 +450,30 @@ export class CombatSession {
       // Single-target leveled nuke.
       const nuke = casts.find((c) => {
         const eff = this.book?.get(c.spellSlug);
-        return eff && !eff.isCantrip && (eff.kind === 'attack-damage' || eff.kind === 'auto-damage' || eff.kind === 'save-damage');
+        return (
+          eff &&
+          !eff.isCantrip &&
+          (eff.kind === 'attack-damage' || eff.kind === 'auto-damage' || eff.kind === 'save-damage')
+        );
       });
       if (nuke) return nuke;
 
-      // Weapon attack the lowest-HP reachable enemy.
-      if (attacks.length > 0) {
-        return [...attacks].sort(
-          (a, b) => (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
-        )[0];
+      // A caster with a damage cantrip prefers it over a weak weapon poke.
+      if (isCaster) {
+        const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
+        if (cantrip) return cantrip;
       }
+    }
 
-      // Damage cantrip.
+    // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack.
+    if (attacks.length > 0) {
+      return [...attacks].sort(
+        (a, b) => (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
+      )[0];
+    }
+
+    // Non-caster with nothing in reach, or a caster out of everything: try a cantrip anyway.
+    if (!this.turn.hasActed) {
       const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
       if (cantrip) return cantrip;
     }
@@ -440,10 +497,11 @@ export class CombatSession {
       const choice = this.suggest();
       this.act(choice);
       if (choice.kind === 'endTurn') continue;
-      // A PC gets one action + one move; if it has acted and can't/ won't move, end the turn.
-      if (this.turn.hasActed && !(this.turn.bandStepsLeft > 0 && this.suggest().kind === 'move')) {
-        this.endTurn();
-      }
+      // End the turn once the action is spent AND there's no Extra Attack or worthwhile move left.
+      const next = this.suggest();
+      const productiveFollowUp =
+        next.kind === 'attack' || (this.turn.bandStepsLeft > 0 && next.kind === 'move');
+      if (this.turn.hasActed && !productiveFollowUp) this.endTurn();
     }
   }
 }
