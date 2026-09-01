@@ -107,12 +107,19 @@ describe('generateDungeon', () => {
 });
 
 describe('buildEncounter', () => {
-  test('draws monsters up to the target difficulty for a low-level party', async () => {
+  test('draws a bounded monster set for a low-level party (budget-scaled by TUNING)', async () => {
     const enc = await buildEncounter([1, 1, 1, 1], 'medium', { seed: 's1', kind: 'combat' });
     expect(enc.monsters.length).toBeGreaterThan(0);
     expect(enc.monsters.length).toBeLessThanOrEqual(8);
-    expect(['medium', 'hard', 'deadly']).toContain(enc.achievedDifficulty);
+    // The budget scale means a 'medium' target lands around easy/medium, not above.
+    expect(['easy', 'medium', 'hard']).toContain(enc.achievedDifficulty);
     expect(enc.totalXP).toBeGreaterThan(0);
+  });
+
+  test('a harder target draws more/stronger monsters than an easy one', async () => {
+    const easy = await buildEncounter([5, 5, 5, 5], 'easy', { seed: 'cmp', kind: 'combat' });
+    const hard = await buildEncounter([5, 5, 5, 5], 'hard', { seed: 'cmp', kind: 'combat' });
+    expect(hard.totalXP).toBeGreaterThan(easy.totalXP);
   });
 
   test('a boss encounter leads with an apex creature', async () => {

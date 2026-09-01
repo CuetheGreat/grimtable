@@ -10,6 +10,8 @@
  */
 
 import { Character } from '../../engine/character';
+import { rollDamage } from '../../engine/dice';
+import { TUNING } from '../config/tuning';
 import type { BandEncounter } from './BandEncounter';
 import { Monster } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
@@ -29,6 +31,8 @@ export type CombatChoice =
   | { kind: 'dodge'; label: string }
   | { kind: 'dash'; label: string }
   | { kind: 'disengage'; label: string }
+  | { kind: 'rage'; label: string }
+  | { kind: 'secondWind'; label: string }
   | { kind: 'endTurn'; label: string };
 
 export interface TurnState {
@@ -114,6 +118,15 @@ export class CombatSession {
     }
 
     if (!this.turn.hasActed) {
+      // Class actions.
+      const rage = pc.getResource('Rage');
+      if (pc.characterClass === 'Barbarian' && !pc.hasCondition('Raging') && (rage?.current ?? 0) > 0) {
+        out.push({ kind: 'rage', label: 'Rage' });
+      }
+      const sw = pc.getResource('Second Wind');
+      if (pc.characterClass === 'Fighter' && (sw?.current ?? 0) > 0) {
+        out.push({ kind: 'secondWind', label: 'Second Wind (heal)' });
+      }
       // Spells.
       if (this.book) {
         for (const c of this.castChoices(pc, enemies)) out.push(c);
@@ -247,6 +260,31 @@ export class CombatSession {
         this.turn.hasActed = true;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Dodging', applied: true });
         break;
+      case 'rage': {
+        const pc = this.enc.slot(actorId)!.ref as Character;
+        pc.useResource('Rage');
+        pc.addCondition('Raging', { roundsRemaining: TUNING.RAGE_ROUNDS });
+        this.turn.hasActed = true;
+        this.log.push({ kind: 'condition', who: actorId, condition: 'Raging', applied: true });
+        break;
+      }
+      case 'secondWind': {
+        const pc = this.enc.slot(actorId)!.ref as Character;
+        pc.useResource('Second Wind');
+        const healed = pc.heal(rollDamage('1d10').total + (pc.level ?? 1));
+        this.turn.hasActed = true;
+        this.log.push({
+          kind: 'save',
+          who: pc.name,
+          ability: 'heal',
+          dc: 0,
+          natural: 0,
+          total: healed,
+          success: true,
+          effect: `Second Wind (+${healed} HP)`,
+        });
+        break;
+      }
       case 'dash':
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;
@@ -436,6 +474,24 @@ export class CombatSession {
     }
 
     const isCaster = pc.cantripsKnown.length > 0 || pc.spellsPrepared.length > 0;
+    const bloodied = pc.hp > 0 && pc.hp < pc.maxHP * TUNING.BLOODIED_FRACTION;
+    const band = this.enc.bandOf(this.turn.actorId);
+    const enemyInBand = this.enc.enemiesOf(this.turn.actorId).some((e) => e.band === band);
+
+    if (!this.turn.hasActed) {
+      // Barbarian: rage up front.
+      const rage = choices.find((c) => c.kind === 'rage');
+      if (rage) return rage;
+      // Fighter: Second Wind when bloodied.
+      const sw = choices.find((c) => c.kind === 'secondWind');
+      if (sw && bloodied) return sw;
+    }
+
+    // A caster caught in melee retreats before doing anything else.
+    if (isCaster && band === 'melee' && enemyInBand) {
+      const out = choices.find((c) => c.kind === 'move' && c.direction === 'out');
+      if (out) return out;
+    }
 
     if (!this.turn.hasActed) {
       // AoE the most-crowded enemy band (2+ targets).
@@ -481,6 +537,12 @@ export class CombatSession {
     // Close distance toward the fight.
     const moveIn = choices.find((c) => c.kind === 'move' && c.direction === 'in');
     if (moveIn && pc.hp > 0) return moveIn;
+
+    // Bloodied with nothing useful to do — take the Dodge rather than stand and be hit.
+    if (bloodied && !this.turn.hasActed) {
+      const dodge = choices.find((c) => c.kind === 'dodge');
+      if (dodge) return dodge;
+    }
 
     return { kind: 'endTurn', label: 'End turn' };
   }

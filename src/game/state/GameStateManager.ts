@@ -11,6 +11,7 @@ import type { Party } from '../party/Party';
 import { resolveLevelUp } from '../../engine/characterBuilder';
 import { hydrateSpellcasting } from '../progression/hydrateSpellcasting';
 import { applyClassFeatures } from '../progression/classFeatures';
+import { TUNING } from '../config/tuning';
 import { srdFinders } from '../../data/srdFinders';
 import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
@@ -38,7 +39,7 @@ export interface RunSnapshot {
   pendingEncounter: BuiltEncounter | null;
 }
 
-const SHORT_RESTS_PER_FLOOR = 2;
+const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
 
 export class GameStateManager {
   readonly party: Party;
@@ -236,7 +237,7 @@ export class GameStateManager {
   private settleCombatIfOver(): ActionResult | null {
     if (!this.combat || !this.combat.isOver()) return null;
     const outcome = this.combat.outcome();
-    const xp = this.combat.xpEarned();
+    const xp = Math.round(this.combat.xpEarned() * TUNING.XP_DISPLAY_SCALE);
     this.stats.xpEarned += xp;
     this.stats.monstersDefeated += (this.pendingEncounter?.monsters ?? []).filter((m) => m.isDown()).length;
     const rounds = this.combat.turnState().round;

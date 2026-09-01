@@ -15,6 +15,7 @@ import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
 import { resolvePrimaryWeapon } from './weapons';
 import { featureState } from '../progression/classFeatures';
+import { TUNING } from '../config/tuning';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
 function withMod(dice: string, mod: number): string {
@@ -87,6 +88,8 @@ interface AttackShape {
   critRange?: number;
   /** Extra damage dice added on a hit and doubled on a crit (e.g. Sneak Attack "3d6"). */
   bonusDamageDice?: string;
+  /** Final damage is multiplied by this (monster attacks use TUNING.MONSTER_DAMAGE_SCALE). */
+  damageScale?: number;
 }
 
 function runAttack(
@@ -167,7 +170,17 @@ function runAttack(
       if (shape.bonusDamageDice) {
         damage += Math.max(0, rollDamage(shape.bonusDamageDice, isCrit).total);
       }
+      if (shape.damageScale !== undefined) {
+        damage = Math.max(1, Math.round(damage * shape.damageScale));
+      }
       if (targetSlot.ref instanceof Character) {
+        // Barbarian Rage: resistance to bludgeoning/piercing/slashing.
+        if (
+          targetSlot.ref.hasCondition('Raging') &&
+          ['bludgeoning', 'piercing', 'slashing'].includes(shape.damageType)
+        ) {
+          damage = Math.floor(damage / 2);
+        }
         const before = targetSlot.ref.hp;
         targetSlot.ref.takeDamage(damage);
         if (before > 0 && targetSlot.ref.hp === 0) {
@@ -218,9 +231,10 @@ export function resolvePcAttack(
   const archery = weapon.stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
   const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile;
   const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
+  const rage = !weapon.stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
 
   const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery;
-  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling);
+  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
 
   return runAttack(
     enc,
@@ -264,6 +278,7 @@ export function resolveMonsterAttack(
       damageType: profile.damageType,
       ranged: profile.ranged,
       attackerConds: mon.conditions,
+      damageScale: TUNING.MONSTER_DAMAGE_SCALE,
     },
     log,
     opts,

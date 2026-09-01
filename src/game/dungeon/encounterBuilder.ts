@@ -14,7 +14,8 @@ import {
 import { entriesForCRRange, loadStatBlock, type MonsterIndexEntry, type SrdStatBlock } from '../../data/monsterSource';
 import { Monster } from '../combat/Monster';
 
-const DIFFICULTY_ORDER: EncounterDifficulty[] = ['trivial', 'easy', 'medium', 'hard', 'deadly'];
+import { TUNING } from '../config/tuning';
+
 
 /** A CR window appropriate for a party of `avgLevel`. */
 function crWindow(avgLevel: number, kind: 'combat' | 'elite' | 'boss'): [number, number] {
@@ -50,20 +51,26 @@ export async function buildEncounter(
   }
 
   const chosen: MonsterIndexEntry[] = [];
-  const targetRank = DIFFICULTY_ORDER.indexOf(target);
 
   if (opts.kind === 'boss') {
     const apexPool = pool.filter((e) => e.cr >= avgLevel).sort((a, b) => b.cr - a.cr);
     chosen.push(apexPool[0] ?? pool.sort((a, b) => b.cr - a.cr)[0]);
   }
 
+  // Stop once the multiplier-adjusted XP reaches the (budget-scaled) target threshold.
+  const thresholds = suggestEncounterDifficulty(partyLevels, []).partyThresholds;
+  const targetXP =
+    { trivial: 0, easy: thresholds.easy, medium: thresholds.medium, hard: thresholds.hard, deadly: thresholds.deadly }[
+      target
+    ] * TUNING.ENCOUNTER_BUDGET_SCALE;
+
   let guard = 0;
   while (chosen.length < cap && guard++ < 40) {
-    const achieved = suggestEncounterDifficulty(
+    const adjusted = suggestEncounterDifficulty(
       partyLevels,
       chosen.map((e) => e.xp),
-    ).difficulty;
-    if (DIFFICULTY_ORDER.indexOf(achieved) >= targetRank && chosen.length > 0) break;
+    ).adjustedXP;
+    if (chosen.length > 0 && adjusted >= targetXP) break;
     chosen.push(rng.choice(pool));
   }
 

@@ -7,6 +7,7 @@
  */
 
 import type { RoomKind } from './types';
+import { TUNING } from '../config/tuning';
 
 export interface DungeonConfig {
   totalFloors: number;
@@ -65,17 +66,20 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
   ];
 }
 
-/** Target encounter difficulty for a combat room on a given floor (easy -> deadly across the run). */
+/** Target encounter difficulty for a combat room on a given floor (easy -> hard across the run; only the boss and a late elite hit 'deadly'). */
 export function floorDifficulty(
   floor: number,
   totalFloors: number,
   kind: 'combat' | 'elite' | 'boss',
 ): 'easy' | 'medium' | 'hard' | 'deadly' {
   if (kind === 'boss') return 'deadly';
+  const { easyUntil, mediumUntil, hardUntil } = TUNING.DIFFICULTY_RAMP;
   const progress = floor / totalFloors;
-  const base = progress < 0.25 ? 'easy' : progress < 0.55 ? 'medium' : progress < 0.85 ? 'hard' : 'deadly';
+  const base: 'easy' | 'medium' | 'hard' =
+    progress < easyUntil ? 'easy' : progress < mediumUntil ? 'medium' : 'hard';
   if (kind === 'elite') {
-    return base === 'easy' ? 'medium' : base === 'medium' ? 'hard' : 'deadly';
+    if (progress >= hardUntil) return 'deadly';
+    return base === 'easy' ? 'medium' : 'hard';
   }
   return base;
 }
