@@ -5,25 +5,37 @@
 import { useEffect, useState } from 'react';
 import { PartyWizard } from './ui/screens/creation/PartyWizard';
 import { RunScreen } from './ui/screens/RunScreen';
+import { HubScreen } from './ui/screens/HubScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
 
-type Screen = { name: 'start' } | { name: 'create'; seed: string } | { name: 'run' };
+type Screen =
+  | { name: 'start' }
+  | { name: 'create'; seed: string }
+  | { name: 'run' }
+  | { name: 'hub' };
 
 function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
-  const { startRun, continueRun, snapshot, saveMeta } = useGame();
+  const { startRun, continueRun, snapshot, saveMeta, meta, lastReward } = useGame();
 
-  // When the run context is cleared (RunScreen's end-screen "New run"), return to the start.
+  // When the run context is cleared (RunScreen's end-screen buttons), leave the run screen.
   useEffect(() => {
     if (screen.name === 'run' && !snapshot) setScreen({ name: 'start' });
   }, [screen.name, snapshot]);
+
+  if (screen.name === 'hub') {
+    return <HubScreen onBack={() => setScreen({ name: 'start' })} />;
+  }
 
   if (screen.name === 'start') {
     return (
       <div style={S.center}>
         <h1 style={S.title}>grimtable</h1>
         <p style={S.tag}>A faithful 5e SRD party roguelike</p>
+        {lastReward != null && (
+          <p style={{ color: 'var(--accent-gold-bright)' }}>+{lastReward} Echoes from your last run.</p>
+        )}
         {saveMeta && (
           <button
             style={{ ...S.primary, background: 'var(--accent-green)' }}
@@ -51,6 +63,9 @@ function Shell() {
             New run
           </button>
         </div>
+        <button style={S.ghost} onClick={() => setScreen({ name: 'hub' })}>
+          The Waystone ({meta.currency} Echoes)
+        </button>
       </div>
     );
   }
@@ -106,5 +121,15 @@ const S: Record<string, React.CSSProperties> = {
     padding: '8px 20px',
     cursor: 'pointer',
     fontFamily: 'var(--font-display)',
+  },
+  ghost: {
+    background: 'transparent',
+    border: '1px solid var(--border-medium)',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--text-secondary)',
+    padding: '6px 16px',
+    cursor: 'pointer',
+    font: 'inherit',
+    marginTop: 'var(--space-md)',
   },
 };

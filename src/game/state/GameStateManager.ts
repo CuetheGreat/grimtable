@@ -58,10 +58,18 @@ export class GameStateManager {
   private combat: CombatSession | null = null;
   private shopStock: ShopEntry[] = [];
 
-  constructor(party: Party, map: DungeonMap, seed: string) {
+  private shortRestsPerFloor: number;
+
+  constructor(
+    party: Party,
+    map: DungeonMap,
+    seed: string,
+    opts?: { shortRestsPerFloor?: number },
+  ) {
     this.party = party;
     this.map = map;
     this.seed = seed;
+    this.shortRestsPerFloor = opts?.shortRestsPerFloor ?? SHORT_RESTS_PER_FLOOR;
     this.currentRoomId = map.entranceId;
     map.rooms[this.currentRoomId].state = 'active';
     this.unlockExits(map.rooms[this.currentRoomId]);
@@ -73,7 +81,7 @@ export class GameStateManager {
       phase: this.phase,
       floor: this.floor,
       currentRoomId: this.currentRoomId,
-      shortRestsRemaining: Math.max(0, SHORT_RESTS_PER_FLOOR - this.shortRestsUsed),
+      shortRestsRemaining: Math.max(0, this.shortRestsPerFloor - this.shortRestsUsed),
       stats: { ...this.stats },
       pendingEncounter: this.pendingEncounter,
       gold: this.party.gold,
@@ -347,7 +355,7 @@ export class GameStateManager {
   }
 
   private doShortRest(pcNames?: string[]): ActionResult {
-    if (this.shortRestsUsed >= SHORT_RESTS_PER_FLOOR) {
+    if (this.shortRestsUsed >= this.shortRestsPerFloor) {
       return { ok: false, error: 'no short rests left on this floor' };
     }
     const members = pcNames
@@ -360,7 +368,7 @@ export class GameStateManager {
     this.shortRestsUsed += 1;
     return {
       ok: true,
-      notes: [`Short rest (${SHORT_RESTS_PER_FLOOR - this.shortRestsUsed} left this floor).`],
+      notes: [`Short rest (${this.shortRestsPerFloor - this.shortRestsUsed} left this floor).`],
     };
   }
 

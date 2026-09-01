@@ -13,8 +13,17 @@ import type { DungeonMap } from '../../game/dungeon/types';
 
 import { generateDungeon } from '../../game/dungeon/generator';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../game/dungeon/config';
+import { TUNING } from '../../game/config/tuning';
 import { initializeRNG, wireDiceToSeededRng } from '../../game/rng/seed';
 import { saveRun, loadRun, deleteSave, getSaveMeta, type SaveMeta } from '../../game/save/saveSystem';
+import {
+  loadMeta,
+  saveMeta as persistMeta,
+  buyBoon as buyBoonPure,
+  awardRunRewards,
+  type MetaState,
+} from '../../game/meta/metaStore';
+import { applyBoons } from '../../game/meta/applyBoons';
 
 type CombatView = NonNullable<ReturnType<GameStateManager['combatView']>>;
 
@@ -25,9 +34,12 @@ interface GameContextValue {
   notes: string[];
   combat: CombatView | null;
   saveMeta: SaveMeta | null;
+  meta: MetaState;
+  lastReward: number | null;
   startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
   continueRun: () => boolean;
   execute: (action: GameAction) => Promise<void>;
+  buyBoon: (id: string) => void;
   reset: () => void;
 }
 
@@ -41,6 +53,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<string[]>([]);
   const [combat, setCombat] = useState<CombatView | null>(null);
   const [saveMeta, setSaveMeta] = useState<SaveMeta | null>(() => getSaveMeta());
+  const [meta, setMeta] = useState<MetaState>(() => loadMeta());
+  const [lastReward, setLastReward] = useState<number | null>(null);
+  const runCredited = useRef(false);
 
   const mount = useCallback((gsm: GameStateManager) => {
     gsmRef.current = gsm;
@@ -54,8 +69,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
     (p: Party, seed: string, length: 'full' | 'slice' = 'full') => {
       initializeRNG(seed);
       wireDiceToSeededRng();
+      const current = loadMeta();
+      const { extraShortRests } = applyBoons(p, current);
       const dungeon = generateDungeon(seed, length === 'slice' ? SLICE_DUNGEON : DEFAULT_DUNGEON);
-      const gsm = new GameStateManager(p, dungeon, seed);
+      const gsm = new GameStateManager(p, dungeon, seed, {
+        shortRestsPerFloor: TUNING.SHORT_RESTS_PER_FLOOR + extraShortRests,
+      });
+      runCredited.current = false;
+      setLastReward(null);
       mount(gsm);
       setNotes(['You enter the dungeon.']);
       saveRun(gsm);
@@ -86,10 +107,34 @@ export function GameProvider({ children }: { children: ReactNode }) {
     if (!result.ok && result.error) setNotes([`⚠ ${result.error}`]);
     setCombat(gsm.combatView());
     setParty((prev) => prev); // party mutated in place — force a re-render
+    const snap = gsm.snapshot();
     if (gsm.canSave()) {
       saveRun(gsm);
       setSaveMeta(getSaveMeta());
     }
+    // Credit meta rewards once, when the run first reaches a terminal phase.
+    if ((snap.phase === 'victory' || snap.phase === 'game_over') && !runCredited.current) {
+      runCredited.current = true;
+      deleteSave();
+      setSaveMeta(null);
+      const level = Math.max(...gsm.party.members.map((m) => m.level ?? 1));
+      const { state, earned } = awardRunRewards(loadMeta(), {
+        floorsCleared: snap.stats.floorsCleared,
+        won: snap.phase === 'victory',
+        level,
+      });
+      persistMeta(state);
+      setMeta(state);
+      setLastReward(earned);
+    }
+  }, []);
+
+  const buyBoon = useCallback((id: string) => {
+    setMeta((prev) => {
+      const { state, ok } = buyBoonPure(prev, id);
+      if (ok) persistMeta(state);
+      return ok ? state : prev;
+    });
   }, []);
 
   const reset = useCallback(() => {
@@ -104,8 +149,22 @@ export function GameProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ snapshot, map, party, notes, combat, saveMeta, startRun, continueRun, execute, reset }),
-    [snapshot, map, party, notes, combat, saveMeta, startRun, continueRun, execute, reset],
+    () => ({
+      snapshot,
+      map,
+      party,
+      notes,
+      combat,
+      saveMeta,
+      meta,
+      lastReward,
+      startRun,
+      continueRun,
+      execute,
+      buyBoon,
+      reset,
+    }),
+    [snapshot, map, party, notes, combat, saveMeta, meta, lastReward, startRun, continueRun, execute, buyBoon, reset],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
