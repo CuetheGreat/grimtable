@@ -13,6 +13,7 @@ import {
 import { Character } from '../../src/engine/character';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { hydrateSpellcasting } from '../../src/game/progression/hydrateSpellcasting';
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
@@ -46,6 +47,12 @@ describe('parseSpell', () => {
     expect(diceForCast(fb, 3, 5)).toBe('8d6');
     expect(diceForCast(fb, 5, 5)).toBe('10d6');
     expect(diceForCast(fb, 9, 20)).toBe('14d6');
+  });
+
+  test('range in feet is carried through (Touch = 0)', async () => {
+    expect((await spell('fireball')).range).toBe(150);
+    expect((await spell('cure-wounds')).range).toBe(0);
+    expect((await spell('cure-wounds')).rangeText.toLowerCase()).toBe('touch');
   });
 
   test('Fire Bolt: attack-roll cantrip that scales by character level', async () => {
@@ -237,18 +244,38 @@ async function makeParty(seed = 'spellcast') {
 }
 
 describe('hydrateSpellcasting (via createParty)', () => {
-  test('a level-1 Wizard gets two 1st-level slots and a spell list', async () => {
+  test('a level-1 Wizard prepares the class-table count, keeping the iconic picks', async () => {
     const party = await makeParty();
     const wren = party.member('Wren')!;
     expect(wren.spellSlotsMax).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(wren.spellSlots).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
-    expect(wren.cantripsKnown.length).toBeGreaterThan(0);
-    expect(wren.spellsPrepared).toContain('magic-missile');
+    // Wizard L1: 3 cantrips known, 4 spells prepared.
+    expect(wren.cantripsKnown).toHaveLength(3);
+    expect(wren.spellsPrepared).toHaveLength(4);
+    expect(wren.spellsPrepared).toContain('magic-missile'); // priority pick survives the cap
   });
 
   test('the Fighter gets no slots', async () => {
     const party = await makeParty();
     expect(party.member('Bram')!.spellSlotsMax).toEqual([]);
+  });
+
+  test('prepared/cantrip counts follow the class progression table at higher levels', async () => {
+    const cleric = new Character({
+      name: 'Cle',
+      abilityScores: { str: 10, dex: 10, con: 12, int: 10, wis: 16, cha: 10 },
+      maxHP: 20,
+      ac: 14,
+      level: 3,
+      characterClass: 'Cleric',
+      spellSlotsMax: slotsForClassLevel('Cleric', 3).slotsMax,
+      spellSlots: [...slotsForClassLevel('Cleric', 3).slotsMax],
+    });
+    await hydrateSpellcasting(cleric);
+    // Cleric L3: 3 cantrips, 6 prepared — not the whole ~30-spell class list.
+    expect(cleric.cantripsKnown).toHaveLength(3);
+    expect(cleric.spellsPrepared).toHaveLength(6);
+    expect(cleric.spellsPrepared).toContain('healing-word'); // the priority set pins the key heal
   });
 });
 

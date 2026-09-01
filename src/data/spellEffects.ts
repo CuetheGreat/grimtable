@@ -27,6 +27,30 @@ export interface SpellOverlay {
   special?: 'magic-missile';
 }
 
+/**
+ * The spells an auto-preparing caster should reach for first, so the prepared-list cap in
+ * `hydrateSpellcasting` never drops the fight-defining ones (a heal, a blast, a reliable nuke).
+ * Mirrors the picks the `turnLoop` AI hard-codes.
+ */
+export const COMBAT_PRIORITY_SLUGS: ReadonlySet<string> = new Set([
+  'healing-word',
+  'cure-wounds',
+  'mass-healing-word',
+  'fireball',
+  'shatter',
+  'burning-hands',
+  'lightning-bolt',
+  'magic-missile',
+  'guiding-bolt',
+  'inflict-wounds',
+  'chromatic-orb',
+  'fire-bolt',
+  'sacred-flame',
+  'eldritch-blast',
+  'toll-the-dead',
+  'ray-of-frost',
+]);
+
 export const SPELL_OVERLAY: Record<string, SpellOverlay> = {
   // --- Damage cantrips ---
   'fire-bolt': { kind: 'attack-damage', onSave: 'none' },

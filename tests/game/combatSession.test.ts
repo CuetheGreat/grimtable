@@ -128,7 +128,38 @@ describe('CombatSession', () => {
       const casts = session.choices().filter((c) => c.kind === 'cast');
       expect(casts.length).toBeGreaterThan(0);
       expect(casts.every((c) => 'spellSlug' in c && c.label.includes('→'))).toBe(true);
+      // Every cast choice is tagged support|attack for the split action bar.
+      expect(
+        casts.every((c) => c.kind === 'cast' && (c.castKind === 'support' || c.castKind === 'attack')),
+      ).toBe(true);
     }
+  });
+
+  test('a spell is only offered against a target its range can reach from the caster band', async () => {
+    const { session, p } = await newSession('spell-range');
+    // Down Bram so Piety has a revive target.
+    p.member('Bram')!.takeDamage(p.member('Bram')!.maxHP + 10);
+    session.enc.setBand('Bram', 'melee');
+    session.enc.setBand('Piety', 'distant');
+    let guard = 0;
+    while (session.turnState().actorId !== 'Piety' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId !== 'Piety' || session.isOver()) return;
+
+    // Cure Wounds is Touch — it can't bridge distant -> melee.
+    const outOfRange = session
+      .choices()
+      .filter((c) => c.kind === 'cast' && c.spellSlug === 'cure-wounds');
+    expect(outOfRange).toHaveLength(0);
+
+    // Close the gap and it comes back, tagged as support.
+    session.enc.setBand('Piety', 'melee');
+    const inRange = session
+      .choices()
+      .filter((c) => c.kind === 'cast' && c.spellSlug === 'cure-wounds');
+    expect(inRange.length).toBeGreaterThan(0);
+    expect(inRange.every((c) => c.kind === 'cast' && c.castKind === 'support')).toBe(true);
   });
 
   test('runToEnd drives the fight to a terminal state and banks XP', async () => {
@@ -138,6 +169,27 @@ describe('CombatSession', () => {
     expect(session.outcome()).toBe('party-victory');
     expect(session.xpEarned()).toBe(150);
     expect(session.enc.monsters.every((m) => m.isDown())).toBe(true);
+  });
+
+  test('intents() previews a target and a plausible damage range for every living monster', async () => {
+    const { session } = await newSession('intents');
+    const intents = session.intents();
+    expect(intents.length).toBe(3); // three goblins, none down yet
+    for (const i of intents) {
+      expect(i.attacks).toBeGreaterThan(0);
+      expect(i.targetId).not.toBeNull();
+      expect(i.dmgLo).toBeGreaterThanOrEqual(0);
+      expect(i.dmgHi).toBeGreaterThanOrEqual(i.dmgLo);
+    }
+  });
+
+  test('intents() drops a monster once it is down', async () => {
+    const { session } = await newSession('intents-down');
+    const goblin = session.enc.monsters[0];
+    goblin.takeDamage(goblin.maxHp);
+    const intents = session.intents();
+    expect(intents.some((i) => i.monsterId === goblin.name)).toBe(false);
+    expect(intents.length).toBe(2);
   });
 
   test('suggest() prioritises healing a downed ally', async () => {

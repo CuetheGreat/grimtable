@@ -29,6 +29,10 @@ export interface SpellEffect {
   isCantrip: boolean;
   classes: string[];
   kind: SpellEffectKind;
+  /** Range in feet; 0 = Touch / Self. Fed to the band model to gate targeting by distance. */
+  range: number;
+  /** The raw range string ("Touch", "60 feet", "Self") for tooltips. */
+  rangeText: string;
   /** Ability the target rolls, when the spell calls for a save. */
   saveAbility?: Ability;
   /** 'half' | 'negate' | 'none' — what a successful save does. From the overlay; defaults to 'half' for save-damage. */
@@ -98,6 +102,8 @@ export function parseSpell(spell: Srd2024Spell): SpellEffect {
     isCantrip,
     classes: (spell.classes ?? []).map((c) => c.name),
     kind,
+    range: spell.range ?? 0,
+    rangeText: spell.range_text ?? '',
     saveAbility,
     onSave,
     baseDice: overlay.healing || kind === 'heal' || kind === 'attack-damage' || kind === 'save-damage' || kind === 'auto-damage' ? baseDice : undefined,
