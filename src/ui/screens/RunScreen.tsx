@@ -1,188 +1,1051 @@
 /**
  * The in-run screen: party panel, current room + actions, per-turn combat view, dungeon map.
+ * Full-bleed three-column layout — the page itself never scrolls; each column does.
+ *
+ * Combat "juice" (P0): {@link useCombatFx} drips the engine's event stream out over time and
+ * spawns transient floating numbers + target shakes off it. No engine changes — it's derived
+ * entirely from `combat.events`. All motion is gated by the prefers-reduced-motion rule in
+ * styles.css.
  *
  * @module ui/screens/RunScreen
  */
 
+import { useEffect, useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
-import type { CombatChoice } from '../../game/combat/CombatSession';
+import type { CombatChoice, MonsterIntent } from '../../game/combat/CombatSession';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
-import type { RoomNode } from '../../game/dungeon/types';
+import type { RoomNode, RoomKind } from '../../game/dungeon/types';
+import type { Party } from '../../game/party/Party';
+import { MAGIC_ITEMS, type Rarity } from '../../game/loot/magicItems';
+import { Sigil } from '../art/Sigil';
+import { RoomGlyph, roomAccent } from '../art/RoomGlyph';
+import { RoomBand } from '../art/RoomBand';
+import { Portrait } from '../art/Portrait';
+import { Crest } from '../art/Crest';
+import { Wipe } from '../art/Wipe';
+import { Tip } from '../art/Tip';
+import { SceneBackdrop } from '../art/SceneBackdrop';
+import { useIsNarrow } from '../hooks/useMediaQuery';
+import {
+  isMuted,
+  setMuted,
+  sfxCoin,
+  sfxCrit,
+  sfxDefeat,
+  sfxDoor,
+  sfxDown,
+  sfxHeal,
+  sfxHit,
+  sfxMiss,
+  sfxVictory,
+} from '../audio/sfx';
 
 export function RunScreen() {
   const { snapshot, map, party, notes, combat, execute, reset } = useGame();
+  const narrow = useIsNarrow();
+  const floorRef = useRef<number | null>(null);
+  const [floorWipe, setFloorWipe] = useState(0);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    if (floorRef.current !== null && snapshot.floor !== floorRef.current) {
+      setFloorWipe((k) => k + 1);
+    }
+    floorRef.current = snapshot.floor;
+    // Only the floor number should retrigger this — not every snapshot update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot?.floor]);
+
   if (!snapshot || !map || !party) return null;
 
   if (snapshot.phase === 'victory' || snapshot.phase === 'game_over') {
     return (
-      <EndScreen
-        kind={snapshot.phase}
-        xp={snapshot.stats.xpEarned}
-        party={party}
-        onReset={reset}
-      />
+      <EndScreen kind={snapshot.phase} xp={snapshot.stats.xpEarned} party={party} onReset={reset} />
     );
   }
 
   const room = map.rooms[snapshot.currentRoomId];
   const inCombat = snapshot.phase === 'combat' && combat;
+  const roster = !inCombat ? (snapshot.pendingEncounter?.monsters ?? []) : [];
+  const dread = computeDread(party, snapshot.floor, map.floors.length);
 
   return (
-    <div style={S.grid}>
-      <aside style={S.col}>
-        <h3 style={S.h3}>Party</h3>
-        {party.members.map((m) => (
-          <PartyCard
-            key={m.name}
-            c={m}
-            active={inCombat ? combat!.turn?.actorId === m.name : false}
-          />
-        ))}
-      </aside>
+    <div
+      className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`}
+      style={S.screenPos}
+    >
+      <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
+      {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--brass)" />}
 
-      <main style={S.col}>
-        <div style={S.roomHead}>
-          <span style={S.roomKind}>
-            {inCombat ? `COMBAT · round ${combat!.turn?.round ?? '—'}` : room.kind.toUpperCase()}
-          </span>
-          <span style={S.dim}>
-            Floor {snapshot.floor} / {map.floors.length} · {snapshot.stats.roomsCleared} rooms ·{' '}
-            {snapshot.stats.xpEarned} XP
-          </span>
-        </div>
+      <header
+        className="gt-topbar gt-gutter"
+        style={{ ...S.z2, ...(narrow ? { flexWrap: 'wrap', rowGap: 6 } : null) }}
+      >
+        <span className="gt-wordmark">
+          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
+          GRIMTABLE
+        </span>
+        <span style={S.mastheadMeta}>
+          Floor <b style={S.metaNum}>{snapshot.floor}</b> / {map.floors.length}
+          <span style={S.metaSep}>·</span>
+          {snapshot.stats.roomsCleared} rooms
+          <span style={S.metaSep}>·</span>
+          <b style={S.metaNum}>{snapshot.stats.xpEarned}</b> XP
+          <span style={S.metaSep}>·</span>
+          <b style={S.metaNum}>{snapshot.gold}</b> gp
+          <span style={S.metaSep}>·</span>
+          <DreadMeter value={dread} />
+          <span style={S.metaSep}>·</span>
+          <SoundToggle />
+        </span>
+      </header>
 
-        <div style={S.notes}>
-          {notes.map((n, i) => (
-            <p key={i} style={S.note}>
-              {n}
-            </p>
-          ))}
-        </div>
-
-        {inCombat ? (
-          <CombatView />
-        ) : snapshot.phase === 'shop' ? (
-          <ShopView />
-        ) : (
-          <div style={S.actions}>
-            {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
-              <button key={i} style={S.btn} onClick={() => execute(action)}>
-                {label}
-              </button>
+      <div
+        className="gt-gutter"
+        style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}
+      >
+        <aside className={narrow ? undefined : 'gt-scroll'} style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}>
+          <h3 className="gt-eyebrow" style={S.h3}>
+            <span className="gt-lozenge" /> Party
+          </h3>
+          <div style={narrow ? S.partyRow : { display: 'contents' }}>
+            {party.members.map((m) => (
+              <PartyCard
+                key={m.name}
+                c={m}
+                active={inCombat ? combat!.turn?.actorId === m.name : false}
+              />
             ))}
           </div>
-        )}
-      </main>
+        </aside>
 
-      <aside style={S.col}>
-        <h3 style={S.h3}>Descent</h3>
-        <MapView />
-      </aside>
+        <main
+          className={narrow ? undefined : 'gt-scroll'}
+          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
+        >
+          <RoomBand
+            kind={room.kind}
+            title={inCombat ? `Combat — round ${combat!.turn?.round ?? '—'}` : room.kind}
+          />
+
+          <NotesFeed
+            notes={notes}
+            classes={party.members.map((m) => m.characterClass ?? '')}
+          />
+
+          {roster.length > 0 && <MonsterRoster monsters={roster} />}
+
+          {inCombat ? (
+            <CombatView />
+          ) : snapshot.phase === 'shop' ? (
+            <ShopView />
+          ) : snapshot.phase === 'rest' ? (
+            <RestView />
+          ) : (
+            <div style={S.actions}>
+              {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
+                <button
+                  key={i}
+                  style={S.btn}
+                  onClick={() => {
+                    sfxDoor();
+                    execute(action);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </main>
+
+        <aside className={narrow ? undefined : 'gt-scroll'} style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}>
+          <h3 className="gt-eyebrow" style={S.h3}>
+            <span className="gt-lozenge" /> Descent
+          </h3>
+          <MapView />
+          <MapLegend />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function SoundToggle() {
+  const [muted, setLocalMuted] = useState(isMuted());
+  return (
+    <button
+      style={S.soundBtn}
+      onClick={() => {
+        const next = !muted;
+        setMuted(next);
+        setLocalMuted(next);
+      }}
+    >
+      {muted ? 'sound off' : 'sound on'}
+    </button>
+  );
+}
+
+/* --------------------------------------------------------------------------- *
+ * dread — a purely presentational "peril" reading. No engine/save state: it's
+ * derived live from the party's current HP and how deep the run has gone, so it
+ * tracks reality exactly and settles back down the moment the party heals.
+ * --------------------------------------------------------------------------- */
+
+function computeDread(party: Party, floor: number, totalFloors: number): number {
+  const living = party.members.filter((m) => !m.isDead());
+  if (living.length === 0) return 1;
+  const pcts = party.members.map((m) => Math.max(0, m.hp) / Math.max(1, m.maxHP));
+  const avg = pcts.reduce((a, b) => a + b, 0) / pcts.length;
+  const lowest = Math.min(...pcts);
+  const depth = totalFloors > 0 ? floor / totalFloors : 0;
+  const raw = 0.5 * (1 - avg) + 0.3 * (1 - lowest) + 0.2 * depth;
+  return Math.max(0, Math.min(1, raw));
+}
+
+function DreadMeter({ value }: { value: number }) {
+  const hue = value < 0.5 ? 'var(--verd-lit)' : value < 0.8 ? 'var(--brass-lit)' : 'var(--oxblood-lit)';
+  return (
+    <Tip
+      align="end"
+      content={`Peril ${Math.round(value * 100)}% — party wounds + how deep the run has gone`}
+    >
+      <span style={S.dreadWrap}>
+        PERIL
+        <span style={S.dreadTrack}>
+          <span style={{ ...S.dreadFill, width: `${value * 100}%`, background: hue }} />
+        </span>
+      </span>
+    </Tip>
+  );
+}
+
+/* --------------------------------------------------------------------------- *
+ * combat FX: drip the event stream, spawn floating numbers + shakes off it.
+ * --------------------------------------------------------------------------- */
+
+type FxVariant = 'dmg' | 'crit' | 'heal' | 'xp' | 'miss' | 'down';
+interface Fx {
+  key: number;
+  targetId: string;
+  variant: FxVariant;
+  text: string;
+  /** shake magnitude applied to the target token: 0 none, 1 light, 2 heavy. */
+  shake: 0 | 1 | 2;
+}
+
+let fxSeq = 0;
+const mkFx = (targetId: string, variant: FxVariant, text: string, shake: 0 | 1 | 2): Fx => ({
+  key: ++fxSeq,
+  targetId,
+  variant,
+  text,
+  shake,
+});
+
+function fxForEvent(e: CombatEvent): Fx[] {
+  switch (e.kind) {
+    case 'attack':
+      if (e.outcome === 'miss' || e.outcome === 'critical-miss')
+        return [mkFx(e.target, 'miss', 'miss', 0)];
+      if (e.outcome === 'crit') return [mkFx(e.target, 'crit', `${e.damage}!`, 2)];
+      return [mkFx(e.target, 'dmg', `${e.damage}`, 1)];
+    case 'save':
+      if (e.ability === 'heal' && e.total > 0) return [mkFx(e.who, 'heal', `+${e.total}`, 0)];
+      return [];
+    case 'defeated':
+      return [mkFx(e.who, 'xp', `+${e.xp} xp`, 0)];
+    case 'downed':
+      return [mkFx(e.who, 'down', 'down', 1)];
+    case 'dead':
+      return [mkFx(e.who, 'down', 'slain', 1)];
+    default:
+      return [];
+  }
+}
+
+function sfxForEvent(e: CombatEvent): void {
+  switch (e.kind) {
+    case 'attack':
+      if (e.outcome === 'crit') sfxCrit();
+      else if (e.outcome === 'miss' || e.outcome === 'critical-miss') sfxMiss();
+      else if (e.damage > 0) sfxHit();
+      return;
+    case 'save':
+      if (e.ability === 'heal' && e.total > 0) sfxHeal();
+      return;
+    case 'downed':
+    case 'dead':
+      sfxDown();
+      return;
+    case 'end':
+      if (e.outcome === 'party-victory') sfxVictory();
+      else sfxDefeat();
+      return;
+    default:
+      return;
+  }
+}
+
+function delayFor(e: CombatEvent, backlog: number): number {
+  // Big batch (auto-resolve, or catching up): a quick cascade, not an instant dump.
+  if (backlog > 40) return 12;
+  if (backlog > 16) return 34;
+  switch (e.kind) {
+    case 'attack':
+      return e.outcome === 'crit' ? 150 : e.damage > 0 ? 95 : 55;
+    case 'save':
+      return 105;
+    case 'defeated':
+    case 'round':
+      return 130;
+    case 'turn':
+      return 70;
+    default:
+      return 45;
+  }
+}
+
+/** Returns how many events to show and the live floating-FX list. */
+function useCombatFx(events: CombatEvent[]): { revealed: number; fx: Fx[] } {
+  const [revealed, setRevealed] = useState(0);
+  const [fx, setFx] = useState<Fx[]>([]);
+  const revealedRef = useRef(0);
+  useEffect(() => {
+    revealedRef.current = revealed;
+  }, [revealed]);
+
+  useEffect(() => {
+    // A new/shorter event array means a fresh combat — snap to it, clear FX.
+    if (events.length < revealedRef.current) {
+      setRevealed(events.length);
+      setFx([]);
+      return;
+    }
+    let cur = revealedRef.current;
+    if (cur >= events.length) return;
+
+    let cancelled = false;
+    const spawn = (items: Fx[]) => {
+      if (!items.length) return;
+      setFx((prev) => [...prev, ...items]);
+      window.setTimeout(() => {
+        setFx((prev) => prev.filter((f) => !items.some((i) => i.key === f.key)));
+      }, 950);
+    };
+    const step = () => {
+      if (cancelled || cur >= events.length) return;
+      const e = events[cur];
+      spawn(fxForEvent(e));
+      sfxForEvent(e);
+      cur += 1;
+      setRevealed(cur);
+      window.setTimeout(step, delayFor(e, events.length - cur));
+    };
+    const t = window.setTimeout(step, 24);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [events]);
+
+  return { revealed, fx };
+}
+
+/* --------------------------------------------------------------------------- *
+ * notes feed — the centre column's running log of what just happened. Known
+ * shapes (level-up, loot, fight result, rest) render as toned callouts; anything
+ * else stays a plain line. Pure string classification, no engine hooks.
+ * --------------------------------------------------------------------------- */
+
+const RARITY_TONE: Record<Rarity, string> = {
+  common: 'var(--bone-dim)',
+  uncommon: 'var(--verd-lit)',
+  rare: 'var(--accent-blue)',
+  'very-rare': 'var(--violet)',
+  legendary: 'var(--brass-lit)',
+};
+
+type NoteView =
+  | { kind: 'levelup'; level: number }
+  | { kind: 'loot'; item: string; rarity?: Rarity; who?: string; equipped: boolean; effect?: string }
+  | { kind: 'gold'; amount: number }
+  | { kind: 'good'; text: string }
+  | { kind: 'bad'; text: string }
+  | { kind: 'rest'; text: string }
+  | { kind: 'plain'; text: string };
+
+const RARITIES = new Set<string>(['common', 'uncommon', 'rare', 'very-rare', 'legendary']);
+const itemEffect = (name: string) => MAGIC_ITEMS.find((m) => m.name === name)?.note;
+
+function classifyNote(text: string): NoteView {
+  const lvl = /reaches level (\d+)/i.exec(text);
+  if (lvl) return { kind: 'levelup', level: Number(lvl[1]) };
+
+  const bought = /^Bought (.+?) for \d+ gp → (.+?)( \[equipped\])?\.?$/.exec(text);
+  if (bought)
+    return {
+      kind: 'loot',
+      item: bought[1],
+      who: bought[2],
+      equipped: !!bought[3],
+      effect: itemEffect(bought[1]),
+    };
+
+  const drop = /^(.+?) \((common|uncommon|rare|very-rare|legendary)\) → (.+?)( \[equipped\])?\.?$/.exec(
+    text,
+  );
+  if (drop && RARITIES.has(drop[2]))
+    return {
+      kind: 'loot',
+      item: drop[1],
+      rarity: drop[2] as Rarity,
+      who: drop[3],
+      equipped: !!drop[4],
+      effect: itemEffect(drop[1]),
+    };
+
+  const gold = /^Treasure! (\d+) gp\.?$/.exec(text);
+  if (gold) return { kind: 'gold', amount: Number(gold[1]) };
+
+  if (/\bvictory\b|dungeon is cleared/i.test(text)) return { kind: 'good', text };
+  if (/party has fallen|the table is cleared/i.test(text)) return { kind: 'bad', text };
+  if (/long rest|short rest|safe room|shrine|takes a (long|short) rest/i.test(text))
+    return { kind: 'rest', text };
+
+  return { kind: 'plain', text };
+}
+
+function NotesFeed({ notes, classes }: { notes: string[]; classes: string[] }) {
+  return (
+    <div className="gt-frame gt-ticked" style={S.notes}>
+      {notes.map((n, i) => (
+        <NoteLine key={i} note={classifyNote(n)} classes={classes} />
+      ))}
+    </div>
+  );
+}
+
+function NoteLine({ note, classes }: { note: NoteView; classes: string[] }) {
+  switch (note.kind) {
+    case 'levelup':
+      return (
+        <div style={S.noteLevel}>
+          <span className="gt-lozenge" style={{ color: 'var(--brass-lit)' }} />
+          <span style={S.noteLevelText}>The party reaches level {note.level}</span>
+          <span style={S.noteLevelSigils}>
+            {classes.map((c, i) => (
+              <Sigil key={i} cls={c} size={16} />
+            ))}
+          </span>
+        </div>
+      );
+    case 'loot': {
+      const tone = note.rarity ? RARITY_TONE[note.rarity] : 'var(--brass-lit)';
+      return (
+        <div style={{ ...S.noteLoot, borderLeftColor: tone }}>
+          <div style={S.noteLootHead}>
+            <strong style={{ color: tone }}>{note.item}</strong>
+            {note.rarity && <span className="gt-eyebrow">{note.rarity}</span>}
+            {note.who && <span style={S.dim}>→ {note.who}</span>}
+            {note.equipped && <span style={{ ...S.dim, color: 'var(--verd-lit)' }}>equipped</span>}
+          </div>
+          {note.effect && <p style={S.noteLootEffect}>{note.effect}</p>}
+        </div>
+      );
+    }
+    case 'gold':
+      return (
+        <div style={S.noteCallout}>
+          <span style={{ color: 'var(--brass-lit)', fontWeight: 700 }}>+{note.amount} gp</span>
+          <span style={S.dim}>found in the hoard.</span>
+        </div>
+      );
+    case 'good':
+      return <p style={{ ...S.note, color: 'var(--brass-lit)' }}>{note.text}</p>;
+    case 'bad':
+      return <p style={{ ...S.note, color: 'var(--oxblood-lit)' }}>{note.text}</p>;
+    case 'rest':
+      return <p style={{ ...S.note, color: 'var(--verd-lit)' }}>{note.text}</p>;
+    default:
+      return <p style={S.note}>{note.text}</p>;
+  }
+}
+
+function RestView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot) return null;
+  const shorts = snapshot.shortRestsRemaining;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('rest')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="rest" scrim="center" opacity={0.28} />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('rest') }}>
+          <RoomGlyph kind="rest" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            A safe room
+          </span>
+        </div>
+        <button style={S.restChoice} onClick={() => execute({ type: 'longRest' })}>
+          <span style={S.restChoiceName}>Long rest</span>
+          <span style={S.restChoiceDesc}>Restore all HP, spell slots, and class resources.</span>
+        </button>
+        <button
+          style={{ ...S.restChoice, opacity: shorts > 0 ? 1 : 0.45 }}
+          disabled={shorts <= 0}
+          onClick={() => execute({ type: 'shortRest' })}
+        >
+          <span style={S.restChoiceName}>Short rest</span>
+          <span style={S.restChoiceDesc}>
+            Spend hit dice, refresh short-rest resources — {shorts} left this floor.
+          </span>
+        </button>
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveRest' })}>
+          Move on
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type OrderEntry = { id: string; side: 'party' | 'monsters'; down: boolean; art?: string; img?: string };
+
+/** Initiative order for the fight — active pulses, combatants who've gone this round dim, downed fade. */
+function InitiativeStrip({
+  order,
+  activeId,
+  round,
+}: {
+  order: OrderEntry[];
+  activeId?: string;
+  round: number;
+}) {
+  if (order.length === 0) return null;
+  const activeIdx = order.findIndex((o) => o.id === activeId);
+  return (
+    <div style={S.initStrip}>
+      <span style={S.initRound}>R{round}</span>
+      {order.map((o, i) => {
+        const isActive = o.id === activeId;
+        const acted = activeIdx >= 0 && i < activeIdx; // fixed order → earlier entries have already acted
+        return (
+          <Tip key={o.id} content={o.id} placement="bottom">
+            <span
+              className={isActive ? 'gt-turnmark' : undefined}
+              style={{
+                ...S.initChip,
+                borderColor: isActive
+                  ? 'var(--brass-lit)'
+                  : o.side === 'party'
+                    ? 'var(--verd)'
+                    : 'var(--oxblood)',
+                opacity: o.down ? 0.3 : acted ? 0.5 : 1,
+              }}
+            >
+              {o.side === 'party' ? (
+                <Sigil cls={o.art ?? ''} size={18} style={{ color: 'var(--bone-dim)' }} />
+              ) : (
+                <span style={S.initInitial}>{o.id[0]?.toUpperCase()}</span>
+              )}
+            </span>
+          </Tip>
+        );
+      })}
     </div>
   );
 }
 
 function CombatView() {
   const { combat, execute } = useGame();
-  if (!combat) return null;
-  const bands: Array<'melee' | 'near' | 'far'> = ['melee', 'near', 'far'];
-  const activeId = combat.turn?.actorId;
+  const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
+  const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
+  const [pending, setPending] = useState<TrayAction | null>(null);
 
-  const groups = groupChoices(combat.choices);
+  const actorId = combat?.turn?.actorId;
+  // Drop any half-picked action the moment the turn advances (render-phase guard, not an effect).
+  const [seenActor, setSeenActor] = useState(actorId);
+  if (actorId !== seenActor) {
+    setSeenActor(actorId);
+    setPending(null);
+  }
+
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPending(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pending]);
+
+  if (!combat) return null;
+  const bands: Array<'melee' | 'near' | 'far' | 'distant'> = ['melee', 'near', 'far', 'distant'];
+  const intentByMonster = new Map(combat.intents.map((i) => [i.monsterId, i]));
+  const groups = groupByAction(combat.choices);
+
+  const pickAction = (a: TrayAction) => {
+    if (a.noTarget || a.subChoices.length === 1) {
+      execute({ type: 'combatChoice', choice: a.subChoices[0] } as GameAction);
+      setPending(null);
+    } else {
+      setPending(a);
+    }
+  };
+  const selectTarget = (id: string) => {
+    if (!pending) return;
+    const sub = pending.subChoices.find((s) => targetsOf(s).includes(id));
+    if (sub) execute({ type: 'combatChoice', choice: sub } as GameAction);
+    setPending(null);
+  };
 
   return (
     <div style={S.combat}>
+      <InitiativeStrip order={combat.order} activeId={actorId} round={combat.turn?.round ?? 1} />
       <div style={S.lanes}>
         {bands.map((b) => (
-          <div key={b} style={S.lane}>
+          <div key={b} className={`gt-lane gt-lane--${b}`} style={S.lane}>
             <span style={S.laneLabel}>{b}</span>
             <div style={S.tokens}>
               {combat.bands
                 .filter((c) => c.band === b)
-                .map((c) => (
-                  <span
-                    key={c.id}
-                    title={`${c.id} ${c.hp}/${c.maxHp}`}
-                    style={{
-                      ...S.token,
-                      background:
-                        c.side === 'party' ? 'var(--accent-blue)' : 'var(--accent-red)',
-                      opacity: c.down ? 0.35 : 1,
-                      outline: c.id === activeId ? '2px solid var(--accent-gold-bright)' : 'none',
-                    }}
-                  >
-                    {c.id.split(' ')[0]}
-                    <em style={S.tokenHp}>{c.hp}</em>
-                  </span>
-                ))}
+                .map((c) => {
+                  const isTarget = !!pending && pending.targetIds.includes(c.id);
+                  return (
+                    <Token
+                      key={c.id}
+                      c={c}
+                      active={c.id === actorId}
+                      fx={fx.filter((f) => f.targetId === c.id)}
+                      previewed={pending ? isTarget : previewed.includes(c.id)}
+                      selectable={isTarget}
+                      onSelect={selectTarget}
+                      intent={c.side === 'monsters' ? intentByMonster.get(c.id) : undefined}
+                    />
+                  );
+                })}
             </div>
           </div>
         ))}
       </div>
 
-      <div style={S.actionBar}>
-        {combat.turn?.isPC ? (
+      <div className="gt-frame" style={S.actionBar}>
+        {pending ? (
+          <div style={S.targetBanner}>
+            <span>
+              <b style={{ color: 'var(--brass-lit)' }}>{pending.label}</b> — choose a target
+            </span>
+            <button style={S.chip} onClick={() => setPending(null)}>
+              Cancel
+            </button>
+          </div>
+        ) : combat.turn?.isPC ? (
           <>
             {groups.map((g) => (
               <div key={g.title} style={S.actionGroup}>
-                <span style={S.groupTitle}>{g.title}</span>
-                {g.items.map((choice, i) => (
-                  <button
-                    key={i}
-                    style={S.chip}
-                    onClick={() => execute({ type: 'combatChoice', choice } as GameAction)}
-                  >
-                    {choice.label}
-                  </button>
-                ))}
+                {g.title && <span className="gt-eyebrow">{g.title}</span>}
+                {g.actions.map((a) => {
+                  const chip = (
+                    <button
+                      style={S.chip}
+                      onMouseEnter={() => a.targetIds.length && setPreviewed(a.targetIds)}
+                      onMouseLeave={() => setPreviewed(EMPTY_PREVIEW)}
+                      onFocus={() => a.targetIds.length && setPreviewed(a.targetIds)}
+                      onBlur={() => setPreviewed(EMPTY_PREVIEW)}
+                      onClick={() => pickAction(a)}
+                    >
+                      {a.label}
+                      {a.marker && <span style={S.chipMarker}>{a.marker}</span>}
+                    </button>
+                  );
+                  return a.preview ? (
+                    <Tip key={a.key} content={a.preview} placement="top">
+                      {chip}
+                    </Tip>
+                  ) : (
+                    <span key={a.key} style={{ display: 'inline-flex' }}>
+                      {chip}
+                    </span>
+                  );
+                })}
               </div>
             ))}
           </>
         ) : (
           <span style={S.dim}>Resolving…</span>
         )}
-        <button style={S.btnAuto} onClick={() => execute({ type: 'resolveCombat' })}>
+        <button
+          style={S.btnAuto}
+          onClick={() => {
+            setPending(null);
+            execute({ type: 'resolveCombat' });
+          }}
+        >
           Auto-resolve
         </button>
       </div>
 
-      <CombatLogView events={combat.events} />
+      <CombatLogView events={combat.events.slice(0, revealed).slice(-80)} />
     </div>
   );
 }
 
-function groupChoices(choices: CombatChoice[]): Array<{ title: string; items: CombatChoice[] }> {
-  const by = (k: CombatChoice['kind'] | CombatChoice['kind'][]) => {
-    const kinds = Array.isArray(k) ? k : [k];
-    return choices.filter((c) => kinds.includes(c.kind));
+interface TrayAction {
+  key: string;
+  label: string;
+  marker?: string;
+  preview?: string;
+  subChoices: CombatChoice[];
+  targetIds: string[];
+  noTarget: boolean;
+}
+
+const uniq = (xs: string[]) => [...new Set(xs)];
+
+/** Collapse `combat.choices` (one per action×target) to one entry per action for the tray. */
+function groupByAction(choices: CombatChoice[]): Array<{ title: string; actions: TrayAction[] }> {
+  const attacks = choices.filter(
+    (c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack',
+  );
+  const casts = choices.filter(
+    (c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast',
+  );
+  const flat = choices.filter((c) =>
+    ['move', 'dash', 'disengage', 'dodge', 'rage', 'secondWind'].includes(c.kind),
+  );
+  const endTurn = choices.filter((c) => c.kind === 'endTurn');
+  const asFlat = (list: CombatChoice[]): TrayAction[] =>
+    list.map((c, i) => ({
+      key: `${c.kind}-${i}`,
+      label: c.label,
+      subChoices: [c],
+      targetIds: [],
+      noTarget: true,
+    }));
+
+  const attackActions: TrayAction[] = [];
+  if (attacks.length) {
+    const m = /\(([^)]+)\)(\s*\[\+\d+\])?/.exec(attacks[0].label);
+    attackActions.push({
+      key: 'attack',
+      label: `Attack (${m?.[1] ?? 'weapon'})`,
+      marker: m?.[2]?.trim() || undefined,
+      preview: attacks[0].preview,
+      subChoices: attacks,
+      targetIds: uniq(attacks.flatMap(targetsOf)),
+      noTarget: false,
+    });
+  }
+
+  const castActions = (list: Extract<CombatChoice, { kind: 'cast' }>[]): TrayAction[] => {
+    const bySlug = new Map<string, Extract<CombatChoice, { kind: 'cast' }>[]>();
+    for (const c of list) bySlug.set(c.spellSlug, [...(bySlug.get(c.spellSlug) ?? []), c]);
+    return [...bySlug.values()].map((subs) => ({
+      key: subs[0].spellSlug,
+      label: subs[0].label.split(' → ')[0],
+      marker: subs[0].slotLevel > 0 ? `·L${subs[0].slotLevel}` : undefined,
+      preview: subs[0].preview,
+      subChoices: subs,
+      targetIds: uniq(subs.flatMap(targetsOf)),
+      noTarget: false,
+    }));
   };
+
   return [
-    { title: 'Attack', items: by('attack') },
-    { title: 'Cast', items: by('cast') },
-    { title: 'Move', items: by(['move', 'dash', 'disengage', 'dodge']) },
-    { title: '', items: by('endTurn') },
-  ].filter((g) => g.items.length > 0);
+    { title: 'Attack', actions: attackActions },
+    { title: 'Support', actions: castActions(casts.filter((c) => c.castKind === 'support')) },
+    { title: 'Spells', actions: castActions(casts.filter((c) => c.castKind === 'attack')) },
+    { title: 'Move', actions: asFlat(flat) },
+    { title: '', actions: asFlat(endTurn) },
+  ].filter((g) => g.actions.length > 0);
+}
+
+const EMPTY_PREVIEW: string[] = [];
+
+/** Which token ids a choice would affect, so a hover can preview it before it's played. */
+function targetsOf(choice: CombatChoice): string[] {
+  if (choice.kind === 'attack') return [choice.targetId];
+  if (choice.kind === 'cast') return choice.targetIds;
+  return [];
+}
+
+const EMPTY_EVENTS: CombatEvent[] = [];
+
+function MonsterRoster({
+  monsters,
+}: {
+  monsters: Array<{ name: string; hp: number; maxHp: number; cr: number; block: { image?: string } }>;
+}) {
+  return (
+    <div className="gt-frame" style={S.roster}>
+      <span className="gt-eyebrow">Opposition</span>
+      <div style={S.rosterRow}>
+        {monsters.map((m, i) => (
+          <div key={`${m.name}-${i}`} style={S.rosterCard}>
+            <Portrait src={m.block.image} size={64} wound className="gt-portrait--torn">
+              <span style={S.portraitInitial}>{m.name[0]?.toUpperCase()}</span>
+            </Portrait>
+            <span style={S.rosterName}>{m.name}</span>
+            <span style={S.rosterMeta}>
+              CR {m.cr} · {m.maxHp} HP
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type BandCombatant = {
+  id: string;
+  side: 'party' | 'monsters';
+  band: string;
+  hp: number;
+  maxHp: number;
+  down: boolean;
+  art?: string;
+  img?: string;
+  conditions?: string[];
+};
+
+/* ---- condition badges (shared by combat tokens and the party panel) ---- */
+
+const COND_CONTROL = new Set(['Stunned', 'Paralyzed', 'Unconscious', 'Incapacitated', 'Petrified']);
+const COND_BUFF = new Set([
+  'Raging',
+  'Blessed',
+  'Heroism',
+  'Shielded',
+  'Dodging',
+  'Disengaging',
+  'Invisible',
+]);
+const COND_ABBR: Record<string, string> = {
+  Prone: 'PRONE',
+  Poisoned: 'PSN',
+  Stunned: 'STUN',
+  Paralyzed: 'PARA',
+  Restrained: 'RSTR',
+  Blinded: 'BLND',
+  Frightened: 'FEAR',
+  Incapacitated: 'INCAP',
+  Unconscious: 'DOWN',
+  Slowed: 'SLOW',
+  Weakened: 'WEAK',
+  Baned: 'BANE',
+  'Faerie Fire': 'FAE',
+  Raging: 'RAGE',
+  Blessed: 'BLESS',
+  Heroism: 'HERO',
+  Shielded: 'SHLD',
+  Dodging: 'DODGE',
+  Disengaging: 'DIS',
+  Invisible: 'INVIS',
+  Grappled: 'GRAP',
+  Charmed: 'CHARM',
+  Deafened: 'DEAF',
+};
+const conditionTone = (n: string) =>
+  COND_BUFF.has(n) ? 'var(--verd-lit)' : COND_CONTROL.has(n) ? 'var(--oxblood-lit)' : 'var(--oxblood)';
+const conditionAbbr = (n: string) => COND_ABBR[n] ?? n.slice(0, 5).toUpperCase();
+
+/** Spell slots as filled/hollow diamonds grouped by level — reads at a glance vs. "4/2/0/0/…". */
+function SpellSlots({ max, cur }: { max: number[]; cur: number[] }) {
+  const groups: Array<{ lvl: number; max: number; cur: number }> = [];
+  for (let lvl = 1; lvl < max.length; lvl++) {
+    if ((max[lvl] ?? 0) > 0) groups.push({ lvl, max: max[lvl], cur: cur[lvl] ?? 0 });
+  }
+  if (groups.length === 0) return null;
+  return (
+    <Tip content="Spell slots — filled = available">
+      <span style={S.slotWrap}>
+        {groups.map((g) => (
+          <span key={g.lvl} style={S.slotGroup}>
+            <span style={S.slotLvl}>{g.lvl}</span>
+            {Array.from({ length: g.max }).map((_, i) => (
+              <span
+                key={i}
+                className="gt-lozenge"
+                style={{ color: i < g.cur ? 'var(--brass-lit)' : 'var(--line-lit)' }}
+              />
+            ))}
+          </span>
+        ))}
+      </span>
+    </Tip>
+  );
+}
+
+function ConditionBadges({ names, hideDown = false }: { names: string[]; hideDown?: boolean }) {
+  const shown = names.filter((n) => !(hideDown && (n === 'Unconscious' || n === 'Dead')));
+  if (shown.length === 0) return null;
+  return (
+    <span style={S.condRow}>
+      {shown.map((n, i) => (
+        <Tip key={i} content={n}>
+          <span
+            style={{ ...S.condBadge, color: conditionTone(n), borderColor: conditionTone(n) }}
+          >
+            {conditionAbbr(n)}
+          </span>
+        </Tip>
+      ))}
+    </span>
+  );
+}
+
+function Token({
+  c,
+  active,
+  fx,
+  previewed,
+  selectable = false,
+  onSelect,
+  intent,
+}: {
+  c: BandCombatant;
+  active: boolean;
+  fx: Fx[];
+  previewed: boolean;
+  selectable?: boolean;
+  onSelect?: (id: string) => void;
+  intent?: MonsterIntent;
+}) {
+  const isParty = c.side === 'party';
+  const hpPct = Math.max(0, Math.min(100, (c.hp / Math.max(1, c.maxHp)) * 100));
+  const lastShake = [...fx].reverse().find((f) => f.shake > 0);
+  const classes = [active && 'gt-turnmark', previewed && 'gt-targetmark'].filter(Boolean).join(' ');
+
+  return (
+    <span
+      className={classes || undefined}
+      role={selectable ? 'button' : undefined}
+      tabIndex={selectable ? 0 : undefined}
+      onClick={selectable ? () => onSelect?.(c.id) : undefined}
+      onKeyDown={
+        selectable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect?.(c.id);
+              }
+            }
+          : undefined
+      }
+      style={{
+        ...S.token,
+        borderColor: active ? 'var(--brass-lit)' : previewed ? 'var(--oxblood-lit)' : 'var(--line)',
+        opacity: c.down ? 0.32 : active ? 1 : 0.82,
+        background: isParty ? 'var(--slab)' : 'var(--pitch)',
+        cursor: selectable ? 'pointer' : undefined,
+      }}
+    >
+      {active && <span className="gt-lozenge" style={S.tokenPip} />}
+
+      {intent && intent.attacks > 0 && !c.down && (
+        <Tip
+          placement="top"
+          style={S.intentPill}
+          content={`${intent.willMove ? 'Closes in, then ' : ''}attacks for ${intent.dmgLo}–${intent.dmgHi}${
+            intent.attacks > 1 ? ` over ${intent.attacks} hits` : ''
+          }`}
+        >
+          {intent.willMove ? '→ ' : ''}
+          {intent.attacks > 1 ? `${intent.attacks}×` : ''}⚔ {intent.dmgLo}–{intent.dmgHi}
+        </Tip>
+      )}
+
+      <span style={S.fxAnchor}>
+        <span className="gt-fxlayer">
+          {fx.map((f) => (
+            <span key={f.key} className={`gt-fx gt-fx--${f.variant}`}>
+              {f.text}
+            </span>
+          ))}
+        </span>
+
+        <span
+          className="gt-shakebox"
+          key={lastShake?.key ?? 0}
+          data-mag={lastShake ? String(lastShake.shake) : undefined}
+        >
+          {isParty ? (
+            <span style={S.tokenSigil}>
+              <Sigil cls={c.art ?? ''} size={34} />
+            </span>
+          ) : (
+            <Portrait
+              src={c.img}
+              size={44}
+              wound
+              className="gt-portrait--torn"
+              style={active ? { transform: 'scale(1.18)' } : undefined}
+            >
+              <span style={S.portraitInitial}>{c.id[0]?.toUpperCase()}</span>
+            </Portrait>
+          )}
+          <span style={S.tokenName}>{c.id.split(' ')[0]}</span>
+          <span style={S.tokenBar}>
+            <span style={{ ...S.tokenBarGhost, width: `${hpPct}%` }} />
+            <span
+              style={{
+                ...S.tokenBarFill,
+                width: `${hpPct}%`,
+                background: isParty
+                  ? 'var(--health-fill)'
+                  : 'linear-gradient(90deg,#5b4d34,#8f2b21)',
+              }}
+            />
+          </span>
+          <ConditionBadges names={c.conditions ?? []} hideDown />
+        </span>
+      </span>
+    </span>
+  );
 }
 
 function PartyCard({ c, active }: { c: Character; active: boolean }) {
   const hpPct = Math.max(0, Math.min(100, (c.hp / c.maxHP) * 100));
   return (
     <div
+      className={active ? 'gt-turnmark' : undefined}
       style={{
         ...S.card,
         opacity: c.hp <= 0 ? 0.5 : 1,
-        outline: active ? '2px solid var(--accent-gold-bright)' : 'none',
+        borderLeftColor: active ? 'var(--brass-lit)' : 'var(--line-lit)',
       }}
     >
       <div style={S.cardTop}>
-        <strong>{c.name}</strong>
-        <span style={S.dim}>
-          {c.characterClass} {c.level}
+        <span style={S.cardSigil}>
+          <Sigil cls={c.characterClass ?? ''} size={26} />
         </span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <strong style={S.cardName}>{c.name}</strong>
+          <span style={S.dim}>
+            {c.characterClass} {c.level}
+          </span>
+        </div>
       </div>
       <div style={S.bar}>
+        <div style={{ ...S.barGhost, width: `${hpPct}%` }} />
         <div style={{ ...S.barFill, width: `${hpPct}%`, background: 'var(--health-fill)' }} />
         <span style={S.barText}>
           {Math.max(0, c.hp)} / {c.maxHP} HP
@@ -190,17 +1053,20 @@ function PartyCard({ c, active }: { c: Character; active: boolean }) {
       </div>
       <div style={S.cardStats}>
         <span>AC {c.effectiveAC()}</span>
-        {c.spellSlotsMax.some((n) => n > 0) && <span>slots {c.spellSlots.slice(1).join('/')}</span>}
+        {c.spellSlotsMax.some((n) => n > 0) && (
+          <SpellSlots max={c.spellSlotsMax} cur={c.spellSlots} />
+        )}
         {c.resources.map((r) => (
           <span key={r.name}>
             {r.name} {r.current}/{r.max}
           </span>
         ))}
-        {c.isUnconscious() && (
-          <span style={{ color: 'var(--accent-red)' }}>down ({c.deathSaveFailures}✗)</span>
+        {c.isUnconscious() && !c.isDead() && (
+          <span style={{ color: 'var(--oxblood-lit)' }}>{c.deathSaveFailures}✗ death saves</span>
         )}
-        {c.isDead() && <span style={{ color: 'var(--accent-red)' }}>dead</span>}
+        {c.isDead() && <span style={{ color: 'var(--oxblood-lit)' }}>dead</span>}
       </div>
+      <ConditionBadges names={c.conditions.map((x) => x.name)} />
     </div>
   );
 }
@@ -209,71 +1075,242 @@ function ShopView() {
   const { snapshot, execute } = useGame();
   if (!snapshot) return null;
   return (
-    <div style={S.combat}>
-      <p style={S.dim}>Party gold: {snapshot.gold} gp</p>
-      <div style={S.actions}>
+    <div style={{ ...S.combat, position: 'relative', overflow: 'hidden' }}>
+      <SceneBackdrop name="shop" scrim="center" opacity={0.25} />
+      <div style={{ position: 'relative', zIndex: 1, ...S.combat }}>
+      <div style={S.shopHead}>
+        <span className="gt-eyebrow">Wandering merchant</span>
+        <span style={S.shopGold}>
+          <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp
+        </span>
+      </div>
+
+      <div style={S.shopGrid}>
         {snapshot.shop.map((entry, i) => {
           const affordable = entry.price <= snapshot.gold;
+          const tone = RARITY_TONE[entry.item.rarity as Rarity] ?? 'var(--bone-dim)';
           return (
-            <button
+            <div
               key={i}
-              style={{ ...S.btn, opacity: affordable ? 1 : 0.4 }}
-              disabled={!affordable}
-              onClick={() => execute({ type: 'buy', index: i })}
-              title={entry.item.note}
+              className="gt-frame"
+              style={{ ...S.shopCard, borderLeft: `3px solid ${tone}`, opacity: affordable ? 1 : 0.5 }}
             >
-              {entry.item.name} ({entry.item.rarity}) — {entry.price} gp
-            </button>
+              <div style={S.shopCardHead}>
+                <strong style={{ color: tone }}>{entry.item.name}</strong>
+                <span className="gt-eyebrow">{entry.item.rarity}</span>
+              </div>
+              {entry.item.slot && <span style={S.shopSlot}>{entry.item.slot}</span>}
+              <p style={S.shopNote}>{entry.item.note}</p>
+              <button
+                style={{ ...S.shopBuy, borderColor: tone, color: affordable ? 'var(--bone)' : 'var(--ash)' }}
+                disabled={!affordable}
+                onClick={() => {
+                  sfxCoin();
+                  execute({ type: 'buy', index: i });
+                }}
+              >
+                {affordable ? `Buy — ${entry.price} gp` : `${entry.price} gp — can't afford`}
+              </button>
+            </div>
           );
         })}
         {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
-        <button style={S.btnAuto} onClick={() => execute({ type: 'leaveShop' })}>
-          Leave
-        </button>
+      </div>
+
+      <button style={S.ghostWide} onClick={() => execute({ type: 'leaveShop' })}>
+        Leave
+      </button>
       </div>
     </div>
   );
 }
 
+const MAP_ROW = 26; // cell (22) + S.map gap (4)
+const MAP_INSET = { left: 30, right: 8, top: 8 }; // map pad(8) + floor gutter(18) + row gap(4)
+
 function MapView() {
   const { map, snapshot } = useGame();
   if (!map || !snapshot) return null;
+
+  const rowOf = new Map<string, number>();
+  const idxOf = new Map<string, number>();
+  const countOf = new Map<string, number>();
+  map.floors.forEach((f, fi) => {
+    f.roomIds.forEach((id, i) => {
+      rowOf.set(id, fi);
+      idxOf.set(id, i);
+      countOf.set(id, f.roomIds.length);
+    });
+  });
+  // viewBox units: x runs 0–100 (percent of the cells strip), y in px down the rows.
+  const cx = (id: string) => ((idxOf.get(id)! + 0.5) / countOf.get(id)!) * 100;
+  const cy = (id: string) => rowOf.get(id)! * MAP_ROW + 11; // 11 = half the 22px cell
+  const vbH = map.floors.length * MAP_ROW;
+
+  const edges: Array<{ from: string; to: string }> = [];
+  for (const f of map.floors)
+    for (const id of f.roomIds)
+      for (const exit of map.rooms[id].exits) if (map.rooms[exit]) edges.push({ from: id, to: exit });
+
+  const edgeTone = (from: string) => {
+    if (from === snapshot.currentRoomId) return { stroke: 'var(--brass-lit)', width: 1.6, op: 1 };
+    if (map.rooms[from].state === 'cleared') return { stroke: 'var(--line-lit)', width: 1, op: 0.9 };
+    return { stroke: 'var(--line)', width: 1, op: 0.4 };
+  };
+
   return (
-    <div style={S.map}>
-      {map.floors.map((f) => (
-        <div key={f.floor} style={S.mapRow}>
-          <span style={S.mapFloor}>{f.floor}</span>
-          {f.roomIds.map((id) => {
-            const r = map.rooms[id];
+    <div className="gt-frame" style={{ ...S.map, position: 'relative' }}>
+      <div
+        aria-hidden
+        style={{
+          position: 'absolute',
+          left: MAP_INSET.left,
+          right: MAP_INSET.right,
+          top: MAP_INSET.top,
+          height: vbH,
+          pointerEvents: 'none',
+          zIndex: 0,
+        }}
+      >
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 100 ${vbH}`}
+          preserveAspectRatio="none"
+          style={{ display: 'block', overflow: 'visible' }}
+        >
+          {edges.map((e, i) => {
+            const t = edgeTone(e.from);
             return (
-              <span
-                key={id}
-                title={`${r.kind} (${r.state})`}
-                style={{
-                  ...S.dot,
-                  background: dotColor(r),
-                  outline: id === snapshot.currentRoomId ? '2px solid var(--accent-gold-bright)' : 'none',
-                }}
+              <line
+                key={i}
+                x1={cx(e.from)}
+                y1={cy(e.from)}
+                x2={cx(e.to)}
+                y2={cy(e.to)}
+                stroke={t.stroke}
+                strokeWidth={t.width}
+                strokeOpacity={t.op}
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
+        </svg>
+      </div>
+
+      {map.floors.map((f) => (
+        <div key={f.floor} style={S.mapRow}>
+          <span style={S.mapFloor}>{f.floor}</span>
+          <div style={{ ...S.mapCells, gridTemplateColumns: `repeat(${f.roomIds.length}, 1fr)` }}>
+            {f.roomIds.map((id) => {
+              const r = map.rooms[id];
+              const here = id === snapshot.currentRoomId;
+              const cleared = r.state === 'cleared';
+              return (
+                <Tip
+                  key={id}
+                  content={`${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : ''}`}
+                  style={{
+                    ...S.mapCell,
+                    color: here ? 'var(--brass-lit)' : cleared ? 'var(--ash)' : roomAccent(r.kind),
+                    background: here ? 'rgba(224,180,92,0.12)' : 'var(--pitch)',
+                    outline: here ? '1px solid var(--brass-lit)' : 'none',
+                    opacity: cleared ? 0.5 : 1,
+                  }}
+                >
+                  <RoomGlyph kind={r.kind} size={16} weight={2.1} />
+                </Tip>
+              );
+            })}
+          </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+const LEGEND: Array<[RoomKind, string]> = [
+  ['combat', 'fight'],
+  ['elite', 'elite'],
+  ['boss', 'boss'],
+  ['rest', 'rest'],
+  ['treasure', 'loot'],
+  ['shop', 'shop'],
+  ['event', 'event'],
+];
+
+function MapLegend() {
+  return (
+    <div style={S.legend}>
+      {LEGEND.map(([kind, label]) => (
+        <span key={kind} style={S.legendItem}>
+          <span style={{ color: roomAccent(kind), display: 'flex' }}>
+            <RoomGlyph kind={kind} size={14} weight={2.2} />
+          </span>
+          {label}
+        </span>
       ))}
     </div>
   );
 }
 
 function CombatLogView({ events }: { events: CombatEvent[] }) {
-  const tail = events.slice(-60);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [events.length]);
+
   return (
-    <div style={S.log}>
-      {tail.map((e, i) => (
-        <div key={i} style={S.logLine}>
-          {formatEvent(e)}
-        </div>
+    <div ref={ref} className="gt-frame" style={S.log}>
+      {events.map((e, i) => (
+        <LogLine key={i} e={e} />
       ))}
     </div>
   );
+}
+
+function LogLine({ e }: { e: CombatEvent }) {
+  if (e.kind === 'round')
+    return (
+      <div className="gt-logline" style={S.logRule}>
+        Round {e.round}
+      </div>
+    );
+  return (
+    <div className="gt-logline" style={{ ...S.logLine, color: logTone(e) }}>
+      {formatEvent(e)}
+    </div>
+  );
+}
+
+function logTone(e: CombatEvent): string {
+  switch (e.kind) {
+    case 'attack':
+      return e.outcome === 'crit'
+        ? 'var(--brass-lit)'
+        : e.outcome === 'miss' || e.outcome === 'critical-miss'
+          ? 'var(--ash)'
+          : 'var(--bone-dim)';
+    case 'save':
+      return e.ability === 'heal'
+        ? 'var(--verd-lit)'
+        : e.success
+          ? 'var(--bone-dim)'
+          : 'var(--oxblood-lit)';
+    case 'downed':
+    case 'dead':
+      return 'var(--oxblood-lit)';
+    case 'defeated':
+    case 'stabilized':
+      return 'var(--verd-lit)';
+    case 'end':
+      return 'var(--brass-lit)';
+    case 'turn':
+      return 'var(--ash)';
+    default:
+      return 'var(--bone-dim)';
+  }
 }
 
 function EndScreen({
@@ -289,14 +1326,43 @@ function EndScreen({
 }) {
   const win = kind === 'victory';
   return (
-    <div style={S.end}>
-      <h1 style={{ ...S.endTitle, color: win ? 'var(--accent-gold)' : 'var(--accent-red)' }}>
-        {win ? 'The dungeon is cleared' : 'The party has fallen'}
+    <div className="gt-screen gt-screen--scroll" style={S.end}>
+      <Crest size={140} style={{ color: win ? 'var(--brass-lit)' : 'var(--bone)' }} />
+      <p className="gt-eyebrow">{win ? 'The descent is ended' : 'The table is cleared'}</p>
+      <h1
+        style={{
+          ...S.endTitle,
+          color: 'var(--bone)',
+          textShadow: `5px 5px 0 ${win ? 'var(--brass)' : 'var(--oxblood)'}`,
+        }}
+      >
+        {win ? 'THE DUNGEON IS CLEARED' : 'THE PARTY HAS FALLEN'}
       </h1>
-      <p style={S.dim}>
-        {xp} XP earned · {party.members.filter((m) => !m.isDead()).length}/{party.members.length}{' '}
-        survived · reached level {Math.max(...party.members.map((m) => m.level ?? 1))}
+      <div
+        style={{
+          width: 'min(440px, 80vw)',
+          height: 3,
+          background: win ? 'var(--brass)' : 'var(--oxblood)',
+        }}
+      />
+      <p style={S.endStat}>
+        {xp} XP earned <span style={S.metaSep}>·</span>{' '}
+        {party.members.filter((m) => !m.isDead()).length}/{party.members.length} survived{' '}
+        <span style={S.metaSep}>·</span> reached level{' '}
+        {Math.max(...party.members.map((m) => m.level ?? 1))}
       </p>
+      <div style={S.endParty}>
+        {party.members.map((m) => (
+          <span
+            key={m.name}
+            style={{ ...S.endMember, color: m.isDead() ? 'var(--ash)' : 'var(--bone-dim)' }}
+          >
+            <Sigil cls={m.characterClass ?? ''} size={22} />
+            {m.name}
+            {m.isDead() && <span style={{ color: 'var(--oxblood-lit)' }}> †</span>}
+          </span>
+        ))}
+      </div>
       <button style={S.btnPrimary} onClick={onReset}>
         New run
       </button>
@@ -320,15 +1386,6 @@ function explorationActions(
     action: { type: 'move', roomId: id } as GameAction,
     label: `Go to ${rooms[id].kind} (floor ${rooms[id].floor})`,
   }));
-}
-
-function dotColor(r: RoomNode): string {
-  if (r.state === 'cleared') return 'var(--text-muted)';
-  if (r.kind === 'boss') return 'var(--accent-red)';
-  if (r.kind === 'rest') return 'var(--accent-green)';
-  if (r.kind === 'treasure' || r.kind === 'shop') return 'var(--accent-gold)';
-  if (r.kind === 'combat' || r.kind === 'elite') return 'var(--accent-blue)';
-  return 'var(--accent-purple)';
 }
 
 function formatEvent(e: CombatEvent): string {
@@ -369,152 +1426,525 @@ function formatEvent(e: CombatEvent): string {
 }
 
 const S: Record<string, React.CSSProperties> = {
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: '260px 1fr 220px',
-    gap: 'var(--space-lg)',
-    padding: 'var(--space-lg)',
-    maxWidth: 1200,
-    margin: '0 auto',
-    alignItems: 'start',
+  screenPos: { position: 'relative' },
+  z1: { position: 'relative', zIndex: 1 },
+  z2: { position: 'relative', zIndex: 2 },
+  vignette: {
+    position: 'absolute',
+    inset: 0,
+    zIndex: 0,
+    pointerEvents: 'none',
+    background:
+      'radial-gradient(120% 85% at 50% 8%, transparent 55%, var(--oxblood) 130%)',
+    transition: 'opacity 900ms ease',
   },
-  col: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' },
-  h3: { fontFamily: 'var(--font-display)', fontSize: '0.95rem', margin: '0 0 var(--space-xs)' },
-  card: {
-    background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-md)',
-    padding: 'var(--space-sm)',
+  dreadWrap: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.62rem',
+    letterSpacing: '0.14em',
+    color: 'var(--ash)',
   },
-  cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' },
-  bar: {
+  dreadTrack: {
     position: 'relative',
-    height: 16,
-    background: 'var(--health-track)',
-    borderRadius: 'var(--radius-sm)',
-    margin: '4px 0',
+    width: 44,
+    height: 5,
+    background: 'var(--pitch)',
+    border: '1px solid var(--line)',
     overflow: 'hidden',
   },
-  barFill: { position: 'absolute', inset: 0, right: 'auto' },
+  dreadFill: {
+    position: 'absolute',
+    insetBlock: 0,
+    left: 0,
+    transition: 'width 500ms ease-out, background 500ms ease-out',
+  },
+  mastheadMeta: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.75rem',
+    color: 'var(--bone-dim)',
+    letterSpacing: '0.04em',
+  },
+  metaNum: { color: 'var(--brass-lit)', fontWeight: 700 },
+  metaSep: { color: 'var(--line-lit)', margin: '0 0.5rem' },
+  soundBtn: {
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--ash)',
+    padding: 0,
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.62rem',
+    letterSpacing: '0.1em',
+    textTransform: 'uppercase',
+    cursor: 'pointer',
+  },
+  grid: {
+    flex: 1,
+    minHeight: 0,
+    display: 'grid',
+    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr) minmax(210px, 260px)',
+    gap: 'clamp(1rem, 2.5vw, 2rem)',
+    paddingBlock: 'var(--space-lg)',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+  },
+  col: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+    minHeight: 0,
+    height: '100%',
+    paddingRight: 4,
+  },
+  gridNarrow: {
+    gridTemplateColumns: '1fr',
+    overflow: 'visible',
+    flex: 'none',
+    paddingBlock: 'var(--space-md)',
+    gap: 'var(--space-lg)',
+  },
+  colNarrow: { height: 'auto', minHeight: 0, paddingRight: 0 },
+  partyRow: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))',
+    gap: 'var(--space-sm)',
+  },
+  h3: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 var(--space-xs)' },
+  card: {
+    background: 'var(--slab)',
+    border: '1px solid var(--line)',
+    borderLeft: '3px solid var(--line-lit)',
+    padding: 'var(--space-sm) 0.7rem',
+  },
+  cardTop: { display: 'flex', alignItems: 'center', gap: '0.55rem' },
+  cardSigil: {
+    display: 'grid',
+    placeItems: 'center',
+    width: 34,
+    height: 34,
+    color: 'var(--brass-lit)',
+    border: '1px solid var(--line-lit)',
+    background: 'var(--pitch)',
+    flex: 'none',
+  },
+  cardName: { display: 'block', lineHeight: 1.1 },
+  bar: {
+    position: 'relative',
+    height: 18,
+    background: 'var(--health-track)',
+    border: '1px solid var(--line)',
+    margin: '6px 0',
+    overflow: 'hidden',
+  },
+  barGhost: {
+    position: 'absolute',
+    insetBlock: 0,
+    left: 0,
+    background: 'var(--bone-dim)',
+    opacity: 0.22,
+    transition: 'width 620ms ease-out 140ms',
+  },
+  barFill: {
+    position: 'absolute',
+    insetBlock: 0,
+    left: 0,
+    transition: 'width 260ms ease-out',
+  },
   barText: {
     position: 'absolute',
     inset: 0,
-    fontSize: '0.7rem',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.68rem',
     textAlign: 'center',
-    lineHeight: '16px',
-    color: 'var(--text-primary)',
+    lineHeight: '18px',
+    color: 'var(--bone)',
+    textShadow: '0 1px 2px rgba(0,0,0,0.7)',
   },
   cardStats: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 8,
-    fontSize: '0.7rem',
-    color: 'var(--text-secondary)',
+    gap: '4px 10px',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.66rem',
+    color: 'var(--bone-dim)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em',
   },
-  roomHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' },
-  roomKind: { fontFamily: 'var(--font-display)', color: 'var(--accent-gold)', fontSize: '1.1rem' },
-  dim: { color: 'var(--text-muted)', fontSize: '0.8rem' },
+  condRow: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 3,
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  portraitInitial: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 700,
+    fontSize: '1.1rem',
+    color: 'var(--bone-dim)',
+  },
+  condBadge: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.52rem',
+    fontWeight: 700,
+    letterSpacing: '0.06em',
+    lineHeight: 1,
+    padding: '2px 3px',
+    border: '1px solid currentColor',
+    background: 'var(--ink)',
+  },
+  dim: { color: 'var(--ash)', fontSize: '0.8rem' },
   notes: {
-    background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-md)',
     padding: 'var(--space-md)',
     margin: 'var(--space-sm) 0',
-    minHeight: 40,
+    minHeight: 44,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    flexShrink: 0,
   },
-  note: { margin: '2px 0', color: 'var(--text-secondary)' },
-  actions: { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-sm)', margin: 'var(--space-sm) 0' },
-  combat: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' },
-  lanes: { display: 'flex', flexDirection: 'column', gap: 4 },
-  lane: {
+  note: { margin: '2px 0', color: 'var(--bone-dim)' },
+  noteLevel: {
     display: 'flex',
     alignItems: 'center',
-    gap: 8,
-    background: 'var(--bg-tertiary)',
-    borderRadius: 'var(--radius-sm)',
-    padding: '6px 8px',
-    minHeight: 40,
+    gap: 10,
+    padding: '6px 10px',
+    background: 'linear-gradient(90deg, rgba(224,180,92,0.14), transparent)',
+    borderLeft: '3px solid var(--brass-lit)',
   },
-  laneLabel: {
-    width: 44,
-    fontSize: '0.65rem',
+  noteLevelText: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 700,
+    letterSpacing: '0.12em',
     textTransform: 'uppercase',
-    color: 'var(--text-muted)',
+    fontSize: '0.82rem',
+    color: 'var(--bone)',
   },
-  tokens: { display: 'flex', flexWrap: 'wrap', gap: 6 },
-  token: {
-    display: 'inline-flex',
+  noteLevelSigils: { display: 'flex', gap: 6, marginLeft: 'auto', color: 'var(--brass-lit)' },
+  noteLoot: {
+    padding: '6px 10px',
+    background: 'var(--pitch)',
+    borderLeft: '3px solid var(--brass-lit)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+  },
+  noteLootHead: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: 8,
+    flexWrap: 'wrap',
+    fontFamily: 'var(--font-display)',
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    fontSize: '0.82rem',
+  },
+  noteLootEffect: { margin: 0, fontSize: '0.76rem', color: 'var(--bone-dim)', lineHeight: 1.4 },
+  noteCallout: { display: 'flex', gap: 8, alignItems: 'baseline', fontSize: '0.85rem' },
+  restPanel: {
+    padding: 'var(--space-lg)',
+    margin: 'var(--space-sm) 0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+    flexShrink: 0,
+  },
+  restChoice: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 3,
+    textAlign: 'left',
+    background: 'var(--pitch)',
+    border: '1px solid var(--line-lit)',
+    borderLeft: '3px solid var(--verd)',
+    color: 'var(--bone)',
+    padding: '0.7rem 0.9rem',
+    textTransform: 'none',
+    letterSpacing: 'normal',
+  },
+  restChoiceName: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    letterSpacing: '0.1em',
+    textTransform: 'uppercase',
+    fontSize: '0.9rem',
+  },
+  restChoiceDesc: { fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--bone-dim)' },
+  restLeave: {
+    alignSelf: 'flex-start',
+    background: 'transparent',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone-dim)',
+    padding: '0.45rem 1.1rem',
+    marginTop: 'var(--space-xs)',
+  },
+  shopHead: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    padding: '0 2px',
+  },
+  shopGold: { fontFamily: 'var(--font-mono)', fontSize: '0.82rem', color: 'var(--bone-dim)' },
+  shopGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+    gap: 'var(--space-sm)',
+    margin: 'var(--space-sm) 0',
+  },
+  shopCard: {
+    padding: 'var(--space-sm) 0.8rem',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+  },
+  shopCardHead: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    gap: 8,
+    fontFamily: 'var(--font-display)',
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    fontSize: '0.85rem',
+  },
+  shopSlot: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.6rem',
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    color: 'var(--ash)',
+  },
+  shopNote: { margin: '2px 0 6px', fontSize: '0.76rem', color: 'var(--bone-dim)', lineHeight: 1.4, flex: 1 },
+  shopBuy: {
+    background: 'var(--pitch)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    padding: '0.4rem 0.7rem',
+    fontSize: '0.74rem',
+  },
+  ghostWide: {
+    alignSelf: 'flex-start',
+    background: 'transparent',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone-dim)',
+    padding: '0.5rem 1.4rem',
+    marginTop: 'var(--space-sm)',
+  },
+  roster: {
+    padding: 'var(--space-md)',
+    margin: 'var(--space-sm) 0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+    flexShrink: 0,
+  },
+  rosterRow: { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-md)' },
+  rosterCard: {
+    display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    borderRadius: 'var(--radius-sm)',
-    padding: '2px 6px',
-    fontSize: '0.7rem',
-    color: '#1a1a26',
-    fontWeight: 700,
+    gap: 3,
+    width: 80,
+    textAlign: 'center',
   },
-  tokenHp: { fontStyle: 'normal', fontSize: '0.6rem', opacity: 0.8 },
-  actionBar: {
+  rosterName: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.72rem',
+    fontWeight: 600,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: 'var(--bone)',
+    lineHeight: 1.1,
+  },
+  rosterMeta: { fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--ash)' },
+  actions: {
     display: 'flex',
     flexWrap: 'wrap',
     gap: 'var(--space-sm)',
-    alignItems: 'flex-start',
-    background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-md)',
-    padding: 'var(--space-sm)',
+    margin: 'var(--space-sm) 0',
+    flexShrink: 0,
   },
-  actionGroup: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' },
-  groupTitle: {
-    fontSize: '0.65rem',
-    textTransform: 'uppercase',
-    color: 'var(--text-muted)',
-    marginRight: 4,
+  combat: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)', flexShrink: 0 },
+  initStrip: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 5,
+    flexWrap: 'wrap',
+    padding: '6px 8px',
+    borderBottom: '1px solid var(--line)',
   },
-  btn: {
-    background: 'var(--bg-hover)',
-    border: '1px solid var(--border-medium)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-primary)',
-    padding: '8px 14px',
-    cursor: 'pointer',
-    font: 'inherit',
+  initRound: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.62rem',
+    fontWeight: 700,
+    letterSpacing: '0.1em',
+    color: 'var(--brass-lit)',
+    marginRight: 3,
   },
-  chip: {
-    background: 'var(--bg-tertiary)',
+  initChip: {
+    display: 'grid',
+    placeItems: 'center',
+    width: 26,
+    height: 26,
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'var(--border-medium)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-secondary)',
-    padding: '4px 8px',
-    cursor: 'pointer',
-    font: 'inherit',
-    fontSize: '0.78rem',
+    background: 'var(--pitch)',
+    flex: 'none',
+    transition: 'opacity 0.2s ease',
+  },
+  initInitial: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 700,
+    fontSize: '0.72rem',
+    color: 'var(--oxblood-lit)',
+  },
+  lanes: { display: 'flex', flexDirection: 'column', gap: 6 },
+  lane: { display: 'flex', alignItems: 'center', gap: 12, padding: '10px', minHeight: 78 },
+  laneLabel: {
+    width: 52,
+    fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    fontSize: '0.7rem',
+    letterSpacing: '0.14em',
+    textTransform: 'uppercase',
+    color: 'var(--bone)',
+    flex: 'none',
+  },
+  tokens: { display: 'flex', flexWrap: 'wrap', gap: 10 },
+  token: {
+    position: 'relative',
+    display: 'inline-flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 3,
+    border: '2px solid var(--line)',
+    padding: '5px 6px 6px',
+    width: 62,
+  },
+  fxAnchor: { position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' },
+  tokenSigil: {
+    width: 44,
+    height: 44,
+    display: 'grid',
+    placeItems: 'center',
+    color: 'var(--accent-blue)',
+    background: 'var(--pitch)',
+    border: '1px solid var(--line)',
+  },
+  tokenPip: {
+    position: 'absolute',
+    top: -5,
+    color: 'var(--brass-lit)',
+    fontSize: '0.5rem',
+  },
+  intentPill: {
+    position: 'absolute',
+    bottom: -16,
+    left: '50%',
+    transform: 'translateX(-50%)',
+    whiteSpace: 'nowrap',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.58rem',
+    letterSpacing: '0.03em',
+    color: 'var(--oxblood-lit)',
+    background: 'var(--ink)',
+    border: '1px solid var(--line)',
+    padding: '1px 4px',
+    zIndex: 2,
+  },
+  tokenName: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.66rem',
+    fontWeight: 600,
+    letterSpacing: '0.03em',
+    textTransform: 'uppercase',
+    color: 'var(--bone)',
+    maxWidth: 56,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  tokenBar: {
+    position: 'relative',
+    width: '100%',
+    height: 5,
+    background: 'var(--health-track)',
+    overflow: 'hidden',
+  },
+  tokenBarGhost: {
+    position: 'absolute',
+    insetBlock: 0,
+    left: 0,
+    background: 'var(--bone-dim)',
+    opacity: 0.25,
+    transition: 'width 600ms ease-out 130ms',
+  },
+  tokenBarFill: {
+    position: 'absolute',
+    insetBlock: 0,
+    left: 0,
+    transition: 'width 250ms ease-out',
+  },
+  actionBar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 'var(--space-md)',
+    alignItems: 'center',
+    padding: 'var(--space-sm) var(--space-md)',
+  },
+  actionGroup: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+  btn: {
+    background: 'transparent',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone)',
+    padding: '0.55rem 1rem',
+  },
+  chip: {
+    background: 'var(--pitch)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--line-lit)',
+    color: 'var(--bone-dim)',
+    padding: '0.35rem 0.7rem',
+    fontSize: '0.74rem',
+    letterSpacing: '0.05em',
+  },
+  chipMarker: {
+    marginLeft: 5,
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.62rem',
+    color: 'var(--ash)',
+  },
+  targetBanner: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    fontSize: '0.82rem',
+    color: 'var(--bone-dim)',
   },
   btnAuto: {
     marginLeft: 'auto',
-    background: 'var(--accent-purple)',
-    border: 'none',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-primary)',
-    padding: '6px 12px',
-    cursor: 'pointer',
-    font: 'inherit',
+    background: 'var(--violet)',
+    border: '1px solid var(--violet)',
+    color: 'var(--bone)',
+    padding: '0.45rem 0.9rem',
+    fontSize: '0.78rem',
   },
   btnPrimary: {
-    background: 'var(--accent-gold)',
-    border: 'none',
-    borderRadius: 'var(--radius-sm)',
-    color: '#1a1a26',
-    padding: '10px 24px',
-    cursor: 'pointer',
-    fontFamily: 'var(--font-display)',
+    background: 'var(--oxblood)',
+    border: '1px solid var(--oxblood)',
+    color: 'var(--bone)',
+    padding: '0.7rem 1.8rem',
+    fontSize: '1rem',
     marginTop: 'var(--space-lg)',
   },
   log: {
-    background: 'var(--bg-tertiary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-md)',
+    background: 'var(--pitch)',
+    borderTop: '3px solid var(--line-lit)',
     padding: 'var(--space-md)',
     maxHeight: 300,
     overflowY: 'auto',
@@ -522,27 +1952,89 @@ const S: Record<string, React.CSSProperties> = {
   logLine: {
     fontFamily: 'var(--font-mono)',
     fontSize: '0.72rem',
-    color: 'var(--text-secondary)',
+    lineHeight: 1.7,
+    color: 'var(--bone-dim)',
     padding: '1px 0',
   },
+  logRule: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.62rem',
+    letterSpacing: '0.24em',
+    textTransform: 'uppercase',
+    color: 'var(--ash)',
+    textAlign: 'center',
+    borderTop: '1px solid var(--line)',
+    borderBottom: '1px solid var(--line)',
+    padding: '4px 0',
+    margin: '5px 0',
+  },
   map: {
-    background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-md)',
     padding: 'var(--space-sm)',
     display: 'flex',
     flexDirection: 'column',
     gap: 4,
   },
-  mapRow: { display: 'flex', alignItems: 'center', gap: 4 },
-  mapFloor: { width: 16, fontSize: '0.65rem', color: 'var(--text-muted)', textAlign: 'right' },
-  dot: { width: 12, height: 12, borderRadius: '50%', display: 'inline-block' },
-  end: {
-    minHeight: '70vh',
+  mapRow: { display: 'flex', alignItems: 'center', gap: 4, position: 'relative', zIndex: 1 },
+  mapCells: { flex: 1, display: 'grid', gap: 4, justifyItems: 'center', minWidth: 0 },
+  slotWrap: { display: 'inline-flex', flexWrap: 'wrap', gap: '2px 7px', alignItems: 'center' },
+  slotGroup: { display: 'inline-flex', alignItems: 'center', gap: 2 },
+  slotLvl: {
+    fontSize: '0.55rem',
+    color: 'var(--ash)',
+    marginRight: 1,
+    fontVariantNumeric: 'tabular-nums',
+  },
+  mapFloor: {
+    width: 18,
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.62rem',
+    color: 'var(--ash)',
+    textAlign: 'right',
+    flex: 'none',
+  },
+  mapCell: {
+    display: 'grid',
+    placeItems: 'center',
+    width: 22,
+    height: 22,
+    outlineOffset: 1,
+  },
+  legend: {
     display: 'flex',
-    flexDirection: 'column',
+    flexWrap: 'wrap',
+    gap: '6px 12px',
+    padding: '0 4px',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.6rem',
+    textTransform: 'uppercase',
+    letterSpacing: '0.06em',
+    color: 'var(--ash)',
+  },
+  legendItem: { display: 'flex', alignItems: 'center', gap: 4 },
+  end: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: '0.9rem',
+    textAlign: 'center',
+    padding: 'var(--space-xl)',
   },
-  endTitle: { fontFamily: 'var(--font-display)' },
+  endTitle: { fontSize: 'clamp(2rem, 7vw, 4rem)', letterSpacing: '0.1em', margin: 0 },
+  endStat: { fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--bone-dim)' },
+  endParty: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 'var(--space-md)',
+    marginTop: 'var(--space-xs)',
+  },
+  endMember: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    fontSize: '0.8rem',
+  },
 };

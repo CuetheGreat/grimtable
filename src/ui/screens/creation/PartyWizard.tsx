@@ -28,6 +28,9 @@ import type {
   Open5eClass,
 } from '../../../engine/srdTypes';
 import { sanitizeName } from '../../../game/textUtils';
+import { Sigil } from '../../art/Sigil';
+import { Crest } from '../../art/Crest';
+import { useIsNarrow } from '../../hooks/useMediaQuery';
 
 const ABILITY_LABEL: Record<Ability, string> = {
   str: 'STR',
@@ -94,6 +97,7 @@ export interface PartyWizardProps {
 
 export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
   const { data: index, loading, error } = useSrdIndex();
+  const narrow = useIsNarrow();
   const [drafts, setDrafts] = useState<DraftPC[]>(() => DEFAULT_PARTY.map(newDraft));
   const [contexts, setContexts] = useState<Record<number, DraftContext>>({});
   const [active, setActive] = useState(0);
@@ -214,8 +218,13 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     }
   };
 
-  if (loading) return <p style={S.pad}>Loading the SRD…</p>;
-  if (error || !index) return <p style={{ ...S.pad, color: 'var(--accent-red)' }}>{error}</p>;
+  if (loading) return <WizardStatus>Consulting the tome…</WizardStatus>;
+  if (error || !index)
+    return (
+      <WizardStatus tone="var(--oxblood-lit)">
+        {error || 'The tome could not be read.'}
+      </WizardStatus>
+    );
 
   const classNames = index.classes.map((c) => c.name);
   const speciesNames = index.species.map((s) => s.name);
@@ -223,31 +232,65 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
   const armorNames = index.armor.map((a) => a.name);
 
   return (
-    <div style={S.wrap}>
-      <h1 style={S.h1}>Assemble your party</h1>
+    <div className="gt-screen">
+      <header className="gt-topbar gt-gutter">
+        <span className="gt-wordmark">
+          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
+          Assemble your party
+        </span>
+        <span style={S.readyPill}>
+          {drafts.filter((pc, i) => pcValid(pc, contexts[i])).length}/4 ready
+        </span>
+      </header>
 
-      <div style={S.tabs}>
-        {drafts.map((pc, i) => (
-          <button
-            key={i}
-            onClick={() => setActive(i)}
-            style={{
-              ...S.tab,
-              ...(i === active ? S.tabActive : null),
-              borderColor: pcValid(pc, contexts[i])
-                ? 'var(--accent-green)'
-                : 'var(--border-medium)',
-            }}
-          >
-            {pc.name || `PC ${i + 1}`}
-            <span style={S.tabSub}>
-              {pc.species} {pc.className}
+      <div className="gt-gutter gt-scroll" style={{ ...S.layout, ...(narrow ? S.layoutNarrow : null) }}>
+        <aside style={{ ...S.rail, ...(narrow ? S.railNarrow : null) }}>
+          {drafts.map((pc, i) => {
+            const ok = pcValid(pc, contexts[i]);
+            return (
+              <button
+                key={i}
+                onClick={() => setActive(i)}
+                style={{
+                  ...S.tab,
+                  ...(i === active ? S.tabActive : null),
+                  borderColor: ok ? 'var(--accent-green)' : 'var(--line-lit)',
+                }}
+              >
+                <span
+                  style={{
+                    ...S.tabSigil,
+                    color: i === active ? 'var(--brass-lit)' : 'var(--bone-dim)',
+                  }}
+                >
+                  <Sigil cls={pc.className} size={28} />
+                </span>
+                <span style={S.tabText}>
+                  {pc.name || `PC ${i + 1}`}
+                  <span style={S.tabSub}>
+                    {pc.species} {pc.className}
+                  </span>
+                </span>
+                {ok && <span className="gt-lozenge" style={{ color: 'var(--accent-green)' }} />}
+              </button>
+            );
+          })}
+        </aside>
+
+        <div style={S.panelCol}>
+          <div style={S.panelHead}>
+            <span style={S.panelSigil}>
+              <Sigil cls={draft.className} size={44} />
             </span>
-          </button>
-        ))}
-      </div>
+            <div>
+              <h2 style={S.panelTitle}>{draft.name || `PC ${active + 1}`}</h2>
+              <span style={S.panelSub}>
+                {draft.species} {draft.className} · {draft.background}
+              </span>
+            </div>
+          </div>
 
-      <div style={S.panel}>
+          <div style={S.panel}>
         <label style={S.field}>
           <span style={S.label}>Name</span>
           <input
@@ -365,28 +408,38 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
                   onChange={(v) => patch(active, { armor: v })}
                 />
               </div>
-              <label style={S.checkRow}>
-                <input
-                  type="checkbox"
-                  checked={draft.shield}
-                  onChange={(e) => patch(active, { shield: e.target.checked })}
-                />
-                Carry a shield
-              </label>
+              <div style={S.field}>
+                <span style={S.label}>Off-hand</span>
+                <button
+                  type="button"
+                  onClick={() => patch(active, { shield: !draft.shield })}
+                  style={{ ...S.chip, ...(draft.shield ? S.chipOn : null), alignSelf: 'flex-start' }}
+                >
+                  {draft.shield ? '✦ Shield' : 'Carry a shield'}
+                </button>
+              </div>
             </section>
           </>
         )}
-      </div>
+          </div>
 
-      {buildError && <p style={{ ...S.pad, color: 'var(--accent-red)' }}>{buildError}</p>}
+          {buildError && (
+            <p style={{ color: 'var(--accent-red)', marginTop: 'var(--space-md)' }}>{buildError}</p>
+          )}
 
-      <div style={S.footer}>
-        <span style={S.dim}>
-          {drafts.filter((pc, i) => pcValid(pc, contexts[i])).length}/4 ready
-        </span>
-        <button style={{ ...S.btnPrimary, opacity: allValid && !building ? 1 : 0.5 }} disabled={!allValid || building} onClick={begin}>
-          {building ? 'Building…' : 'Descend'}
-        </button>
+          <div style={S.footer}>
+            <span style={S.dim}>
+              {drafts.filter((pc, i) => pcValid(pc, contexts[i])).length}/4 ready
+            </span>
+            <button
+              style={{ ...S.btnPrimary, opacity: allValid && !building ? 1 : 0.5 }}
+              disabled={!allValid || building}
+              onClick={begin}
+            >
+              {building ? 'Building…' : 'Descend'}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -394,6 +447,30 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
 
 function fmtMod(m: number): string {
   return m >= 0 ? `+${m}` : `${m}`;
+}
+
+/** Full-screen crest + message, shared by the SRD loading and error states. */
+function WizardStatus({ children, tone }: { children: React.ReactNode; tone?: string }) {
+  return (
+    <div
+      className="gt-screen gt-screen--scroll"
+      style={{
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 'var(--space-lg)',
+        textAlign: 'center',
+        padding: 'var(--space-xl)',
+      }}
+    >
+      <Crest size={120} style={{ color: 'var(--bone)' }} />
+      <p
+        className="gt-eyebrow"
+        style={{ color: tone ?? 'var(--bone-dim)', fontSize: '0.8rem', maxWidth: '32ch' }}
+      >
+        {children}
+      </p>
+    </div>
+  );
 }
 
 function Select({
@@ -476,41 +553,54 @@ function AsiPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, a, b, c]);
 
-  const opt = (v: Ability) => (
-    <option key={v} value={v}>
-      {ABILITY_LABEL[v]}
-    </option>
+  const AbilityRow = ({
+    weight,
+    picked,
+    onPickAbility,
+  }: {
+    weight: string;
+    picked: Ability;
+    onPickAbility: (v: Ability) => void;
+  }) => (
+    <div style={S.asiRow}>
+      <span style={S.asiWeight}>{weight}</span>
+      <div style={S.skillGrid}>
+        {eligible.map((v) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => onPickAbility(v)}
+            style={{ ...S.chip, ...(picked === v ? S.chipOn : null) }}
+          >
+            {ABILITY_LABEL[v]}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 
   return (
-    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-      <label style={S.field}>
-        <span style={S.label}>Split</span>
-        <select value={mode} onChange={(e) => setMode(e.target.value as '2-1' | '1-1-1')} style={S.input}>
-          <option value="2-1">+2 / +1</option>
-          <option value="1-1-1">+1 / +1 / +1</option>
-        </select>
-      </label>
-      <label style={S.field}>
-        <span style={S.label}>{mode === '2-1' ? '+2' : '+1'}</span>
-        <select value={a} onChange={(e) => setA(e.target.value as Ability)} style={S.input}>
-          {eligible.map(opt)}
-        </select>
-      </label>
-      <label style={S.field}>
-        <span style={S.label}>+1</span>
-        <select value={b} onChange={(e) => setB(e.target.value as Ability)} style={S.input}>
-          {eligible.map(opt)}
-        </select>
-      </label>
-      {mode === '1-1-1' && (
-        <label style={S.field}>
-          <span style={S.label}>+1</span>
-          <select value={c} onChange={(e) => setC(e.target.value as Ability)} style={S.input}>
-            {eligible.map(opt)}
-          </select>
-        </label>
-      )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+      <div style={S.asiRow}>
+        <span style={S.asiWeight}>Split</span>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {(['2-1', '1-1-1'] as const).map((mo) => (
+            <button
+              key={mo}
+              type="button"
+              onClick={() => setMode(mo)}
+              style={{ ...S.chip, ...(mode === mo ? S.chipOn : null) }}
+            >
+              {mo === '2-1' ? '+2 / +1' : '+1 / +1 / +1'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <AbilityRow weight={mode === '2-1' ? '+2' : '+1'} picked={a} onPickAbility={setA} />
+      <AbilityRow weight="+1" picked={b} onPickAbility={setB} />
+      {mode === '1-1-1' && <AbilityRow weight="+1" picked={c} onPickAbility={setC} />}
+
       {value && Object.keys(value).length > 0 && (
         <span style={S.dim}>
           {Object.entries(value)
@@ -523,96 +613,197 @@ function AsiPicker({
 }
 
 const S: Record<string, React.CSSProperties> = {
-  wrap: { maxWidth: 880, margin: '0 auto', padding: 'var(--space-xl)' },
-  pad: { padding: 'var(--space-xl)' },
-  h1: { fontFamily: 'var(--font-display)', color: 'var(--accent-gold)', marginBottom: 'var(--space-lg)' },
-  h3: { fontFamily: 'var(--font-display)', fontSize: '1rem', margin: '0 0 var(--space-sm)' },
-  tabs: { display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap' },
-  tab: {
-    flex: '1 1 160px',
-    padding: 'var(--space-sm) var(--space-md)',
-    background: 'var(--bg-card)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'var(--border-medium)',
-    borderRadius: 'var(--radius-md)',
-    color: 'var(--text-primary)',
-    cursor: 'pointer',
+  pad: { paddingBlock: 'var(--space-xl)' },
+  readyPill: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.75rem',
+    color: 'var(--brass-lit)',
+    letterSpacing: '0.08em',
+  },
+  h3: {
+    fontSize: '0.95rem',
+    letterSpacing: '0.12em',
+    margin: '0 0 var(--space-sm)',
+    color: 'var(--brass-lit)',
+  },
+  layout: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr)',
+    gap: 'clamp(1rem, 3vw, 2.5rem)',
+    paddingBlock: 'var(--space-xl)',
+    alignItems: 'start',
+  },
+  layoutNarrow: { gridTemplateColumns: '1fr', gap: 'var(--space-md)' },
+  rail: {
     display: 'flex',
     flexDirection: 'column',
-    alignItems: 'flex-start',
-    fontFamily: 'var(--font-body)',
+    gap: 0,
+    position: 'sticky',
+    top: 'var(--space-md)',
+    borderBottom: '1px solid var(--line-lit)',
   },
-  tabActive: { background: 'var(--bg-hover)', boxShadow: 'var(--shadow-glow-gold)' },
-  tabSub: { fontSize: '0.8rem', color: 'var(--text-muted)' },
+  railNarrow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    position: 'static',
+    borderBottom: 'none',
+    gap: 4,
+  },
+  tab: {
+    padding: '0.7rem 0.9rem',
+    background: 'var(--slab)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--line-lit)',
+    borderBottomWidth: 0,
+    color: 'var(--bone)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    textAlign: 'left',
+  },
+  tabActive: { background: 'var(--slab-2)', boxShadow: 'inset 3px 0 0 var(--brass)' },
+  tabSigil: { display: 'grid', placeItems: 'center', width: 30, flex: 'none' },
+  tabText: { display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 },
+  tabSub: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.68rem',
+    letterSpacing: '0.02em',
+    textTransform: 'none',
+    color: 'var(--ash)',
+  },
+  panelCol: { display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', minWidth: 0 },
+  panelHead: { display: 'flex', alignItems: 'center', gap: '0.9rem' },
+  panelSigil: {
+    display: 'grid',
+    placeItems: 'center',
+    width: 56,
+    height: 56,
+    color: 'var(--brass-lit)',
+    border: '1px solid var(--line-lit)',
+    background: 'var(--pitch)',
+    flex: 'none',
+  },
+  panelTitle: {
+    fontFamily: 'var(--font-display)',
+    fontWeight: 700,
+    fontSize: 'clamp(1.4rem, 3vw, 2rem)',
+    letterSpacing: '0.08em',
+    color: 'var(--bone)',
+    margin: 0,
+    textShadow: '3px 3px 0 var(--oxblood)',
+  },
+  panelSub: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.72rem',
+    color: 'var(--bone-dim)',
+    letterSpacing: '0.04em',
+  },
   panel: {
-    background: 'var(--bg-secondary)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 'var(--radius-lg)',
+    background: 'var(--slab)',
+    border: '2px solid var(--line-lit)',
+    boxShadow: 'inset 0 0 0 1px var(--line)',
     padding: 'var(--space-lg)',
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-lg)',
   },
-  section: { borderTop: '1px solid var(--border-subtle)', paddingTop: 'var(--space-md)' },
+  section: { borderTop: '1px solid var(--line-lit)', paddingTop: 'var(--space-md)' },
   sectionHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
   field: { display: 'flex', flexDirection: 'column', gap: 4, flex: 1 },
-  label: { fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' },
+  label: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.7rem',
+    fontWeight: 600,
+    letterSpacing: '0.16em',
+    textTransform: 'uppercase',
+    color: 'var(--ash)',
+  },
   input: {
-    background: 'var(--bg-tertiary)',
-    border: '1px solid var(--border-medium)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-primary)',
-    padding: '6px 8px',
-    font: 'inherit',
+    background: 'var(--pitch)',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone)',
+    padding: '0.45rem 0.6rem',
+    fontFamily: 'var(--font-body)',
+    fontSize: '0.9rem',
   },
   row3: { display: 'flex', gap: 'var(--space-md)', flexWrap: 'wrap' },
   scores: { display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' },
   scoreCell: {
-    background: 'var(--bg-tertiary)',
-    borderRadius: 'var(--radius-sm)',
+    background: 'var(--pitch)',
+    border: '1px solid var(--line)',
+    borderTop: '3px solid var(--line-lit)',
     padding: 'var(--space-sm)',
     textAlign: 'center',
-    minWidth: 64,
+    minWidth: 68,
     display: 'flex',
     flexDirection: 'column',
     gap: 2,
   },
-  scoreLabel: { fontSize: '0.7rem', color: 'var(--text-muted)' },
-  scoreVal: { fontFamily: 'var(--font-display)', fontSize: '1.4rem', color: 'var(--accent-gold-bright)' },
-  scoreMod: { fontSize: '0.8rem', color: 'var(--text-secondary)' },
+  scoreLabel: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.7rem',
+    fontWeight: 600,
+    letterSpacing: '0.1em',
+    color: 'var(--ash)',
+  },
+  scoreVal: {
+    fontFamily: 'var(--font-mono)',
+    fontWeight: 700,
+    fontSize: '1.5rem',
+    color: 'var(--brass-lit)',
+  },
+  scoreMod: { fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--bone-dim)' },
   skillGrid: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+  asiRow: { display: 'flex', alignItems: 'center', gap: '0.7rem', flexWrap: 'wrap' },
+  asiWeight: {
+    width: 42,
+    flex: 'none',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.8rem',
+    fontWeight: 700,
+    color: 'var(--brass-lit)',
+    textAlign: 'right',
+  },
   chip: {
-    background: 'var(--bg-tertiary)',
+    background: 'var(--pitch)',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'var(--border-medium)',
-    borderRadius: '999px',
-    color: 'var(--text-secondary)',
-    padding: '4px 10px',
-    cursor: 'pointer',
-    font: 'inherit',
-    fontSize: '0.85rem',
-  },
-  chipOn: { background: 'var(--accent-gold)', color: '#1a1a26', borderColor: 'var(--accent-gold)' },
-  checkRow: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 'var(--space-sm)', color: 'var(--text-secondary)' },
-  btn: {
-    background: 'var(--bg-hover)',
-    border: '1px solid var(--border-medium)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-primary)',
-    padding: '6px 12px',
-    cursor: 'pointer',
-    font: 'inherit',
-  },
-  btnPrimary: {
-    background: 'var(--accent-gold)',
-    border: 'none',
-    borderRadius: 'var(--radius-sm)',
-    color: '#1a1a26',
-    padding: '10px 24px',
+    borderColor: 'var(--line-lit)',
+    color: 'var(--bone-dim)',
+    padding: '0.3rem 0.7rem',
     cursor: 'pointer',
     fontFamily: 'var(--font-display)',
+    fontWeight: 600,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    fontSize: '0.74rem',
+  },
+  chipOn: { background: 'var(--oxblood)', color: 'var(--bone)', borderColor: 'var(--oxblood)' },
+  checkRow: {
+    display: 'flex',
+    gap: 8,
+    alignItems: 'center',
+    marginTop: 'var(--space-sm)',
+    color: 'var(--bone-dim)',
+    fontSize: '0.9rem',
+  },
+  btn: {
+    background: 'transparent',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone)',
+    padding: '0.45rem 0.9rem',
+  },
+  btnPrimary: {
+    background: 'var(--oxblood)',
+    border: '1px solid var(--oxblood)',
+    color: 'var(--bone)',
+    padding: '0.7rem 1.8rem',
     fontSize: '1rem',
   },
   footer: {
@@ -621,5 +812,5 @@ const S: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     marginTop: 'var(--space-lg)',
   },
-  dim: { color: 'var(--text-muted)', fontSize: '0.85rem' },
+  dim: { color: 'var(--ash)', fontSize: '0.82rem' },
 };
