@@ -1,0 +1,120 @@
+/**
+ * Room-kind glyphs — the same flat poster language as {@link Sigil}, used in the run masthead,
+ * the room header, and the descent map legend.
+ *
+ * @module ui/art/RoomGlyph
+ */
+
+import type { RoomKind } from '../../game/dungeon/types';
+
+const PATHS: Record<RoomKind, React.ReactNode> = {
+  entrance: (
+    <>
+      <path d="M7 28V13a9 9 0 0 1 18 0v15" />
+      <path d="M4 28h24M16 28v-9" />
+    </>
+  ),
+  combat: (
+    <>
+      <path d="M7 5 22 22M8 3l3 1 1 3M25 5 10 22M24 27l-1-3-3-1" />
+    </>
+  ),
+  elite: (
+    <>
+      <path d="M7 6 21 21M8 4l3 1 1 3M25 6 11 21M24 26l-1-3-3-1" />
+      <circle cx="24" cy="9" r="3" fill="currentColor" stroke="none" />
+    </>
+  ),
+  boss: (
+    <>
+      <path d="M16 3c-6 0-10 4-10 10 0 4 2 6 3 8v5h14v-5c1-2 3-4 3-8 0-6-4-10-10-10z" />
+      <circle cx="12" cy="14" r="2" fill="currentColor" stroke="none" />
+      <circle cx="20" cy="14" r="2" fill="currentColor" stroke="none" />
+      <path d="M13 24v3M16 24v4M19 24v3" />
+    </>
+  ),
+  rest: (
+    <>
+      <path d="M16 4c3 5-2 7 0 11 3-1 4-4 3-7 3 2 5 6 5 9a8 8 0 0 1-16 0c0-5 4-8 4-13z" />
+    </>
+  ),
+  treasure: (
+    <>
+      <path d="M5 12h22v14H5z" />
+      <path d="M5 12 9 5h14l4 7M16 12v14M11 17h10" />
+    </>
+  ),
+  shop: (
+    <>
+      <circle cx="16" cy="16" r="12" />
+      <path d="M16 8v16M20 11c-1-2-7-3-8 0s7 3 6 6-7 2-8 0" />
+    </>
+  ),
+  event: (
+    <>
+      <circle cx="16" cy="16" r="12" />
+      <path d="M12 12c0-3 8-3 8 1 0 3-4 3-4 6M16 23v.5" />
+    </>
+  ),
+  puzzle: (
+    <>
+      <path d="M5 5h10v5a3 3 0 0 0 6 0V5h6v10h-5a3 3 0 0 0 0 6h5v6H17v-5a3 3 0 0 0-6 0v5H5V16h5a3 3 0 0 0 0-6H5z" />
+    </>
+  ),
+  shrine: (
+    <>
+      <path d="M16 3 6 12v16h20V12z" />
+      <path d="M16 12v10M11 17h10" />
+    </>
+  ),
+};
+
+export interface RoomGlyphProps {
+  kind: RoomKind;
+  size?: number;
+  weight?: number;
+  style?: React.CSSProperties;
+}
+
+export function RoomGlyph({ kind, size = 22, weight = 1.9, style }: RoomGlyphProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={weight}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      role="img"
+      aria-label={`${kind} room`}
+      style={{ flex: 'none', display: 'block', ...style }}
+    >
+      {PATHS[kind] ?? PATHS.combat}
+    </svg>
+  );
+}
+
+/** The house colour a given room kind reads in (matches the old `dotColor` intent). */
+export function roomAccent(kind: RoomKind): string {
+  switch (kind) {
+    case 'boss':
+      return 'var(--oxblood-lit)';
+    case 'elite':
+      return 'var(--oxblood)';
+    case 'rest':
+      return 'var(--verd-lit)';
+    case 'treasure':
+    case 'shop':
+      return 'var(--brass-lit)';
+    case 'event':
+    case 'puzzle':
+    case 'shrine':
+      return 'var(--violet)';
+    case 'entrance':
+      return 'var(--bone-dim)';
+    default:
+      return 'var(--accent-blue)';
+  }
+}
