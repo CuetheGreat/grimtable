@@ -1,0 +1,135 @@
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { Party } from '../../src/game/party/Party';
+
+beforeAll(() => __setSrdFetch(srdFsFetch));
+afterAll(() => __setSrdFetch(null));
+
+const CHOICES: PartyMemberChoice[] = [
+  {
+    name: 'Bram',
+    species: 'Dwarf',
+    class: 'Fighter',
+    background: 'Soldier',
+    skillProficiencies: ['Athletics', 'Perception'],
+    abilityScoreIncrease: { str: 2, con: 1 },
+    armor: 'Chain Mail',
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Sable',
+    species: 'Elf',
+    class: 'Rogue',
+    background: 'Criminal',
+    skillProficiencies: ['Stealth', 'Acrobatics', 'Perception', 'Deception'],
+    abilityScoreIncrease: { dex: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Wren',
+    species: 'Human',
+    class: 'Wizard',
+    background: 'Sage',
+    skillProficiencies: ['Arcana', 'History'],
+    abilityScoreIncrease: { int: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Piety',
+    species: 'Halfling',
+    class: 'Cleric',
+    background: 'Acolyte', // eligible: Int/Wis/Cha
+    skillProficiencies: ['Insight', 'Religion'],
+    abilityScoreIncrease: { wis: 2, cha: 1 },
+    armor: 'Scale Mail',
+    shield: true,
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+];
+
+async function makeParty(): Promise<Party> {
+  const scores = CHOICES.map((c, i) =>
+    rollAndAssignAbilityScores('party-seed', i, 0, {
+      name: c.class,
+      // The real class record's saving_throws would come from SRD; the priority table is keyed
+      // by name so the empty list is only the fallback path, unused here.
+      saving_throws: [],
+    }).scores,
+  );
+  return createParty(CHOICES, scores, srdFinders, { gold: 25 });
+}
+
+describe('createParty', () => {
+  test('builds four distinct SRD Characters', async () => {
+    const party = await makeParty();
+    expect(party.members).toHaveLength(4);
+    expect(party.members.map((m) => m.name)).toEqual(['Bram', 'Sable', 'Wren', 'Piety']);
+    expect(party.members.map((m) => m.characterClass)).toEqual([
+      'Fighter',
+      'Rogue',
+      'Wizard',
+      'Cleric',
+    ]);
+    expect(party.members.every((m) => m.isPlayerCharacter)).toBe(true);
+    expect(party.members.every((m) => m.level === 1)).toBe(true);
+    expect(party.members.every((m) => m.maxHP > 0 && m.hp === m.maxHP)).toBe(true);
+  });
+
+  test('sheets expose the derived 5e numbers', async () => {
+    const party = await makeParty();
+    const wren = party.member('Wren')!;
+    expect(wren.proficiencyBonus).toBe(2);
+    expect(wren.savingThrowProficiencies).toEqual(expect.arrayContaining(['int', 'wis']));
+    expect(wren.speed).toBe(30);
+    expect(wren.abilityModifier('int')).toBe(Math.floor((wren.abilityScores.int - 10) / 2));
+
+    const piety = party.member('Piety')!;
+    // Scale Mail (14, cap +2) + Shield (+2).
+    expect(piety.effectiveAC()).toBe(16 + Math.min(2, piety.abilityModifier('dex')));
+  });
+
+  test('mismatched array lengths throw', async () => {
+    await expect(createParty(CHOICES, [], srdFinders)).rejects.toThrow(/same length/);
+  });
+});
+
+describe('Party', () => {
+  test('shared gold pool', async () => {
+    const party = await makeParty();
+    expect(party.gold).toBe(25);
+    expect(party.spendGold(10)).toBe(true);
+    expect(party.gold).toBe(15);
+    expect(party.spendGold(100)).toBe(false);
+    party.addGold(5);
+    expect(party.gold).toBe(20);
+  });
+
+  test('isWiped only when every member is down; isDead needs all dead', async () => {
+    const party = await makeParty();
+    expect(party.isWiped()).toBe(false);
+    for (const m of party.members) m.takeDamage(m.maxHP + 50);
+    expect(party.isWiped()).toBe(true);
+    expect(party.isDead()).toBe(false); // unconscious, not dead
+    for (const m of party.members) m.deathSaveFailures = 3;
+    expect(party.isDead()).toBe(true);
+  });
+
+  test('round-trips through toJSON/fromJSON with methods intact', async () => {
+    const party = await makeParty();
+    party.spendGold(5);
+    const restored = Party.fromJSON(JSON.parse(JSON.stringify(party.toJSON())));
+    expect(restored.gold).toBe(20);
+    expect(restored.members.map((m) => m.name)).toEqual(['Bram', 'Sable', 'Wren', 'Piety']);
+    expect(restored.member('Bram')!.effectiveAC()).toBe(party.member('Bram')!.effectiveAC());
+    restored.longRestAll();
+    expect(restored.members.every((m) => m.hp === m.maxHP)).toBe(true);
+  });
+});
