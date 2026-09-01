@@ -17,6 +17,7 @@ import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder
 import { BandEncounter } from '../combat/BandEncounter';
 import { CombatLog } from '../combat/events';
 import { runAutoEncounter } from '../combat/turnLoop';
+import { loadSpellbook } from '../combat/spellbook';
 import type { ActionResult, GameAction, GamePhase } from './actions';
 
 export interface RunStats {
@@ -177,7 +178,8 @@ export class GameStateManager {
       monsters: this.pendingEncounter.monsters,
     });
     const log = new CombatLog();
-    const result = runAutoEncounter(enc, log);
+    const spellbook = await loadSpellbook(this.party);
+    const result = runAutoEncounter(enc, log, { spellbook });
     this.lastLog = log;
 
     this.stats.xpEarned += result.xpEarned;
@@ -200,8 +202,19 @@ export class GameStateManager {
 
   private async levelParty(): Promise<void> {
     for (const member of this.party.members) {
-      if ((member.level ?? 1) >= 20) continue;
+      if (member.isDead() || (member.level ?? 1) >= 20) continue;
+      // A downed (unconscious) member still gains max HP on level-up, but leveling must not
+      // revive them — restore their 0 HP + Unconscious after the vendored levelUp bumps `hp`.
+      const wasDown = member.hp <= 0;
+      const failures = member.deathSaveFailures;
+      const successes = member.deathSaveSuccesses;
       await resolveLevelUp(member, { roll: false }, srdFinders);
+      if (wasDown) {
+        member.hp = 0;
+        member.deathSaveFailures = failures;
+        member.deathSaveSuccesses = successes;
+        member.addCondition('Unconscious');
+      }
       await hydrateSpellcasting(member); // refresh slots for the new level
     }
   }
