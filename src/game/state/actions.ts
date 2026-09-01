@@ -11,9 +11,12 @@ export type GamePhase =
   | 'game_over'
   | 'victory';
 
+import type { CombatChoice } from '../combat/CombatSession';
+
 export type GameAction =
   | { type: 'move'; roomId: string }
-  | { type: 'resolveCombat' } // headless: auto-runs the encounter (Phase 8 replaces with per-turn actions)
+  | { type: 'combatChoice'; choice: CombatChoice } // one per-turn combat decision
+  | { type: 'resolveCombat' } // auto-play the rest of the current fight
   | { type: 'longRest' }
   | { type: 'shortRest'; pcNames?: string[] }
   | { type: 'leaveRest' };

@@ -1,44 +1,54 @@
 /**
- * The in-run screen: party panel, current room + actions + combat log, and the dungeon map.
- * Combat is auto-resolved for now (one button); per-turn play lands with the rest of Phase 8.
+ * The in-run screen: party panel, current room + actions, per-turn combat view, dungeon map.
  *
  * @module ui/screens/RunScreen
  */
 
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
+import type { CombatChoice } from '../../game/combat/CombatSession';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
 import type { RoomNode } from '../../game/dungeon/types';
 
 export function RunScreen() {
-  const { snapshot, map, party, notes, lastCombat, execute, reset } = useGame();
+  const { snapshot, map, party, notes, combat, execute, reset } = useGame();
   if (!snapshot || !map || !party) return null;
 
-  if (snapshot.phase === 'victory') {
-    return <EndScreen kind="victory" xp={snapshot.stats.xpEarned} onReset={reset} party={party} />;
-  }
-  if (snapshot.phase === 'game_over') {
-    return <EndScreen kind="game_over" xp={snapshot.stats.xpEarned} onReset={reset} party={party} />;
+  if (snapshot.phase === 'victory' || snapshot.phase === 'game_over') {
+    return (
+      <EndScreen
+        kind={snapshot.phase}
+        xp={snapshot.stats.xpEarned}
+        party={party}
+        onReset={reset}
+      />
+    );
   }
 
   const room = map.rooms[snapshot.currentRoomId];
-  const actions = actionLabels(snapshot.phase, room, map.rooms);
+  const inCombat = snapshot.phase === 'combat' && combat;
 
   return (
     <div style={S.grid}>
       <aside style={S.col}>
         <h3 style={S.h3}>Party</h3>
         {party.members.map((m) => (
-          <PartyCard key={m.name} c={m} />
+          <PartyCard
+            key={m.name}
+            c={m}
+            active={inCombat ? combat!.turn?.actorId === m.name : false}
+          />
         ))}
       </aside>
 
       <main style={S.col}>
         <div style={S.roomHead}>
-          <span style={S.roomKind}>{room.kind.toUpperCase()}</span>
+          <span style={S.roomKind}>
+            {inCombat ? `COMBAT · round ${combat!.turn?.round ?? '—'}` : room.kind.toUpperCase()}
+          </span>
           <span style={S.dim}>
-            Floor {snapshot.floor} / {map.floors.length} · {snapshot.stats.roomsCleared} rooms cleared ·{' '}
+            Floor {snapshot.floor} / {map.floors.length} · {snapshot.stats.roomsCleared} rooms ·{' '}
             {snapshot.stats.xpEarned} XP
           </span>
         </div>
@@ -51,15 +61,17 @@ export function RunScreen() {
           ))}
         </div>
 
-        <div style={S.actions}>
-          {actions.map(({ action, label }, i) => (
-            <button key={i} style={S.btn} onClick={() => execute(action)}>
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {lastCombat.length > 0 && <CombatLogView events={lastCombat} />}
+        {inCombat ? (
+          <CombatView />
+        ) : (
+          <div style={S.actions}>
+            {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
+              <button key={i} style={S.btn} onClick={() => execute(action)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </main>
 
       <aside style={S.col}>
@@ -70,11 +82,98 @@ export function RunScreen() {
   );
 }
 
-function PartyCard({ c }: { c: Character }) {
-  const down = c.hp <= 0;
+function CombatView() {
+  const { combat, execute } = useGame();
+  if (!combat) return null;
+  const bands: Array<'melee' | 'near' | 'far'> = ['melee', 'near', 'far'];
+  const activeId = combat.turn?.actorId;
+
+  const groups = groupChoices(combat.choices);
+
+  return (
+    <div style={S.combat}>
+      <div style={S.lanes}>
+        {bands.map((b) => (
+          <div key={b} style={S.lane}>
+            <span style={S.laneLabel}>{b}</span>
+            <div style={S.tokens}>
+              {combat.bands
+                .filter((c) => c.band === b)
+                .map((c) => (
+                  <span
+                    key={c.id}
+                    title={`${c.id} ${c.hp}/${c.maxHp}`}
+                    style={{
+                      ...S.token,
+                      background:
+                        c.side === 'party' ? 'var(--accent-blue)' : 'var(--accent-red)',
+                      opacity: c.down ? 0.35 : 1,
+                      outline: c.id === activeId ? '2px solid var(--accent-gold-bright)' : 'none',
+                    }}
+                  >
+                    {c.id.split(' ')[0]}
+                    <em style={S.tokenHp}>{c.hp}</em>
+                  </span>
+                ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={S.actionBar}>
+        {combat.turn?.isPC ? (
+          <>
+            {groups.map((g) => (
+              <div key={g.title} style={S.actionGroup}>
+                <span style={S.groupTitle}>{g.title}</span>
+                {g.items.map((choice, i) => (
+                  <button
+                    key={i}
+                    style={S.chip}
+                    onClick={() => execute({ type: 'combatChoice', choice } as GameAction)}
+                  >
+                    {choice.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </>
+        ) : (
+          <span style={S.dim}>Resolving…</span>
+        )}
+        <button style={S.btnAuto} onClick={() => execute({ type: 'resolveCombat' })}>
+          Auto-resolve
+        </button>
+      </div>
+
+      <CombatLogView events={combat.events} />
+    </div>
+  );
+}
+
+function groupChoices(choices: CombatChoice[]): Array<{ title: string; items: CombatChoice[] }> {
+  const by = (k: CombatChoice['kind'] | CombatChoice['kind'][]) => {
+    const kinds = Array.isArray(k) ? k : [k];
+    return choices.filter((c) => kinds.includes(c.kind));
+  };
+  return [
+    { title: 'Attack', items: by('attack') },
+    { title: 'Cast', items: by('cast') },
+    { title: 'Move', items: by(['move', 'dash', 'disengage', 'dodge']) },
+    { title: '', items: by('endTurn') },
+  ].filter((g) => g.items.length > 0);
+}
+
+function PartyCard({ c, active }: { c: Character; active: boolean }) {
   const hpPct = Math.max(0, Math.min(100, (c.hp / c.maxHP) * 100));
   return (
-    <div style={{ ...S.card, opacity: down ? 0.5 : 1 }}>
+    <div
+      style={{
+        ...S.card,
+        opacity: c.hp <= 0 ? 0.5 : 1,
+        outline: active ? '2px solid var(--accent-gold-bright)' : 'none',
+      }}
+    >
       <div style={S.cardTop}>
         <strong>{c.name}</strong>
         <span style={S.dim}>
@@ -89,17 +188,15 @@ function PartyCard({ c }: { c: Character }) {
       </div>
       <div style={S.cardStats}>
         <span>AC {c.effectiveAC()}</span>
-        {c.spellSlotsMax.some((n) => n > 0) && (
-          <span>
-            slots {c.spellSlots.filter((n) => n > 0).length ? c.spellSlots.slice(1).join('/') : '—'}
-          </span>
-        )}
+        {c.spellSlotsMax.some((n) => n > 0) && <span>slots {c.spellSlots.slice(1).join('/')}</span>}
         {c.resources.map((r) => (
           <span key={r.name}>
             {r.name} {r.current}/{r.max}
           </span>
         ))}
-        {c.isUnconscious() && <span style={{ color: 'var(--accent-red)' }}>down ({c.deathSaveFailures}✗)</span>}
+        {c.isUnconscious() && (
+          <span style={{ color: 'var(--accent-red)' }}>down ({c.deathSaveFailures}✗)</span>
+        )}
         {c.isDead() && <span style={{ color: 'var(--accent-red)' }}>dead</span>}
       </div>
     </div>
@@ -116,7 +213,6 @@ function MapView() {
           <span style={S.mapFloor}>{f.floor}</span>
           {f.roomIds.map((id) => {
             const r = map.rooms[id];
-            const isHere = id === snapshot.currentRoomId;
             return (
               <span
                 key={id}
@@ -124,7 +220,7 @@ function MapView() {
                 style={{
                   ...S.dot,
                   background: dotColor(r),
-                  outline: isHere ? '2px solid var(--accent-gold-bright)' : 'none',
+                  outline: id === snapshot.currentRoomId ? '2px solid var(--accent-gold-bright)' : 'none',
                 }}
               />
             );
@@ -136,10 +232,10 @@ function MapView() {
 }
 
 function CombatLogView({ events }: { events: CombatEvent[] }) {
+  const tail = events.slice(-60);
   return (
     <div style={S.log}>
-      <h4 style={S.h4}>Combat</h4>
-      {events.map((e, i) => (
+      {tail.map((e, i) => (
         <div key={i} style={S.logLine}>
           {formatEvent(e)}
         </div>
@@ -176,12 +272,11 @@ function EndScreen({
   );
 }
 
-function actionLabels(
+function explorationActions(
   phase: string,
   room: RoomNode,
   rooms: Record<string, RoomNode>,
 ): Array<{ action: GameAction; label: string }> {
-  if (phase === 'combat') return [{ action: { type: 'resolveCombat' }, label: 'Fight!' }];
   if (phase === 'rest') {
     return [
       { action: { type: 'longRest' }, label: 'Long rest' },
@@ -208,13 +303,15 @@ function formatEvent(e: CombatEvent): string {
   switch (e.kind) {
     case 'round':
       return `— Round ${e.round} —`;
+    case 'turn':
+      return `${e.actor}'s turn (${e.band})`;
     case 'attack':
       return `${e.attacker} → ${e.target}: ${e.weapon} [${e.natural}] ${e.outcome}${
         e.damage ? ` ${e.damage} ${e.damageType}` : ''
       }${e.mode !== 'normal' ? ` (${e.mode})` : ''}`;
     case 'save':
-      return `${e.who} ${e.ability} save vs ${e.dc}: ${e.natural || ''} ${
-        e.success ? 'succeeds' : 'fails'
+      return `${e.who} ${e.ability} ${e.dc ? `vs ${e.dc} ` : ''}[${e.natural || ''}] ${
+        e.success ? 'ok' : 'fail'
       } — ${e.effect}`;
     case 'downed':
       return `${e.who} goes down.`;
@@ -251,7 +348,6 @@ const S: Record<string, React.CSSProperties> = {
   },
   col: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' },
   h3: { fontFamily: 'var(--font-display)', fontSize: '0.95rem', margin: '0 0 var(--space-xs)' },
-  h4: { fontFamily: 'var(--font-display)', fontSize: '0.85rem', margin: '0 0 6px' },
   card: {
     background: 'var(--bg-secondary)',
     border: '1px solid var(--border-subtle)',
@@ -276,7 +372,13 @@ const S: Record<string, React.CSSProperties> = {
     lineHeight: '16px',
     color: 'var(--text-primary)',
   },
-  cardStats: { display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.7rem', color: 'var(--text-secondary)' },
+  cardStats: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 8,
+    fontSize: '0.7rem',
+    color: 'var(--text-secondary)',
+  },
   roomHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' },
   roomKind: { fontFamily: 'var(--font-display)', color: 'var(--accent-gold)', fontSize: '1.1rem' },
   dim: { color: 'var(--text-muted)', fontSize: '0.8rem' },
@@ -286,16 +388,84 @@ const S: Record<string, React.CSSProperties> = {
     borderRadius: 'var(--radius-md)',
     padding: 'var(--space-md)',
     margin: 'var(--space-sm) 0',
-    minHeight: 48,
+    minHeight: 40,
   },
   note: { margin: '2px 0', color: 'var(--text-secondary)' },
   actions: { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-sm)', margin: 'var(--space-sm) 0' },
+  combat: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' },
+  lanes: { display: 'flex', flexDirection: 'column', gap: 4 },
+  lane: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    background: 'var(--bg-tertiary)',
+    borderRadius: 'var(--radius-sm)',
+    padding: '6px 8px',
+    minHeight: 40,
+  },
+  laneLabel: {
+    width: 44,
+    fontSize: '0.65rem',
+    textTransform: 'uppercase',
+    color: 'var(--text-muted)',
+  },
+  tokens: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+  token: {
+    display: 'inline-flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    borderRadius: 'var(--radius-sm)',
+    padding: '2px 6px',
+    fontSize: '0.7rem',
+    color: '#1a1a26',
+    fontWeight: 700,
+  },
+  tokenHp: { fontStyle: 'normal', fontSize: '0.6rem', opacity: 0.8 },
+  actionBar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 'var(--space-sm)',
+    alignItems: 'flex-start',
+    background: 'var(--bg-secondary)',
+    border: '1px solid var(--border-subtle)',
+    borderRadius: 'var(--radius-md)',
+    padding: 'var(--space-sm)',
+  },
+  actionGroup: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' },
+  groupTitle: {
+    fontSize: '0.65rem',
+    textTransform: 'uppercase',
+    color: 'var(--text-muted)',
+    marginRight: 4,
+  },
   btn: {
     background: 'var(--bg-hover)',
     border: '1px solid var(--border-medium)',
     borderRadius: 'var(--radius-sm)',
     color: 'var(--text-primary)',
     padding: '8px 14px',
+    cursor: 'pointer',
+    font: 'inherit',
+  },
+  chip: {
+    background: 'var(--bg-tertiary)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--border-medium)',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--text-secondary)',
+    padding: '4px 8px',
+    cursor: 'pointer',
+    font: 'inherit',
+    fontSize: '0.78rem',
+  },
+  btnAuto: {
+    marginLeft: 'auto',
+    background: 'var(--accent-purple)',
+    border: 'none',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--text-primary)',
+    padding: '6px 12px',
     cursor: 'pointer',
     font: 'inherit',
   },
@@ -314,10 +484,15 @@ const S: Record<string, React.CSSProperties> = {
     border: '1px solid var(--border-subtle)',
     borderRadius: 'var(--radius-md)',
     padding: 'var(--space-md)',
-    maxHeight: 320,
+    maxHeight: 300,
     overflowY: 'auto',
   },
-  logLine: { fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--text-secondary)', padding: '1px 0' },
+  logLine: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.72rem',
+    color: 'var(--text-secondary)',
+    padding: '1px 0',
+  },
   map: {
     background: 'var(--bg-secondary)',
     border: '1px solid var(--border-subtle)',

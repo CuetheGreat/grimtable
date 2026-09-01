@@ -1,0 +1,449 @@
+/**
+ * Interactive, per-turn combat. Wraps a BandEncounter and steps through initiative: on a PC's
+ * turn it exposes the legal choices (attack / cast / move / dodge / dash / disengage / end turn),
+ * `act()` resolves one, and `endTurn()` advances — auto-running monster turns and downed-PC
+ * death saves until it is a conscious PC's turn again or combat ends.
+ *
+ * The old `runAutoEncounter` remains for headless tests and the "auto-resolve" convenience.
+ *
+ * @module game/combat/CombatSession
+ */
+
+import { Character } from '../../engine/character';
+import type { BandEncounter } from './BandEncounter';
+import { Monster } from './Monster';
+import { CombatLog, type CombatEvent } from './events';
+import { resolveMonsterAttack, resolvePcAttack } from './resolveAttack';
+import { resolveSpell } from './resolveSpell';
+import { resolveDeathSaveTurn } from './turnLoop';
+import { bandMoveBudget, type Band } from './bands';
+import { resolvePrimaryWeapon } from './weapons';
+import type { Spellbook } from './spellbook';
+import { diceForCast, type SpellEffect } from '../../data/spellParser';
+
+export type CombatChoice =
+  | { kind: 'attack'; targetId: string; label: string }
+  | { kind: 'cast'; spellSlug: string; slotLevel: number; targetIds: string[]; label: string }
+  | { kind: 'move'; direction: 'in' | 'out'; label: string }
+  | { kind: 'dodge'; label: string }
+  | { kind: 'dash'; label: string }
+  | { kind: 'disengage'; label: string }
+  | { kind: 'endTurn'; label: string };
+
+export interface TurnState {
+  actorId: string;
+  isPC: boolean;
+  round: number;
+  hasActed: boolean;
+  bandStepsLeft: number;
+  dodging: boolean;
+}
+
+export interface CombatOptions {
+  spellbook?: Spellbook;
+}
+
+export class CombatSession {
+  readonly enc: BandEncounter;
+  readonly log = new CombatLog();
+  private book?: Spellbook;
+  private turn: TurnState;
+  private dodgers = new Set<string>();
+  private stabilized = new Set<string>();
+  private lastRound = 0;
+
+  constructor(enc: BandEncounter, opts: CombatOptions = {}) {
+    this.enc = enc;
+    this.book = opts.spellbook;
+    this.turn = this.beginTurn(enc.currentActorName());
+    this.log.push({ kind: 'round', round: enc.round });
+    this.log.push({ kind: 'turn', actor: this.turn.actorId, band: enc.bandOf(this.turn.actorId) });
+    // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
+    this.advanceThroughNonPlayers();
+  }
+
+  /* -- queries -- */
+
+  isOver(): boolean {
+    return this.enc.outcome() !== 'ongoing';
+  }
+
+  outcome(): 'ongoing' | 'party-victory' | 'party-defeat' {
+    return this.enc.outcome();
+  }
+
+  turnState(): TurnState {
+    return { ...this.turn };
+  }
+
+  xpEarned(): number {
+    return this.enc.xpEarned();
+  }
+
+  /** Legal choices for the current PC. Empty when it's not a PC's decision (combat over / mid-monster). */
+  choices(): CombatChoice[] {
+    if (this.isOver() || !this.turn.isPC) return [];
+    const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
+    if (pc.isUnconscious() || pc.isDead() || pc.isIncapacitated()) return [{ kind: 'endTurn', label: 'End turn' }];
+
+    const out: CombatChoice[] = [];
+    const band = this.enc.bandOf(this.turn.actorId);
+    const enemies = this.enc.enemiesOf(this.turn.actorId);
+
+    if (!this.turn.hasActed) {
+      // Weapon attacks against reachable enemies.
+      const weapon = resolvePrimaryWeapon(pc);
+      for (const e of enemies) {
+        const reachable = weapon.stats.ranged || e.band === band;
+        if (reachable) {
+          out.push({
+            kind: 'attack',
+            targetId: e.id,
+            label: `Attack ${e.id} (${weapon.stats.name})`,
+          });
+        }
+      }
+      // Spells.
+      if (this.book) {
+        for (const c of this.castChoices(pc, enemies)) out.push(c);
+      }
+      out.push({ kind: 'dodge', label: 'Dodge' });
+      out.push({ kind: 'dash', label: 'Dash (double move)' });
+      if (enemies.some((e) => e.band === band && band === 'melee')) {
+        out.push({ kind: 'disengage', label: 'Disengage' });
+      }
+    }
+
+    if (this.turn.bandStepsLeft > 0) {
+      if (band !== 'melee') out.push({ kind: 'move', direction: 'in', label: 'Move toward melee' });
+      if (band !== 'far') out.push({ kind: 'move', direction: 'out', label: 'Move back' });
+    }
+
+    out.push({ kind: 'endTurn', label: 'End turn' });
+    return out;
+  }
+
+  private castChoices(
+    pc: Character,
+    enemies: ReturnType<BandEncounter['enemiesOf']>,
+  ): CombatChoice[] {
+    if (!this.book) return [];
+    const out: CombatChoice[] = [];
+    const known = [...new Set([...pc.cantripsKnown, ...pc.spellsPrepared])];
+    const allies = this.enc.alliesOf(this.turn.actorId);
+
+    for (const slug of known) {
+      const eff = this.book.get(slug);
+      if (!eff) continue;
+      const slot = eff.isCantrip ? 0 : pc.lowestAvailableSlot(eff.level);
+      if (!eff.isCantrip && slot === 0) continue;
+
+      if (eff.kind === 'heal') {
+        // Healing can target a downed ally (to revive) — use the full party, not just the
+        // conscious allies that alliesOf() returns.
+        for (const m of this.enc.party.members) {
+          if (m.isDead()) continue;
+          if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          out.push({
+            kind: 'cast',
+            spellSlug: slug,
+            slotLevel: slot,
+            targetIds: [m.name],
+            label: `${eff.name} → ${m.name}`,
+          });
+        }
+      } else if (eff.kind === 'buff') {
+        for (const a of allies) {
+          out.push({
+            kind: 'cast',
+            spellSlug: slug,
+            slotLevel: slot,
+            targetIds: [a.id],
+            label: `${eff.name} → ${a.id}`,
+          });
+        }
+      } else if (eff.aoe === 'band' || eff.aoe === 'cluster') {
+        const bands = new Set(enemies.map((e) => e.band));
+        for (const b of bands) {
+          const ids = enemies.filter((e) => e.band === b).map((e) => e.id);
+          out.push({
+            kind: 'cast',
+            spellSlug: slug,
+            slotLevel: slot,
+            targetIds: ids,
+            label: `${eff.name} → ${b} (${ids.length})`,
+          });
+        }
+      } else {
+        for (const e of enemies) {
+          out.push({
+            kind: 'cast',
+            spellSlug: slug,
+            slotLevel: slot,
+            targetIds: [e.id],
+            label: `${eff.name} → ${e.id}`,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  /* -- actions -- */
+
+  /** Resolve one PC choice. Returns the events it produced. */
+  act(choice: CombatChoice): CombatEvent[] {
+    if (this.isOver() || !this.turn.isPC) return [];
+    const before = this.log.events.length;
+    const actorId = this.turn.actorId;
+
+    switch (choice.kind) {
+      case 'attack':
+        resolvePcAttack(this.enc, actorId, choice.targetId, this.log, this.dodgeMod(choice.targetId));
+        this.turn.hasActed = true;
+        break;
+      case 'cast': {
+        const eff = this.book?.get(choice.spellSlug);
+        if (eff) {
+          resolveSpell(
+            this.enc,
+            actorId,
+            eff,
+            { slotLevel: choice.slotLevel, targetIds: choice.targetIds },
+            this.log,
+          );
+        }
+        this.turn.hasActed = true;
+        break;
+      }
+      case 'move': {
+        const mv = this.enc.move(actorId, choice.direction);
+        this.log.push({ kind: 'move', actor: actorId, from: mv.from, to: mv.to, provokedFrom: mv.provokedBy });
+        this.turn.bandStepsLeft -= 1;
+        this.resolveOpportunity(actorId, mv.provokedBy);
+        break;
+      }
+      case 'dodge':
+        this.dodgers.add(actorId);
+        this.turn.dodging = true;
+        this.turn.hasActed = true;
+        this.log.push({ kind: 'condition', who: actorId, condition: 'Dodging', applied: true });
+        break;
+      case 'dash':
+        this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
+        this.turn.hasActed = true;
+        break;
+      case 'disengage':
+        this.dodgers.add(`disengage:${actorId}`);
+        this.turn.hasActed = true;
+        this.log.push({ kind: 'condition', who: actorId, condition: 'Disengaging', applied: true });
+        break;
+      case 'endTurn':
+        this.endTurn();
+        break;
+    }
+    return this.log.events.slice(before);
+  }
+
+  /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
+  endTurn(): void {
+    this.dodgers.delete(this.turn.actorId);
+    this.advanceOne();
+    this.advanceThroughNonPlayers();
+  }
+
+  /* -- turn engine -- */
+
+  private beginTurn(actorId: string): TurnState {
+    const slot = this.enc.slot(actorId)!;
+    const isPC = slot.ref instanceof Character;
+    const steps = isPC ? bandMoveBudget(this.pcSpeed(actorId)) : 0;
+    return {
+      actorId,
+      isPC,
+      round: this.enc.round,
+      hasActed: false,
+      bandStepsLeft: steps,
+      dodging: false,
+    };
+  }
+
+  private advanceOne(): void {
+    const slot = this.enc.nextTurn();
+    this.turn = this.beginTurn(slot.id);
+    if (this.enc.round !== this.lastRound) {
+      this.lastRound = this.enc.round;
+      this.log.push({ kind: 'round', round: this.enc.round });
+    }
+    this.log.push({ kind: 'turn', actor: slot.id, band: slot.band });
+  }
+
+  /** Resolve monster turns and downed-PC death saves until a conscious PC must decide, or combat ends. */
+  private advanceThroughNonPlayers(): void {
+    let guard = 0;
+    while (!this.isOver() && guard++ < 500) {
+      const slot = this.enc.slot(this.turn.actorId)!;
+      if (slot.ref instanceof Character) {
+        const pc = slot.ref;
+        if (pc.isDead()) {
+          this.advanceOne();
+          continue;
+        }
+        if (pc.isUnconscious()) {
+          resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+          this.advanceOne();
+          continue;
+        }
+        // A conscious PC — hand control back.
+        return;
+      }
+      // Monster turn.
+      this.runMonsterTurn(slot.ref as Monster, this.turn.actorId);
+      this.advanceOne();
+    }
+  }
+
+  private runMonsterTurn(mon: Monster, monId: string): void {
+    if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) return;
+    mon.tickConditions();
+    const profiles = mon.attackProfiles();
+    if (profiles.length === 0) return;
+
+    const BAND_INDEX: Record<Band, number> = { melee: 0, near: 1, far: 2 };
+    const monBand = this.enc.bandOf(monId);
+    const enemies = this.enc.enemiesOf(monId);
+    if (enemies.length === 0) return;
+    const hasRanged = profiles.some((p) => p.ranged);
+    const reachable = hasRanged ? enemies : enemies.filter((e) => e.band === monBand);
+    if (reachable.length === 0) {
+      const nearest = [...enemies].sort(
+        (a, b) =>
+          Math.abs(BAND_INDEX[a.band as Band] - BAND_INDEX[monBand]) -
+          Math.abs(BAND_INDEX[b.band as Band] - BAND_INDEX[monBand]),
+      )[0];
+      const dir = BAND_INDEX[monBand] > BAND_INDEX[nearest.band as Band] ? 'in' : 'out';
+      const mv = this.enc.move(monId, dir);
+      this.log.push({ kind: 'move', actor: monId, from: mv.from, to: mv.to });
+    }
+
+    const attacks = mon.multiattackCount();
+    for (let i = 0; i < attacks; i++) {
+      if (this.isOver()) break;
+      const nowBand = this.enc.bandOf(monId);
+      const pool = this.enc.enemiesOf(monId).filter((e) => hasRanged || e.band === nowBand);
+      if (pool.length === 0) break;
+      const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
+      const ranged = target.band !== nowBand;
+      const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
+      resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, this.dodgeMod(target.id));
+    }
+  }
+
+  private resolveOpportunity(moverId: string, provokers: string[]): void {
+    if (this.dodgers.has(`disengage:${moverId}`)) return;
+    for (const pid of provokers) {
+      if (this.isOver()) return;
+      const slot = this.enc.slot(pid);
+      if (!slot || this.enc.isDown(slot)) continue;
+      if (slot.ref instanceof Monster) {
+        const profile = slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
+        if (profile) resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+      }
+    }
+  }
+
+  /** A dodging target imposes disadvantage on attacks against it. */
+  private dodgeMod(targetId: string): { disadvantage?: boolean } {
+    return this.dodgers.has(targetId) ? { disadvantage: true } : {};
+  }
+
+  private pcSpeed(id: string): number {
+    const ref = this.enc.slot(id)?.ref;
+    return ref instanceof Character ? ref.effectiveSpeed() ?? 30 : 30;
+  }
+
+  /** Optional: for testing / "auto" fallback — the max damage-dealing dice for a spell at a level. */
+  static spellDice(effect: SpellEffect, slotLevel: number, characterLevel: number): string | undefined {
+    return diceForCast(effect, slotLevel, characterLevel);
+  }
+
+  /**
+   * A simple decision policy for the current PC: emergency heal a bloodied/downed ally, else AoE
+   * a cluster, else nuke / attack the lowest-HP reachable enemy, else move toward the fight, else
+   * end the turn. Used by "auto-resolve" and as a per-turn suggestion.
+   */
+  suggest(): CombatChoice {
+    const choices = this.choices();
+    if (choices.length === 0) return { kind: 'endTurn', label: 'End turn' };
+    const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
+
+    const casts = choices.filter((c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast');
+    const attacks = choices.filter((c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack');
+
+    // Heal a downed / badly-hurt ally (the full party — a downed ally isn't in alliesOf()).
+    const mates = this.enc.party.members.filter((m) => m.name !== this.turn.actorId && !m.isDead());
+    const patient = mates
+      .filter((a) => a.isUnconscious() || (a.hp > 0 && a.hp < a.maxHP * 0.35))
+      .sort((a, b) => a.hp - b.hp)[0];
+    if (patient) {
+      const heal = casts.find(
+        (c) => this.book?.get(c.spellSlug)?.kind === 'heal' && c.targetIds[0] === patient.name,
+      );
+      if (heal) return heal;
+    }
+
+    if (!this.turn.hasActed) {
+      // AoE the most-crowded enemy band (2+ targets).
+      const aoe = casts
+        .filter((c) => {
+          const eff = this.book?.get(c.spellSlug);
+          return eff && (eff.aoe === 'band' || eff.aoe === 'cluster') && c.targetIds.length >= 2;
+        })
+        .sort((a, b) => b.targetIds.length - a.targetIds.length)[0];
+      if (aoe) return aoe;
+
+      // Single-target leveled nuke.
+      const nuke = casts.find((c) => {
+        const eff = this.book?.get(c.spellSlug);
+        return eff && !eff.isCantrip && (eff.kind === 'attack-damage' || eff.kind === 'auto-damage' || eff.kind === 'save-damage');
+      });
+      if (nuke) return nuke;
+
+      // Weapon attack the lowest-HP reachable enemy.
+      if (attacks.length > 0) {
+        return [...attacks].sort(
+          (a, b) => (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
+        )[0];
+      }
+
+      // Damage cantrip.
+      const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
+      if (cantrip) return cantrip;
+    }
+
+    // Close distance toward the fight.
+    const moveIn = choices.find((c) => c.kind === 'move' && c.direction === 'in');
+    if (moveIn && pc.hp > 0) return moveIn;
+
+    return { kind: 'endTurn', label: 'End turn' };
+  }
+
+  /** Auto-play to a terminal state using `suggest()` each PC turn. */
+  runToEnd(maxSteps = 2000): void {
+    let steps = 0;
+    while (!this.isOver() && steps++ < maxSteps) {
+      if (!this.turn.isPC) {
+        // advanceThroughNonPlayers already ran in the constructor / after endTurn; safety net:
+        this.endTurn();
+        continue;
+      }
+      const choice = this.suggest();
+      this.act(choice);
+      if (choice.kind === 'endTurn') continue;
+      // A PC gets one action + one move; if it has acted and can't/ won't move, end the turn.
+      if (this.turn.hasActed && !(this.turn.bandStepsLeft > 0 && this.suggest().kind === 'move')) {
+        this.endTurn();
+      }
+    }
+  }
+}

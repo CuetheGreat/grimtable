@@ -15,8 +15,8 @@ import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
-import { CombatLog } from '../combat/events';
-import { runAutoEncounter } from '../combat/turnLoop';
+import type { CombatEvent } from '../combat/events';
+import { CombatSession, type CombatChoice } from '../combat/CombatSession';
 import { loadSpellbook } from '../combat/spellbook';
 import type { ActionResult, GameAction, GamePhase } from './actions';
 
@@ -50,7 +50,7 @@ export class GameStateManager {
   private shortRestsUsed = 0;
   private stats: RunStats = { roomsCleared: 0, monstersDefeated: 0, xpEarned: 0, floorsCleared: 0 };
   private pendingEncounter: BuiltEncounter | null = null;
-  private lastLog: CombatLog | null = null;
+  private combat: CombatSession | null = null;
 
   constructor(party: Party, map: DungeonMap, seed: string) {
     this.party = party;
@@ -73,9 +73,46 @@ export class GameStateManager {
     };
   }
 
-  /** The most recent combat log (for the UI). */
-  combatLog(): CombatLog | null {
-    return this.lastLog;
+  /** Combat-view data for the UI: whose turn, the running log, and the party/monster bands. */
+  combatView(): {
+    events: CombatEvent[];
+    turn: { actorId: string; isPC: boolean; round: number } | null;
+    choices: CombatChoice[];
+    bands: Array<{ id: string; side: 'party' | 'monsters'; band: string; hp: number; maxHp: number; down: boolean }>;
+  } | null {
+    if (!this.combat) return null;
+    const t = this.combat.turnState();
+    return {
+      events: [...this.combat.log.events],
+      turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
+      choices: this.combat.choices(),
+      bands: [
+        ...this.party.members.map((m) => ({
+          id: m.name,
+          side: 'party' as const,
+          band: this.combatBandOf(m.name),
+          hp: Math.max(0, m.hp),
+          maxHp: m.maxHP,
+          down: m.hp <= 0,
+        })),
+        ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
+          id: mon.name,
+          side: 'monsters' as const,
+          band: this.combatBandOf(mon.name),
+          hp: Math.max(0, mon.hp),
+          maxHp: mon.maxHp,
+          down: mon.isDown(),
+        })),
+      ],
+    };
+  }
+
+  private combatBandOf(id: string): string {
+    try {
+      return this.combat?.enc.bandOf(id) ?? '—';
+    } catch {
+      return '—';
+    }
   }
 
   currentRoom(): RoomNode {
@@ -86,8 +123,13 @@ export class GameStateManager {
     switch (this.phase) {
       case 'exploration':
         return this.currentRoom().exits.map((roomId) => ({ type: 'move', roomId }));
-      case 'combat':
-        return [{ type: 'resolveCombat' }];
+      case 'combat': {
+        const choices = this.combat?.choices() ?? [];
+        return [
+          ...choices.map((choice) => ({ type: 'combatChoice' as const, choice })),
+          { type: 'resolveCombat' as const },
+        ];
+      }
       case 'rest':
         return [{ type: 'longRest' }, { type: 'shortRest' }, { type: 'leaveRest' }];
       default:
@@ -99,6 +141,8 @@ export class GameStateManager {
     switch (action.type) {
       case 'move':
         return this.move(action.roomId);
+      case 'combatChoice':
+        return this.combatChoice(action.choice);
       case 'resolveCombat':
         return this.resolveCombat();
       case 'longRest':
@@ -152,7 +196,13 @@ export class GameStateManager {
         { seed: `${this.seed}:${roomId}`, kind: next.kind },
       );
       next.hydrated = true;
+      const enc = new BandEncounter({ party: this.party, monsters: this.pendingEncounter.monsters });
+      const spellbook = await loadSpellbook(this.party);
+      this.combat = new CombatSession(enc, { spellbook });
       this.phase = 'combat';
+      // The session may have already ended (e.g. a one-sided open); settle immediately.
+      const settled = this.settleCombatIfOver();
+      if (settled) return { ok: true, notes: [...notes, ...(settled.notes ?? [])] };
       notes.push(
         `${next.kind === 'boss' ? 'The boss chamber' : 'A hostile room'}: ${this.pendingEncounter.monsters
           .map((m) => m.name)
@@ -169,35 +219,40 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
-  private async resolveCombat(): Promise<ActionResult> {
-    if (this.phase !== 'combat' || !this.pendingEncounter) {
-      return { ok: false, error: 'not in combat' };
-    }
-    const enc = new BandEncounter({
-      party: this.party,
-      monsters: this.pendingEncounter.monsters,
-    });
-    const log = new CombatLog();
-    const spellbook = await loadSpellbook(this.party);
-    const result = runAutoEncounter(enc, log, { spellbook });
-    this.lastLog = log;
+  private combatChoice(choice: CombatChoice): ActionResult {
+    if (this.phase !== 'combat' || !this.combat) return { ok: false, error: 'not in combat' };
+    this.combat.act(choice);
+    return this.settleCombatIfOver() ?? { ok: true };
+  }
 
-    this.stats.xpEarned += result.xpEarned;
-    this.stats.monstersDefeated += this.pendingEncounter.monsters.filter((m) => m.isDown()).length;
+  private resolveCombat(): ActionResult {
+    if (this.phase !== 'combat' || !this.combat) return { ok: false, error: 'not in combat' };
+    this.combat.runToEnd();
+    return this.settleCombatIfOver() ?? { ok: true, notes: ['The fight continues…'] };
+  }
+
+  /** If the current fight has ended, bank XP, clear it, and set the next phase. Returns the result, or null. */
+  private settleCombatIfOver(): ActionResult | null {
+    if (!this.combat || !this.combat.isOver()) return null;
+    const outcome = this.combat.outcome();
+    const xp = this.combat.xpEarned();
+    this.stats.xpEarned += xp;
+    this.stats.monstersDefeated += (this.pendingEncounter?.monsters ?? []).filter((m) => m.isDown()).length;
+    const rounds = this.combat.turnState().round;
+    this.combat = null;
     this.pendingEncounter = null;
 
-    if (result.outcome === 'party-defeat') {
+    if (outcome === 'party-defeat') {
       this.phase = 'game_over';
       return { ok: true, notes: ['The party has fallen.'] };
     }
-
     this.currentRoom().state = 'cleared';
     if (this.currentRoomId === this.map.bossId) {
       this.phase = 'victory';
-      return { ok: true, notes: [`The dungeon is cleared. ${result.xpEarned} XP.`] };
+      return { ok: true, notes: [`The dungeon is cleared. ${xp} XP.`] };
     }
     this.phase = 'exploration';
-    return { ok: true, notes: [`Victory. +${result.xpEarned} XP over ${result.rounds} rounds.`] };
+    return { ok: true, notes: [`Victory. +${xp} XP over ${rounds} rounds.`] };
   }
 
   private async levelParty(): Promise<void> {

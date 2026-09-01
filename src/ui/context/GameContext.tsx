@@ -10,7 +10,8 @@ import { GameStateManager, type RunSnapshot } from '../../game/state/GameStateMa
 import type { GameAction } from '../../game/state/actions';
 import type { Party } from '../../game/party/Party';
 import type { DungeonMap } from '../../game/dungeon/types';
-import type { CombatEvent } from '../../game/combat/events';
+
+type CombatView = NonNullable<ReturnType<GameStateManager['combatView']>>;
 import { generateDungeon } from '../../game/dungeon/generator';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../game/dungeon/config';
 import { initializeRNG, wireDiceToSeededRng } from '../../game/rng/seed';
@@ -20,7 +21,7 @@ interface GameContextValue {
   map: DungeonMap | null;
   party: Party | null;
   notes: string[];
-  lastCombat: CombatEvent[];
+  combat: CombatView | null;
   startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
   execute: (action: GameAction) => Promise<void>;
   reset: () => void;
@@ -34,7 +35,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [map, setMap] = useState<DungeonMap | null>(null);
   const [party, setParty] = useState<Party | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
-  const [lastCombat, setLastCombat] = useState<CombatEvent[]>([]);
+  const [combat, setCombat] = useState<CombatView | null>(null);
 
   const startRun = useCallback((p: Party, seed: string, length: 'full' | 'slice' = 'full') => {
     initializeRNG(seed);
@@ -46,7 +47,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setMap(dungeon);
     setSnapshot(gsm.snapshot());
     setNotes(['You enter the dungeon.']);
-    setLastCombat([]);
+    setCombat(gsm.combatView());
   }, []);
 
   const execute = useCallback(async (action: GameAction) => {
@@ -56,8 +57,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setSnapshot(gsm.snapshot());
     if (result.notes?.length) setNotes(result.notes);
     if (!result.ok && result.error) setNotes([`⚠ ${result.error}`]);
-    const log = gsm.combatLog();
-    if (log) setLastCombat([...log.events]);
+    setCombat(gsm.combatView());
     // Party mutated in place; force a re-render by cloning the ref.
     setParty((prev) => prev);
   }, []);
@@ -68,12 +68,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setMap(null);
     setParty(null);
     setNotes([]);
-    setLastCombat([]);
+    setCombat(null);
   }, []);
 
   const value = useMemo(
-    () => ({ snapshot, map, party, notes, lastCombat, startRun, execute, reset }),
-    [snapshot, map, party, notes, lastCombat, startRun, execute, reset],
+    () => ({ snapshot, map, party, notes, combat, startRun, execute, reset }),
+    [snapshot, map, party, notes, combat, startRun, execute, reset],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

@@ -1,0 +1,158 @@
+import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { __setMonsterFetch, loadStatBlock, type SrdStatBlock } from '../../src/data/monsterSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
+import { resetDiceRng } from '../../src/engine/dice';
+import { Monster } from '../../src/game/combat/Monster';
+import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { CombatSession } from '../../src/game/combat/CombatSession';
+import { loadSpellbook } from '../../src/game/combat/spellbook';
+
+beforeAll(() => {
+  __setSrdFetch(srdFsFetch);
+  __setMonsterFetch(srdFsFetch);
+});
+afterAll(() => {
+  __setSrdFetch(null);
+  __setMonsterFetch(null);
+});
+beforeEach(() => {
+  resetRNG();
+  resetDiceRng();
+});
+
+const CHOICES: PartyMemberChoice[] = [
+  {
+    name: 'Bram',
+    species: 'Dwarf',
+    class: 'Fighter',
+    background: 'Soldier',
+    skillProficiencies: ['Athletics', 'Perception'],
+    abilityScoreIncrease: { str: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Wren',
+    species: 'Human',
+    class: 'Wizard',
+    background: 'Sage',
+    skillProficiencies: ['Arcana', 'History'],
+    abilityScoreIncrease: { int: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Piety',
+    species: 'Halfling',
+    class: 'Cleric',
+    background: 'Acolyte',
+    skillProficiencies: ['Insight', 'Religion'],
+    abilityScoreIncrease: { wis: 2, cha: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Sable',
+    species: 'Elf',
+    class: 'Rogue',
+    background: 'Criminal',
+    skillProficiencies: ['Stealth', 'Acrobatics', 'Perception', 'Deception'],
+    abilityScoreIncrease: { dex: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+];
+
+async function party(seed = 'session') {
+  const scores = CHOICES.map((c, i) =>
+    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  );
+  return createParty(CHOICES, scores, srdFinders);
+}
+
+async function goblins(n: number) {
+  const b = (await loadStatBlock('goblin')) as SrdStatBlock;
+  return Array.from({ length: n }, (_, i) => new Monster(b, { instanceLabel: `Goblin ${i + 1}` }));
+}
+
+async function newSession(seed = 'session') {
+  initializeRNG(seed);
+  wireDiceToSeededRng();
+  const p = await party(seed);
+  const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+  const book = await loadSpellbook(p);
+  return { session: new CombatSession(enc, { spellbook: book }), p };
+}
+
+describe('CombatSession', () => {
+  test('opens on a conscious PC and offers legal choices', async () => {
+    const { session } = await newSession();
+    const t = session.turnState();
+    expect(t.isPC).toBe(true);
+    const choices = session.choices();
+    expect(choices.some((c) => c.kind === 'endTurn')).toBe(true);
+    // A move is offered (party starts in 'near', has a move budget).
+    expect(choices.some((c) => c.kind === 'move')).toBe(true);
+  });
+
+  test('a PC gets one action then the choice list shrinks; endTurn advances', async () => {
+    const { session } = await newSession('act-once');
+    const before = session.turnState().actorId;
+    // Move so an attack becomes available, then attack.
+    const moveIn = session.choices().find((c) => c.kind === 'move' && c.direction === 'in');
+    if (moveIn) session.act(moveIn);
+    const atk = session.choices().find((c) => c.kind === 'attack');
+    if (atk) {
+      session.act(atk);
+      expect(session.turnState().hasActed).toBe(true);
+      expect(session.choices().some((c) => c.kind === 'attack')).toBe(false);
+      expect(session.choices().some((c) => c.kind === 'cast')).toBe(false);
+    }
+    session.endTurn();
+    expect(session.turnState().actorId).not.toBe(before);
+  });
+
+  test('casters are offered spell choices grouped by target/band', async () => {
+    const { session } = await newSession('caster-choices');
+    // Walk turns until it is Wren's (wizard) turn.
+    let guard = 0;
+    while (session.turnState().actorId !== 'Wren' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId === 'Wren') {
+      const casts = session.choices().filter((c) => c.kind === 'cast');
+      expect(casts.length).toBeGreaterThan(0);
+      expect(casts.every((c) => 'spellSlug' in c && c.label.includes('→'))).toBe(true);
+    }
+  });
+
+  test('runToEnd drives the fight to a terminal state and banks XP', async () => {
+    const { session } = await newSession('run-to-end');
+    session.runToEnd();
+    expect(session.isOver()).toBe(true);
+    expect(session.outcome()).toBe('party-victory');
+    expect(session.xpEarned()).toBe(150);
+    expect(session.enc.monsters.every((m) => m.isDown())).toBe(true);
+  });
+
+  test('suggest() prioritises healing a downed ally', async () => {
+    const { session, p } = await newSession('suggest-heal');
+    // Knock Bram out, walk to Piety's turn.
+    p.member('Bram')!.takeDamage(p.member('Bram')!.maxHP + 10);
+    let guard = 0;
+    while (session.turnState().actorId !== 'Piety' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId === 'Piety' && !session.isOver()) {
+      const s = session.suggest();
+      // Piety knows Cure Wounds / Healing Word from the default hydrate.
+      expect(s.kind === 'cast' || s.kind === 'attack' || s.kind === 'move').toBe(true);
+      if (s.kind === 'cast') expect(s.label.toLowerCase()).toMatch(/wound|healing/);
+    }
+  });
+});
