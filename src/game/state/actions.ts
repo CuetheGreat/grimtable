@@ -8,6 +8,7 @@ export type GamePhase =
   | 'exploration'
   | 'combat'
   | 'rest'
+  | 'shop'
   | 'game_over'
   | 'victory';
 
@@ -19,7 +20,9 @@ export type GameAction =
   | { type: 'resolveCombat' } // auto-play the rest of the current fight
   | { type: 'longRest' }
   | { type: 'shortRest'; pcNames?: string[] }
-  | { type: 'leaveRest' };
+  | { type: 'leaveRest' }
+  | { type: 'buy'; index: number }
+  | { type: 'leaveShop' };
 
 export interface ActionResult {
   ok: boolean;

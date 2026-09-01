@@ -1,0 +1,91 @@
+/**
+ * Loot generation: gold + magic items for treasure rooms, and shop inventories. Seeded.
+ *
+ * @module game/loot/generate
+ */
+
+import { Seed } from '../rng/seed';
+import { weightedPick } from '../../utils/weightedPick';
+import { itemsForLevel, itemValue, rarityWeight, type MagicItem } from './magicItems';
+import type { Character } from '../../engine/character';
+import type { Party } from '../party/Party';
+
+export interface TreasureHaul {
+  gold: number;
+  items: MagicItem[];
+}
+
+/** Roll a treasure haul for a party of `avgLevel`. Bosses/hoards pass a bigger `bonus`. */
+export function rollTreasure(
+  seed: string,
+  avgLevel: number,
+  opts?: { hoard?: boolean },
+): TreasureHaul {
+  const rng = new Seed(`${seed}:treasure`);
+  const pool = itemsForLevel(avgLevel);
+  const goldBase = Math.round((10 + avgLevel * avgLevel * 3) * (opts?.hoard ? 4 : 1));
+  const gold = goldBase + rng.nextInt(0, goldBase);
+
+  const count = opts?.hoard ? rng.nextInt(1, 3) : rng.nextInt(0, 1) + (rng.chance(0.5) ? 1 : 0);
+  const items: MagicItem[] = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    items.push(
+      weightedPick(
+        pool.map((it) => [it, rarityWeight(it.rarity)] as [MagicItem, number]),
+        { nextFloat: () => rng.nextFloat() },
+      ),
+    );
+  }
+  return { gold, items };
+}
+
+export interface ShopEntry {
+  item: MagicItem;
+  price: number;
+}
+
+/** A shop's stock for a party of `avgLevel`. */
+export function rollShop(seed: string, avgLevel: number): ShopEntry[] {
+  const rng = new Seed(`${seed}:shop`);
+  const pool = itemsForLevel(avgLevel);
+  const n = rng.nextInt(3, 5);
+  const stock: ShopEntry[] = [];
+  const seen = new Set<string>();
+  let guard = 0;
+  while (stock.length < n && guard++ < 40) {
+    const it = weightedPick(
+      pool.map((i) => [i, rarityWeight(i.rarity)] as [MagicItem, number]),
+      { nextFloat: () => rng.nextFloat() },
+    );
+    if (seen.has(it.name)) continue;
+    seen.add(it.name);
+    stock.push({ item: it, price: Math.round(itemValue(it) * (0.9 + rng.nextFloat() * 0.4)) });
+  }
+  return stock;
+}
+
+/**
+ * Give a magic item to the party. Consumables go into a shared bag (first member's inventory);
+ * equippables go to the member they most improve, and equip if it's a slot upgrade.
+ */
+export function awardItem(party: Party, item: MagicItem): { recipient: string; equipped: boolean } {
+  if (item.potionHeal) {
+    party.members[0].addItem({ name: item.name });
+    return { recipient: party.members[0].name, equipped: false };
+  }
+  // Pick the recipient: martials want weapons, everyone wants AC/saves.
+  const rank = (c: Character): number => {
+    if (item.slot === 'weapon') return c.abilityModifier('str') + c.abilityModifier('dex');
+    return -(c.effectiveAC()); // lowest-AC member benefits most from defensive gear
+  };
+  const recipient = [...party.members].filter((m) => !m.isDead()).sort((a, b) => rank(b) - rank(a))[0] ??
+    party.members[0];
+  const equipped = !!item.slot;
+  recipient.addItem({
+    name: item.name,
+    slot: item.slot,
+    equipped,
+    ...(item.bonus ?? {}),
+  });
+  return { recipient: recipient.name, equipped };
+}

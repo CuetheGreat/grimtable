@@ -137,6 +137,11 @@ async function playFullRun(seed: string): Promise<void> {
       const hurt = party.members.some((m) => m.hp < m.maxHP * 0.6);
       await gsm.execute({ type: hurt ? 'longRest' : 'leaveRest' });
       if (hurt) console.log('  long rest'); // eslint-disable-line no-console
+    } else if (snap.phase === 'shop') {
+      // Buy the cheapest affordable item, then leave.
+      const buys = gsm.availableActions().filter((a) => a.type === 'buy');
+      if (buys.length > 0) await gsm.execute(buys[0]);
+      else await gsm.execute({ type: 'leaveShop' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

@@ -63,6 +63,8 @@ export function RunScreen() {
 
         {inCombat ? (
           <CombatView />
+        ) : snapshot.phase === 'shop' ? (
+          <ShopView />
         ) : (
           <div style={S.actions}>
             {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -198,6 +200,36 @@ function PartyCard({ c, active }: { c: Character; active: boolean }) {
           <span style={{ color: 'var(--accent-red)' }}>down ({c.deathSaveFailures}✗)</span>
         )}
         {c.isDead() && <span style={{ color: 'var(--accent-red)' }}>dead</span>}
+      </div>
+    </div>
+  );
+}
+
+function ShopView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot) return null;
+  return (
+    <div style={S.combat}>
+      <p style={S.dim}>Party gold: {snapshot.gold} gp</p>
+      <div style={S.actions}>
+        {snapshot.shop.map((entry, i) => {
+          const affordable = entry.price <= snapshot.gold;
+          return (
+            <button
+              key={i}
+              style={{ ...S.btn, opacity: affordable ? 1 : 0.4 }}
+              disabled={!affordable}
+              onClick={() => execute({ type: 'buy', index: i })}
+              title={entry.item.note}
+            >
+              {entry.item.name} ({entry.item.rarity}) — {entry.price} gp
+            </button>
+          );
+        })}
+        {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
+        <button style={S.btnAuto} onClick={() => execute({ type: 'leaveShop' })}>
+          Leave
+        </button>
       </div>
     </div>
   );

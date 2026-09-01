@@ -12,6 +12,7 @@ import { resolveLevelUp } from '../../engine/characterBuilder';
 import { hydrateSpellcasting } from '../progression/hydrateSpellcasting';
 import { applyClassFeatures } from '../progression/classFeatures';
 import { TUNING } from '../config/tuning';
+import { rollShop, rollTreasure, awardItem, type ShopEntry } from '../loot/generate';
 import { srdFinders } from '../../data/srdFinders';
 import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
@@ -37,6 +38,8 @@ export interface RunSnapshot {
   shortRestsRemaining: number;
   stats: RunStats;
   pendingEncounter: BuiltEncounter | null;
+  gold: number;
+  shop: ShopEntry[];
 }
 
 const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
@@ -53,6 +56,7 @@ export class GameStateManager {
   private stats: RunStats = { roomsCleared: 0, monstersDefeated: 0, xpEarned: 0, floorsCleared: 0 };
   private pendingEncounter: BuiltEncounter | null = null;
   private combat: CombatSession | null = null;
+  private shopStock: ShopEntry[] = [];
 
   constructor(party: Party, map: DungeonMap, seed: string) {
     this.party = party;
@@ -72,6 +76,8 @@ export class GameStateManager {
       shortRestsRemaining: Math.max(0, SHORT_RESTS_PER_FLOOR - this.shortRestsUsed),
       stats: { ...this.stats },
       pendingEncounter: this.pendingEncounter,
+      gold: this.party.gold,
+      shop: this.phase === 'shop' ? this.shopStock : [],
     };
   }
 
@@ -134,6 +140,14 @@ export class GameStateManager {
       }
       case 'rest':
         return [{ type: 'longRest' }, { type: 'shortRest' }, { type: 'leaveRest' }];
+      case 'shop':
+        return [
+          ...this.shopStock
+            .map((e, index) => ({ e, index }))
+            .filter(({ e }) => e.price <= this.party.gold)
+            .map(({ index }) => ({ type: 'buy' as const, index })),
+          { type: 'leaveShop' as const },
+        ];
       default:
         return [];
     }
@@ -153,6 +167,12 @@ export class GameStateManager {
         return this.doShortRest(action.pcNames);
       case 'leaveRest':
         this.phase = 'exploration';
+        return { ok: true };
+      case 'buy':
+        return this.buy(action.index);
+      case 'leaveShop':
+        this.phase = 'exploration';
+        this.shopStock = [];
         return { ok: true };
       default:
         return { ok: false, error: 'unknown action' };
@@ -213,12 +233,54 @@ export class GameStateManager {
     } else if (next.kind === 'rest') {
       this.phase = 'rest';
       notes.push('A safe room. You can rest here.');
+    } else if (next.kind === 'treasure') {
+      next.hydrated = true;
+      const haul = rollTreasure(`${this.seed}:${roomId}`, this.avgLevel());
+      this.party.addGold(haul.gold);
+      notes.push(`Treasure! ${haul.gold} gp.`);
+      for (const item of haul.items) {
+        const { recipient, equipped } = awardItem(this.party, item);
+        notes.push(`${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`);
+      }
+    } else if (next.kind === 'shop') {
+      next.hydrated = true;
+      this.shopStock = rollShop(`${this.seed}:${roomId}`, this.avgLevel());
+      this.phase = 'shop';
+      notes.push(`A wandering merchant. Party gold: ${this.party.gold} gp.`);
+    } else if (next.kind === 'shrine') {
+      next.hydrated = true;
+      for (const m of this.party.members) if (!m.isDead()) m.heal(Math.floor(m.maxHP * 0.25));
+      notes.push('A shrine restores a little of the party’s vigour (+25% HP).');
     } else {
       next.hydrated = true;
-      notes.push(`Entered a ${next.kind} room.`); // treasure/shop/event/puzzle/shrine — content in Phase 7
+      notes.push(`Entered a ${next.kind} room. Nothing of note.`); // event / puzzle — content later
     }
 
     return { ok: true, notes };
+  }
+
+  private avgLevel(): number {
+    return Math.round(
+      this.party.members.reduce((a, m) => a + (m.level ?? 1), 0) / this.party.members.length,
+    );
+  }
+
+  private buy(index: number): ActionResult {
+    if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
+    const entry = this.shopStock[index];
+    if (!entry) return { ok: false, error: 'no such item' };
+    if (!this.party.spendGold(entry.price)) return { ok: false, error: 'not enough gold' };
+    this.shopStock = this.shopStock.filter((_, i) => i !== index);
+    const { recipient, equipped } = awardItem(this.party, entry.item);
+    return {
+      ok: true,
+      notes: [`Bought ${entry.item.name} for ${entry.price} gp → ${recipient}${equipped ? ' [equipped]' : ''}.`],
+    };
+  }
+
+  /** The current shop's stock (empty when not at a shop). */
+  shop(): ShopEntry[] {
+    return this.phase === 'shop' ? this.shopStock : [];
   }
 
   private combatChoice(choice: CombatChoice): ActionResult {

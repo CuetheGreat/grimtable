@@ -1,0 +1,101 @@
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { rollTreasure, rollShop, awardItem } from '../../src/game/loot/generate';
+import { itemsForLevel } from '../../src/game/loot/magicItems';
+
+beforeAll(() => __setSrdFetch(srdFsFetch));
+afterAll(() => __setSrdFetch(null));
+
+const CHOICES: PartyMemberChoice[] = [
+  {
+    name: 'Bram',
+    species: 'Dwarf',
+    class: 'Fighter',
+    background: 'Soldier',
+    skillProficiencies: ['Athletics', 'Perception'],
+    abilityScoreIncrease: { str: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Wren',
+    species: 'Human',
+    class: 'Wizard',
+    background: 'Sage',
+    skillProficiencies: ['Arcana', 'History'],
+    abilityScoreIncrease: { int: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+];
+
+async function party() {
+  const scores = CHOICES.map((c, i) =>
+    rollAndAssignAbilityScores('loot', i, 0, { name: c.class, saving_throws: [] }).scores,
+  );
+  return createParty(CHOICES, scores, srdFinders, { gold: 50 });
+}
+
+describe('itemsForLevel', () => {
+  test('rarity is capped by DMG tier', () => {
+    expect(itemsForLevel(3).every((i) => ['common', 'uncommon'].includes(i.rarity))).toBe(true);
+    expect(itemsForLevel(8).some((i) => i.rarity === 'rare')).toBe(true);
+    expect(itemsForLevel(8).some((i) => i.rarity === 'very-rare')).toBe(false);
+    expect(itemsForLevel(20).some((i) => i.rarity === 'legendary')).toBe(true);
+  });
+});
+
+describe('rollTreasure', () => {
+  test('is deterministic and scales gold with level; a hoard is bigger', () => {
+    const a = rollTreasure('room-1', 5);
+    const b = rollTreasure('room-1', 5);
+    expect(a).toEqual(b);
+    const low = rollTreasure('x', 2).gold;
+    const high = rollTreasure('x', 12).gold;
+    expect(high).toBeGreaterThan(low);
+    const hoard = rollTreasure('x', 12, { hoard: true }).gold;
+    expect(hoard).toBeGreaterThan(high);
+  });
+});
+
+describe('awardItem', () => {
+  test('a weapon goes to a martial and is equipped; a potion goes to the bag', async () => {
+    const p = await party();
+    const weapon = itemsForLevel(8).find((i) => i.name === '+2 Weapon')!;
+    const r1 = awardItem(p, weapon);
+    expect(r1.recipient).toBe('Bram'); // higher str+dex
+    expect(r1.equipped).toBe(true);
+    expect(p.member('Bram')!.inventory.some((i) => i.name === '+2 Weapon' && i.equipped)).toBe(true);
+    // The +2 weapon feeds the attack bonus.
+    expect(p.member('Bram')!.equipmentAttackBonus()).toBe(2);
+
+    const potion = itemsForLevel(3).find((i) => i.potionHeal)!;
+    const r2 = awardItem(p, potion);
+    expect(r2.equipped).toBe(false);
+    expect(p.members[0].inventory.some((i) => i.name === potion.name)).toBe(true);
+  });
+
+  test('defensive gear goes to the lowest-AC member', async () => {
+    const p = await party();
+    const cloak = itemsForLevel(8).find((i) => i.name === 'Cloak of Protection')!;
+    const r = awardItem(p, cloak);
+    // Wren (Wizard, AC ~11) has lower AC than Bram.
+    expect(r.recipient).toBe('Wren');
+    expect(p.member('Wren')!.effectiveAC()).toBeGreaterThan(11);
+  });
+});
+
+describe('rollShop', () => {
+  test('stocks 3-5 distinct priced items for the party level', () => {
+    const stock = rollShop('shop-1', 10);
+    expect(stock.length).toBeGreaterThanOrEqual(3);
+    expect(stock.length).toBeLessThanOrEqual(5);
+    expect(new Set(stock.map((s) => s.item.name)).size).toBe(stock.length);
+    expect(stock.every((s) => s.price > 0)).toBe(true);
+    expect(rollShop('shop-1', 10)).toEqual(stock); // deterministic
+  });
+});
