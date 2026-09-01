@@ -12,7 +12,7 @@ import type { Party } from '../../game/party/Party';
 import type { DungeonMap } from '../../game/dungeon/types';
 import type { CombatEvent } from '../../game/combat/events';
 import { generateDungeon } from '../../game/dungeon/generator';
-import { SLICE_DUNGEON } from '../../game/dungeon/config';
+import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../game/dungeon/config';
 import { initializeRNG, wireDiceToSeededRng } from '../../game/rng/seed';
 
 interface GameContextValue {
@@ -21,7 +21,7 @@ interface GameContextValue {
   party: Party | null;
   notes: string[];
   lastCombat: CombatEvent[];
-  startRun: (party: Party, seed: string) => void;
+  startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
   execute: (action: GameAction) => Promise<void>;
   reset: () => void;
 }
@@ -36,10 +36,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<string[]>([]);
   const [lastCombat, setLastCombat] = useState<CombatEvent[]>([]);
 
-  const startRun = useCallback((p: Party, seed: string) => {
+  const startRun = useCallback((p: Party, seed: string, length: 'full' | 'slice' = 'full') => {
     initializeRNG(seed);
     wireDiceToSeededRng();
-    const dungeon = generateDungeon(seed, SLICE_DUNGEON);
+    const dungeon = generateDungeon(seed, length === 'slice' ? SLICE_DUNGEON : DEFAULT_DUNGEON);
     const gsm = new GameStateManager(p, dungeon, seed);
     gsmRef.current = gsm;
     setParty(p);

@@ -2,7 +2,7 @@
  * start -> party creation -> the run. Combat auto-resolves for now; per-turn play is the rest of
  * Phase 8.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PartyWizard } from './ui/screens/creation/PartyWizard';
 import { RunScreen } from './ui/screens/RunScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
@@ -12,7 +12,12 @@ type Screen = { name: 'start' } | { name: 'create'; seed: string } | { name: 'ru
 function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
-  const { startRun, reset } = useGame();
+  const { startRun, snapshot } = useGame();
+
+  // When the run context is cleared (RunScreen's end-screen "New run"), return to the start.
+  useEffect(() => {
+    if (screen.name === 'run' && !snapshot) setScreen({ name: 'start' });
+  }, [screen.name, snapshot]);
 
   if (screen.name === 'start') {
     return (
@@ -52,25 +57,7 @@ function Shell() {
     );
   }
 
-  return (
-    <RunScreenWithReset
-      onNewRun={() => {
-        reset();
-        setScreen({ name: 'start' });
-      }}
-    />
-  );
-}
-
-function RunScreenWithReset({ onNewRun }: { onNewRun: () => void }) {
-  // RunScreen calls ctx.reset itself on the end screens; this wrapper just ensures the outer
-  // screen state goes back to 'start' when the context clears.
-  const { snapshot } = useGame();
-  if (!snapshot) {
-    onNewRun();
-    return null;
-  }
-  return <RunScreen />;
+  return snapshot ? <RunScreen /> : null;
 }
 
 export function App() {
