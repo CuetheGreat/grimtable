@@ -10,15 +10,15 @@
 import { Character, type Condition } from '../../engine/character';
 import { rollD20, rollDamage } from '../../engine/dice';
 import type { BandEncounter } from './BandEncounter';
-import { inMeleeReach } from './bands';
+import { bandsBetween, feetToBandSteps, inMeleeReach, reaches } from './bands';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
-import { resolvePrimaryWeapon } from './weapons';
+import { resolvePrimaryWeapon, weaponRange } from './weapons';
 import { featureState } from '../progression/classFeatures';
 import { TUNING } from '../config/tuning';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
-function withMod(dice: string, mod: number): string {
+export function withMod(dice: string, mod: number): string {
   if (mod === 0) return dice;
   return `${dice}${mod > 0 ? '+' : ''}${mod}`;
 }
@@ -83,6 +83,8 @@ interface AttackShape {
   damageDice: string;
   damageType: string;
   ranged: boolean;
+  /** `[normal, long]` reach in feet — the range gate and long-range disadvantage use these. */
+  rangeFeet: [number, number];
   attackerConds: Condition[];
   /** Lowest natural d20 that crits (20 normally; 19/18 for a Champion). */
   critRange?: number;
@@ -103,9 +105,11 @@ function runAttack(
   const attackerSlot = enc.slot(attackerId)!;
   const targetSlot = enc.slot(targetId)!;
   const withinMelee = inMeleeReach(attackerSlot.band, targetSlot.band);
+  const [normalRange, longRange] = shape.rangeFeet;
+  const gap = bandsBetween(attackerSlot.band, targetSlot.band);
 
-  // Range/reach gating.
-  if (!shape.ranged && !withinMelee) {
+  // Range/reach gating: out past the weapon's long range is an automatic miss.
+  if (!reaches(attackerSlot.band, targetSlot.band, longRange)) {
     const ev: CombatEvent = {
       kind: 'attack',
       attacker: shape.attackerName,
@@ -126,6 +130,8 @@ function runAttack(
     shape.ranged &&
     attackerSlot.band === 'melee' &&
     enc.enemiesOf(attackerId).some((e) => e.band === 'melee');
+  // Beyond normal range (but within long range) is at disadvantage.
+  const longShot = gap > feetToBandSteps(normalRange);
 
   const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
   const self = selfAdvDis(shape.attackerConds);
@@ -134,6 +140,7 @@ function runAttack(
     tgt,
     extra ?? {},
     rangedInMelee ? { disadvantage: true } : {},
+    longShot ? { disadvantage: true } : {},
   );
 
   const targetAC =
@@ -247,6 +254,7 @@ export function resolvePcAttack(
       damageDice,
       damageType: weapon.stats.type,
       ranged: !!weapon.stats.ranged,
+      rangeFeet: weaponRange(weapon.stats),
       attackerConds: pc.conditions,
       critRange: feat.critRange,
       bonusDamageDice: opts?.sneakDice,
@@ -277,6 +285,7 @@ export function resolveMonsterAttack(
       damageDice: profile.damageDice,
       damageType: profile.damageType,
       ranged: profile.ranged,
+      rangeFeet: profile.rangeFeet,
       attackerConds: mon.conditions,
       damageScale: TUNING.MONSTER_DAMAGE_SCALE,
     },

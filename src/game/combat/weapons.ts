@@ -14,11 +14,21 @@ export interface WeaponStats {
   dice: string;
   type: string;
   finesse?: boolean;
+  /** True for any weapon that makes a ranged attack (bows, crossbows, thrown-primary). Gates the
+   *  Archery fighting style, the one-handed-melee checks, and rage's melee-only damage bonus. */
   ranged?: boolean;
+  /** `[normal, long]` reach in feet. Omitted = a plain 5-ft melee weapon. Attacks beyond `normal`
+   *  (up to `long`) are at disadvantage; beyond `long` they can't be made. */
+  range?: [normal: number, long: number];
   /** Two-handed damage notation, if the weapon has the Versatile property. */
   versatile?: string;
   /** Rough martial/simple tier, for the auto-picker's preference order. */
   martial?: boolean;
+}
+
+/** A weapon's `[normal, long]` reach in feet, defaulting to a 5-ft melee strike. */
+export function weaponRange(stats: WeaponStats): [number, number] {
+  return stats.range ?? [5, 5];
 }
 
 const W = (
@@ -29,22 +39,22 @@ const W = (
 ): [string, WeaponStats] => [name.toLowerCase(), { name, dice, type, ...extra }];
 
 export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
-  // Simple melee
+  // Simple melee  (thrown weapons carry a `range` but are not `ranged` weapons)
   W('Club', '1d4', 'bludgeoning'),
-  W('Dagger', '1d4', 'piercing', { finesse: true }),
+  W('Dagger', '1d4', 'piercing', { finesse: true, range: [20, 60] }),
   W('Greatclub', '1d8', 'bludgeoning'),
-  W('Handaxe', '1d6', 'slashing'),
-  W('Javelin', '1d6', 'piercing'),
-  W('Light Hammer', '1d4', 'bludgeoning'),
+  W('Handaxe', '1d6', 'slashing', { range: [20, 60] }),
+  W('Javelin', '1d6', 'piercing', { range: [30, 120] }),
+  W('Light Hammer', '1d4', 'bludgeoning', { range: [20, 60] }),
   W('Mace', '1d6', 'bludgeoning'),
   W('Quarterstaff', '1d6', 'bludgeoning', { versatile: '1d8' }),
   W('Sickle', '1d4', 'slashing'),
-  W('Spear', '1d6', 'piercing', { versatile: '1d8' }),
+  W('Spear', '1d6', 'piercing', { versatile: '1d8', range: [20, 60] }),
   // Simple ranged
-  W('Light Crossbow', '1d8', 'piercing', { ranged: true }),
-  W('Dart', '1d4', 'piercing', { finesse: true, ranged: true }),
-  W('Shortbow', '1d6', 'piercing', { ranged: true }),
-  W('Sling', '1d4', 'bludgeoning', { ranged: true }),
+  W('Light Crossbow', '1d8', 'piercing', { ranged: true, range: [80, 320] }),
+  W('Dart', '1d4', 'piercing', { finesse: true, ranged: true, range: [20, 60] }),
+  W('Shortbow', '1d6', 'piercing', { ranged: true, range: [80, 320] }),
+  W('Sling', '1d4', 'bludgeoning', { ranged: true, range: [30, 120] }),
   // Martial melee
   W('Battleaxe', '1d8', 'slashing', { versatile: '1d10', martial: true }),
   W('Flail', '1d8', 'bludgeoning', { martial: true }),
@@ -63,9 +73,9 @@ export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
   W('Warhammer', '1d8', 'bludgeoning', { versatile: '1d10', martial: true }),
   W('Whip', '1d4', 'slashing', { finesse: true, martial: true }),
   // Martial ranged
-  W('Hand Crossbow', '1d6', 'piercing', { ranged: true, martial: true }),
-  W('Heavy Crossbow', '1d10', 'piercing', { ranged: true, martial: true }),
-  W('Longbow', '1d8', 'piercing', { ranged: true, martial: true }),
+  W('Hand Crossbow', '1d6', 'piercing', { ranged: true, martial: true, range: [30, 120] }),
+  W('Heavy Crossbow', '1d10', 'piercing', { ranged: true, martial: true, range: [100, 400] }),
+  W('Longbow', '1d8', 'piercing', { ranged: true, martial: true, range: [150, 600] }),
 ]);
 
 /**

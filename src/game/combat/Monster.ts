@@ -41,8 +41,21 @@ export interface AttackProfile {
   toHit: number;
   damageDice: string;
   damageType: string;
-  /** True when the action is a ranged weapon/spell attack (name or notation hints at range). */
+  /** True when the action can be made from outside the melee band. */
   ranged: boolean;
+  /** `[normal, long]` reach in feet, read from the action prose ("reach 5 ft.", "range 80/320 ft."). */
+  rangeFeet: [number, number];
+}
+
+/** Pull `[normal, long]` feet from an SRD action description; defaults to a 5-ft melee strike. */
+function parseActionRange(desc: string): [number, number] {
+  const split = /range (\d+)\s*\/\s*(\d+)\s*ft/i.exec(desc);
+  if (split) return [Number(split[1]), Number(split[2])];
+  const one = /range (\d+)\s*ft/i.exec(desc);
+  if (one) return [Number(one[1]), Number(one[1])];
+  const reach = /reach (\d+)\s*ft/i.exec(desc);
+  if (reach) return [Number(reach[1]), Number(reach[1])];
+  return [5, 5];
 }
 
 let monsterInstanceCounter = 0;
@@ -111,12 +124,17 @@ export class Monster {
           ?.damage_dice;
       if (!dice) continue;
       const name = action.name;
+      const rangeFeet = parseActionRange(action.desc ?? '');
       out.push({
         name,
         toHit: action.attack_bonus,
         damageDice: dice,
         damageType: dmg.damage_type?.name?.toLowerCase() ?? 'bludgeoning',
-        ranged: /bow|sling|dart|javelin|spit|ranged|breath/i.test(name),
+        ranged:
+          rangeFeet[0] > 5 ||
+          /ranged/i.test(action.desc ?? '') ||
+          /bow|sling|dart|javelin|spit|breath/i.test(name),
+        rangeFeet,
       });
     }
     return out;

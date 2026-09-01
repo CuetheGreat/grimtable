@@ -161,6 +161,23 @@ describe('BandEncounter', () => {
     const mv2 = enc.move('Sable', 'out');
     expect(mv2.provokedBy).toEqual([]);
   });
+
+  test("a combatant can retreat from 'far' to the 'distant' backline", async () => {
+    initializeRNG('retreat');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Wren: 'far' },
+    });
+    const mv = enc.move('Wren', 'out');
+    expect(mv.from).toBe('far');
+    expect(mv.to).toBe('distant');
+    expect(mv.provokedBy).toEqual([]);
+    expect(enc.bandOf('Wren')).toBe('distant');
+  });
 });
 
 describe('resolveAttack', () => {
