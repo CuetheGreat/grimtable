@@ -1,0 +1,93 @@
+/**
+ * Hand-authored mechanical overlay for the SRD spells the combat engine actually resolves. The
+ * Open5e schema does not encode save-for-half-vs-negate, which condition a spell inflicts, or
+ * heal-vs-damage — this table fills those gaps, keyed by spell slug. Anything not listed falls
+ * back to the parser's structural guess (see spellParser.classifyKind), which for the utility
+ * long tail is `narrative` (SRD text shown, no mechanics).
+ *
+ * Coverage is tracked in spellCoverage.md. Adding a combat spell = adding a row here.
+ *
+ * @module data/spellEffects
+ */
+
+import type { SpellEffectKind } from './spellParser';
+
+export interface SpellOverlay {
+  /** Force a specific effect kind, overriding the parser's guess. */
+  kind?: SpellEffectKind;
+  /** What a successful save does to a damage spell / condition spell. */
+  onSave?: 'half' | 'negate' | 'none';
+  /** 5e condition inflicted on a failed save (or on hit). */
+  condition?: string;
+  /** This spell restores hit points rather than dealing damage. */
+  healing?: boolean;
+  /** Area shape for multi-target resolution. */
+  aoe?: 'band' | 'cluster' | 'single';
+  /** Bespoke resolution hook for spells that don't fit the standard shapes. */
+  special?: 'magic-missile';
+}
+
+export const SPELL_OVERLAY: Record<string, SpellOverlay> = {
+  // --- Damage cantrips ---
+  'fire-bolt': { kind: 'attack-damage', onSave: 'none' },
+  'ray-of-frost': { kind: 'attack-damage', onSave: 'none', condition: undefined },
+  'eldritch-blast': { kind: 'attack-damage', onSave: 'none' },
+  'chill-touch': { kind: 'attack-damage', onSave: 'none' },
+  'shocking-grasp': { kind: 'attack-damage', onSave: 'none' },
+  'poison-spray': { kind: 'save-damage', onSave: 'none' },
+  'sacred-flame': { kind: 'save-damage', onSave: 'none' },
+  'toll-the-dead': { kind: 'save-damage', onSave: 'none' },
+  'acid-splash': { kind: 'save-damage', onSave: 'none', aoe: 'cluster' },
+  'thorn-whip': { kind: 'attack-damage', onSave: 'none' },
+  'vicious-mockery': { kind: 'save-damage', onSave: 'none' },
+  'produce-flame': { kind: 'attack-damage', onSave: 'none' },
+
+  // --- Save-for-half AoE damage ---
+  fireball: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  'burning-hands': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  thunderwave: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  shatter: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  'lightning-bolt': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  'cone-of-cold': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  'ice-storm': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  fear: { kind: 'save-condition', onSave: 'negate', condition: 'Frightened', aoe: 'band' },
+  'faerie-fire': { kind: 'save-condition', onSave: 'negate', condition: 'Faerie Fire', aoe: 'band' },
+  'hypnotic-pattern': { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated', aoe: 'band' },
+
+  // --- Single-target attack-roll damage ---
+  'guiding-bolt': { kind: 'attack-damage', onSave: 'none' },
+  'scorching-ray': { kind: 'attack-damage', onSave: 'none', special: undefined },
+  'inflict-wounds': { kind: 'attack-damage', onSave: 'none' },
+  'chromatic-orb': { kind: 'attack-damage', onSave: 'none' },
+  'witch-bolt': { kind: 'attack-damage', onSave: 'none' },
+
+  // --- Single-target save-or-suck ---
+  'hold-person': { kind: 'save-condition', onSave: 'negate', condition: 'Paralyzed' },
+  'hold-monster': { kind: 'save-condition', onSave: 'negate', condition: 'Paralyzed' },
+  'tashas-hideous-laughter': { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated' },
+  'command': { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated' },
+  banishment: { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated' },
+  'phantasmal-force': { kind: 'save-condition', onSave: 'negate', condition: 'Frightened' },
+  'ray-of-enfeeblement': { kind: 'save-condition', onSave: 'negate', condition: 'Weakened' },
+  slow: { kind: 'save-condition', onSave: 'negate', condition: 'Slowed', aoe: 'cluster' },
+  sleep: { kind: 'save-condition', onSave: 'negate', condition: 'Unconscious', aoe: 'cluster' },
+  'bane': { kind: 'save-condition', onSave: 'negate', condition: 'Baned', aoe: 'cluster' },
+
+  // --- Auto-hit ---
+  'magic-missile': { kind: 'auto-damage', onSave: 'none', special: 'magic-missile' },
+
+  // --- Healing ---
+  'cure-wounds': { kind: 'heal', healing: true },
+  'healing-word': { kind: 'heal', healing: true },
+  'mass-healing-word': { kind: 'heal', healing: true, aoe: 'cluster' },
+  'mass-cure-wounds': { kind: 'heal', healing: true, aoe: 'cluster' },
+  heal: { kind: 'heal', healing: true },
+  'prayer-of-healing': { kind: 'heal', healing: true, aoe: 'cluster' },
+  'healing-spirit': { kind: 'heal', healing: true },
+
+  // --- Ally buffs (rider, no roll) ---
+  bless: { kind: 'buff', onSave: 'none', condition: 'Blessed', aoe: 'cluster' },
+  'shield-of-faith': { kind: 'buff', onSave: 'none', condition: 'Shielded' },
+  'aid': { kind: 'buff', onSave: 'none', aoe: 'cluster' },
+  heroism: { kind: 'buff', onSave: 'none', condition: 'Heroism' },
+};

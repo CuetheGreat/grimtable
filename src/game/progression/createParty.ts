@@ -7,9 +7,11 @@
  */
 
 import { buildCharacterFromSRD } from '../../engine/characterBuilder';
+import { Character } from '../../engine/character';
 import type { SrdFinders } from '../../engine/srdTypes';
 import type { Ability, AbilityScores, CharacterOptions } from '../../engine/character';
 import { Party } from '../party/Party';
+import { hydrateSpellcasting } from './hydrateSpellcasting';
 
 export interface PartyMemberChoice {
   name: string;
@@ -63,8 +65,16 @@ export async function createParty(
   if (choices.length !== rolledScores.length) {
     throw new Error('createParty: choices and rolledScores must be the same length.');
   }
-  const members = await Promise.all(
+  const memberOptions = await Promise.all(
     choices.map((choice, i) => createPartyMember(choice, rolledScores[i], srd)),
   );
-  return new Party({ members, gold: opts?.gold ?? 0 });
+  // Hydrate spellcasting on real Character instances, then hand the party their JSON.
+  const hydrated = await Promise.all(
+    memberOptions.map(async (options) => {
+      const c = Character.fromJSON(options);
+      await hydrateSpellcasting(c);
+      return c.toJSON();
+    }),
+  );
+  return new Party({ members: hydrated, gold: opts?.gold ?? 0 });
 }

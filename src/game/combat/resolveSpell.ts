@@ -1,0 +1,228 @@
+/**
+ * Casts a parsed spell in combat: spends the slot, rolls the spell attack or forces the target
+ * save, applies damage / healing / conditions across the affected targets, and sets concentration.
+ *
+ * @module game/combat/resolveSpell
+ */
+
+import { Character } from '../../engine/character';
+import { rollD20, rollDamage, rollDie } from '../../engine/dice';
+import { proficiencyBonusForLevel } from '../../engine/character';
+import type { BandEncounter } from './BandEncounter';
+import { Monster } from './Monster';
+import type { CombatLog } from './events';
+import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
+import { spellcastingAbility } from '../progression/spellSlots';
+import { applyCondition, dealDamage, healTarget } from './spellDamage';
+
+export interface CastOptions {
+  /** Slot level to cast at. Ignored for a cantrip. */
+  slotLevel: number;
+  /** Target combatant ids (PCs by name, monsters by instance label). First is the primary target. */
+  targetIds: string[];
+}
+
+export interface CastResult {
+  cast: boolean;
+  reason?: string;
+}
+
+function spellMod(caster: Character): number {
+  const ability = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
+  return caster.abilityModifier(ability);
+}
+
+function spellAttackBonus(caster: Character): number {
+  return spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+}
+
+function spellSaveDC(caster: Character): number {
+  return 8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+}
+
+function targetAC(ref: Character | Monster): number {
+  return ref instanceof Character ? ref.effectiveAC() : ref.ac;
+}
+
+function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'], dc: number): {
+  natural: number;
+  total: number;
+  success: boolean;
+} {
+  if (!ability) return { natural: 0, total: 0, success: false };
+  if (ref instanceof Monster) return ref.savingThrow(ability, dc);
+  const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
+  const check = ref.rollAbilityCheck(ability, dc, { isSavingThrow: true, proficient });
+  return { natural: check.roll.chosen, total: check.roll.total, success: check.success };
+}
+
+/**
+ * Resolve a cast. Returns { cast: false, reason } without side effects if the caster has no slot.
+ */
+export function resolveSpell(
+  enc: BandEncounter,
+  casterId: string,
+  effect: SpellEffect,
+  opts: CastOptions,
+  log: CombatLog,
+): CastResult {
+  const casterSlot = enc.slot(casterId);
+  if (!casterSlot || !(casterSlot.ref instanceof Character)) {
+    return { cast: false, reason: 'no caster' };
+  }
+  const caster = casterSlot.ref;
+  const characterLevel = caster.level ?? 1;
+  const slotLevel = effect.isCantrip ? 0 : opts.slotLevel;
+
+  if (!effect.isCantrip) {
+    if (slotLevel < effect.level) {
+      return { cast: false, reason: `slot level ${slotLevel} is below spell level ${effect.level}` };
+    }
+    if (!caster.expendSlot(slotLevel)) {
+      return { cast: false, reason: `no level-${slotLevel} slot available` };
+    }
+  }
+
+  const dc = spellSaveDC(caster);
+  const dice = diceForCast(effect, slotLevel || effect.level, characterLevel);
+  // Area spells hit everyone the caller placed in the area; single/multi-target spells cap at
+  // the spell's (upcast-aware) target count.
+  const isArea = effect.aoe === 'band' || effect.aoe === 'cluster';
+  const maxTargets = effect.isCantrip
+    ? 1
+    : isArea
+      ? opts.targetIds.length
+      : targetCountForCast(effect, slotLevel || effect.level);
+  const targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
+
+  for (const targetId of targets) {
+    const tSlot = enc.slot(targetId);
+    if (!tSlot) continue;
+    const tRef = tSlot.ref;
+
+    switch (effect.kind) {
+      case 'attack-damage': {
+        const roll = rollD20({ modifier: spellAttackBonus(caster) });
+        const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC(tRef));
+        const crit = roll.isCriticalHit;
+        let dmg = 0;
+        if (hit && dice) {
+          dmg = Math.max(0, rollDamage(dice, crit).total);
+          dealDamage(enc, targetId, dmg, log);
+        }
+        log.push({
+          kind: 'attack',
+          attacker: caster.name,
+          target: targetId,
+          weapon: effect.name,
+          natural: roll.chosen,
+          total: roll.total,
+          targetAC: targetAC(tRef),
+          outcome: roll.isCriticalMiss ? 'critical-miss' : !hit ? 'miss' : crit ? 'crit' : 'hit',
+          damage: dmg,
+          damageType: effect.damageTypes[0] ?? 'force',
+          mode: roll.mode,
+        });
+        break;
+      }
+      case 'save-damage': {
+        const save = targetSave(tRef, effect.saveAbility, dc);
+        let dmg = dice ? Math.max(0, rollDamage(dice, false).total) : 0;
+        if (save.success) dmg = effect.onSave === 'half' ? Math.floor(dmg / 2) : 0;
+        log.push({
+          kind: 'save',
+          who: idOf(tRef, targetId),
+          ability: effect.saveAbility ?? '',
+          dc,
+          natural: save.natural,
+          total: save.total,
+          success: save.success,
+          effect: `${effect.name} (${dmg} ${effect.damageTypes[0] ?? 'damage'})`,
+        });
+        if (dmg > 0) dealDamage(enc, targetId, dmg, log);
+        break;
+      }
+      case 'auto-damage': {
+        // Magic Missile: 3 darts at 1st level, +1 per slot level above; each 1d4+1 force, auto-hit.
+        const darts = 3 + Math.max(0, (slotLevel || 1) - 1);
+        let total = 0;
+        for (let i = 0; i < darts; i++) total += rollDie(4) + 1;
+        dealDamage(enc, targetId, total, log);
+        log.push({
+          kind: 'attack',
+          attacker: caster.name,
+          target: targetId,
+          weapon: `${effect.name} (${darts} darts)`,
+          natural: 0,
+          total: 0,
+          targetAC: 0,
+          outcome: 'hit',
+          damage: total,
+          damageType: 'force',
+          mode: 'normal',
+        });
+        break;
+      }
+      case 'save-condition': {
+        const save = targetSave(tRef, effect.saveAbility, dc);
+        log.push({
+          kind: 'save',
+          who: idOf(tRef, targetId),
+          ability: effect.saveAbility ?? '',
+          dc,
+          natural: save.natural,
+          total: save.total,
+          success: save.success,
+          effect: effect.condition ?? effect.name,
+        });
+        if (!save.success && effect.condition) {
+          applyCondition(enc, targetId, effect.condition, log);
+        }
+        break;
+      }
+      case 'heal': {
+        if (!dice) break;
+        const healed = healTarget(enc, targetId, rollDamage(dice, false).total + spellMod(caster));
+        log.push({
+          kind: 'save',
+          who: idOf(tRef, targetId),
+          ability: 'heal',
+          dc: 0,
+          natural: 0,
+          total: healed,
+          success: true,
+          effect: `${effect.name} (+${healed} HP)`,
+        });
+        break;
+      }
+      case 'buff': {
+        if (effect.condition) applyCondition(enc, targetId, effect.condition, log);
+        break;
+      }
+      case 'narrative':
+      default:
+        log.push({
+          kind: 'condition',
+          who: idOf(tRef, targetId),
+          condition: effect.name,
+          applied: false,
+          note: 'narrative',
+        });
+        break;
+    }
+  }
+
+  if (effect.concentration) {
+    const dropped = caster.startConcentration(effect.name);
+    log.push({ kind: 'concentration', who: caster.name, spell: effect.name, broken: false });
+    if (dropped && dropped !== effect.name) {
+      log.push({ kind: 'concentration', who: caster.name, spell: dropped, broken: true });
+    }
+  }
+
+  return { cast: true };
+}
+
+function idOf(ref: Character | Monster, fallback: string): string {
+  return ref instanceof Character ? ref.name : (ref as Monster).name || fallback;
+}

@@ -305,6 +305,21 @@ export interface CharacterOptions {
   tempHPExpiry?: TempHPExpiry;
   hitDiceRemaining?: number;
   resources?: Resource[];
+  /**
+   * Spell slots remaining, indexed by slot level: index 1..9 (index 0 unused). Empty for a
+   * non-caster. grimtable extension -- not in the vendored dnd_mcp Character.
+   */
+  spellSlots?: number[];
+  /** Maximum spell slots by level, same indexing as `spellSlots`. */
+  spellSlotsMax?: number[];
+  /** Which rest restores spell slots: 'shortRest' for Warlock pact magic, 'longRest' otherwise. */
+  spellSlotRecharge?: 'shortRest' | 'longRest';
+  /** Cantrip spell slugs the caster knows (cast at will). */
+  cantripsKnown?: string[];
+  /** Leveled spell slugs the caster can cast from a slot. */
+  spellsPrepared?: string[];
+  /** The spell currently being concentrated on, if any. */
+  concentratingOn?: { spell: string; roundsRemaining?: number };
   hasInspiration?: boolean;
   gold?: number;
   persona?: CharacterPersona;
@@ -348,6 +363,13 @@ export class Character {
   tempHPExpiry?: TempHPExpiry;
   hitDiceRemaining: number;
   resources: Resource[];
+  /** grimtable extension -- see CharacterOptions. */
+  spellSlots: number[];
+  spellSlotsMax: number[];
+  spellSlotRecharge: 'shortRest' | 'longRest';
+  cantripsKnown: string[];
+  spellsPrepared: string[];
+  concentratingOn?: { spell: string; roundsRemaining?: number };
   hasInspiration: boolean;
   gold: number;
   persona?: CharacterPersona;
@@ -397,6 +419,12 @@ export class Character {
     this.tempHPExpiry = params.tempHPExpiry;
     this.hitDiceRemaining = params.hitDiceRemaining ?? params.level ?? 1;
     this.resources = params.resources ?? [];
+    this.spellSlots = params.spellSlots ?? [];
+    this.spellSlotsMax = params.spellSlotsMax ?? [];
+    this.spellSlotRecharge = params.spellSlotRecharge ?? 'longRest';
+    this.cantripsKnown = params.cantripsKnown ?? [];
+    this.spellsPrepared = params.spellsPrepared ?? [];
+    this.concentratingOn = params.concentratingOn;
     this.hasInspiration = params.hasInspiration ?? false;
     this.gold = params.gold ?? 0;
     this.persona = params.persona;
@@ -927,11 +955,64 @@ export class Character {
     }
   }
 
+  /* -- spellcasting (grimtable extension) -- */
+
+  /** True if this character can currently cast from a slot of exactly `level`. */
+  hasSlot(level: number): boolean {
+    return (this.spellSlots[level] ?? 0) > 0;
+  }
+
+  /** The lowest available slot at or above `minLevel`, or 0 if none. */
+  lowestAvailableSlot(minLevel = 1): number {
+    for (let l = minLevel; l < this.spellSlots.length; l++) {
+      if ((this.spellSlots[l] ?? 0) > 0) return l;
+    }
+    return 0;
+  }
+
+  /** The highest slot level this character has a slot for (available or not). */
+  highestSlotLevel(): number {
+    for (let l = this.spellSlotsMax.length - 1; l >= 1; l--) {
+      if ((this.spellSlotsMax[l] ?? 0) > 0) return l;
+    }
+    return 0;
+  }
+
+  /** Spends one slot of `level`. Returns false without mutating if none is available. */
+  expendSlot(level: number): boolean {
+    if ((this.spellSlots[level] ?? 0) <= 0) return false;
+    this.spellSlots[level] -= 1;
+    return true;
+  }
+
+  /** Restores every spell slot to its maximum. */
+  restoreAllSlots(): void {
+    this.spellSlots = this.spellSlotsMax.map((n) => n);
+  }
+
+  isConcentrating(): boolean {
+    return this.concentratingOn !== undefined;
+  }
+
+  /** Begins concentration on `spell`, dropping any prior concentration. Returns the dropped spell, if any. */
+  startConcentration(spell: string, roundsRemaining?: number): string | undefined {
+    const dropped = this.concentratingOn?.spell;
+    this.concentratingOn = { spell, roundsRemaining };
+    return dropped;
+  }
+
+  breakConcentration(): void {
+    this.concentratingOn = undefined;
+  }
+
   shortRest(): void {
     for (const r of this.resources) {
       if (r.recharge === 'shortRest' || r.recharge === 'both') {
         r.current = r.max;
       }
+    }
+    if (this.spellSlotRecharge === 'shortRest') {
+      this.restoreAllSlots();
     }
     if (this.tempHPExpiry?.type === 'rest' && this.tempHPExpiry.recharge === 'shortRest') {
       this.clearTempHP();
@@ -948,6 +1029,8 @@ export class Character {
         r.current = r.max;
       }
     }
+    this.restoreAllSlots();
+    this.breakConcentration();
     this.removeCondition('Exhaustion', { levels: 1 });
     if (this.tempHPExpiry?.type === 'rest') {
       this.clearTempHP();
@@ -1022,6 +1105,12 @@ export class Character {
       tempHPExpiry: this.tempHPExpiry,
       hitDiceRemaining: this.hitDiceRemaining,
       resources: this.resources,
+      spellSlots: this.spellSlots,
+      spellSlotsMax: this.spellSlotsMax,
+      spellSlotRecharge: this.spellSlotRecharge,
+      cantripsKnown: this.cantripsKnown,
+      spellsPrepared: this.spellsPrepared,
+      concentratingOn: this.concentratingOn,
       hasInspiration: this.hasInspiration,
       gold: this.gold,
       persona: this.persona,
