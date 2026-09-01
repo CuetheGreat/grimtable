@@ -1,18 +1,18 @@
 /**
- * Phase 2: start -> party creation -> read-only party review. The dungeon/combat loop and the
- * in-run UI arrive in later phases.
+ * start -> party creation -> the run. Combat auto-resolves for now; per-turn play is the rest of
+ * Phase 8.
  */
 import { useState } from 'react';
 import { PartyWizard } from './ui/screens/creation/PartyWizard';
-import { PartyReview } from './ui/screens/PartyReview';
-import { initializeRNG, wireDiceToSeededRng } from './game/rng/seed';
-import type { Party } from './game/party/Party';
+import { RunScreen } from './ui/screens/RunScreen';
+import { GameProvider, useGame } from './ui/context/GameContext';
 
-type Screen = { name: 'start' } | { name: 'create'; seed: string } | { name: 'review'; party: Party };
+type Screen = { name: 'start' } | { name: 'create'; seed: string } | { name: 'run' };
 
-export function App() {
+function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
+  const { startRun, reset } = useGame();
 
   if (screen.name === 'start') {
     return (
@@ -30,8 +30,6 @@ export function App() {
             style={S.primary}
             onClick={() => {
               const seed = seedInput.trim() || Math.random().toString(36).slice(2, 10);
-              initializeRNG(seed);
-              wireDiceToSeededRng();
               setScreen({ name: 'create', seed });
             }}
           >
@@ -46,12 +44,41 @@ export function App() {
     return (
       <PartyWizard
         runSeed={screen.seed}
-        onComplete={(party) => setScreen({ name: 'review', party })}
+        onComplete={(party) => {
+          startRun(party, screen.seed);
+          setScreen({ name: 'run' });
+        }}
       />
     );
   }
 
-  return <PartyReview party={screen.party} onBack={() => setScreen({ name: 'start' })} />;
+  return (
+    <RunScreenWithReset
+      onNewRun={() => {
+        reset();
+        setScreen({ name: 'start' });
+      }}
+    />
+  );
+}
+
+function RunScreenWithReset({ onNewRun }: { onNewRun: () => void }) {
+  // RunScreen calls ctx.reset itself on the end screens; this wrapper just ensures the outer
+  // screen state goes back to 'start' when the context clears.
+  const { snapshot } = useGame();
+  if (!snapshot) {
+    onNewRun();
+    return null;
+  }
+  return <RunScreen />;
+}
+
+export function App() {
+  return (
+    <GameProvider>
+      <Shell />
+    </GameProvider>
+  );
 }
 
 const S: Record<string, React.CSSProperties> = {
@@ -63,12 +90,7 @@ const S: Record<string, React.CSSProperties> = {
     justifyContent: 'center',
     gap: 'var(--space-md)',
   },
-  title: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '3rem',
-    color: 'var(--accent-gold)',
-    margin: 0,
-  },
+  title: { fontFamily: 'var(--font-display)', fontSize: '3rem', color: 'var(--accent-gold)', margin: 0 },
   tag: { color: 'var(--text-muted)', margin: 0 },
   startRow: { display: 'flex', gap: 'var(--space-sm)', marginTop: 'var(--space-lg)' },
   input: {

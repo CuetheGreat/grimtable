@@ -584,7 +584,9 @@ const S: Record<string, React.CSSProperties> = {
   skillGrid: { display: 'flex', flexWrap: 'wrap', gap: 6 },
   chip: {
     background: 'var(--bg-tertiary)',
-    border: '1px solid var(--border-medium)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--border-medium)',
     borderRadius: '999px',
     color: 'var(--text-secondary)',
     padding: '4px 10px',
