@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_boon-of-energy-resistance",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase one ability score of your choice by 1, to a maximum of 30."
+    },
+    {
+      "desc": "You gain Resistance to two of the following damage types of your choice: Acid, Cold, Fire, Lightning, Necrotic, Poison, Psychic, Radiant, or Thunder. Whenever you finish a Long Rest, you can change your choices."
+    },
+    {
+      "desc": "When you take damage of one of the types chosen for the Energy Resistances benefit, you can take a Reaction to direct damage of the same type toward another creature you can see within 60 feet of yourself that isn''t behind Total Cover. If you do so, that creature must succeed on a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus) or take damage equal to 2d12 plus your Constitution modifier."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Boon Of Energy Resistance",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 19+",
+  "type": "Epic Boon",
+  "crossreferences": {
+    "to": []
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_boon-of-skill",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase one ability score of your choice by 1, to a maximum of 30."
+    },
+    {
+      "desc": "You gain proficiency in all skills."
+    },
+    {
+      "desc": "Choose one skill in which you lack Expertise. You gain Expertise in that skill."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Boon Of Skill",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 19+",
+  "type": "Epic Boon",
+  "crossreferences": {
+    "to": []
+  }
+}

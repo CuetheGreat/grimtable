@@ -1,0 +1,31 @@
+{
+  "key": "srd-2024_thrown-weapon-fighting",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "When you hit with a ranged attack roll using a weapon that has the Thrown property, you gain a +2 bonus to the damage roll."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Thrown Weapon Fighting",
+  "desc": "",
+  "prerequisite": "Fighting Style Feature",
+  "type": "Fighting Style",
+  "crossreferences": {
+    "to": []
+  }
+}

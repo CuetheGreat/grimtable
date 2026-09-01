@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_mage-slayer",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength or Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you damage a creature that is concentrating, it has Disadvantage on the saving throw it makes to maintain Concentration."
+    },
+    {
+      "desc": "If you fail an Intelligence, a Wisdom, or a Charisma saving throw, you can cause yourself to succeed instead. Once you use this benefit, you can't use it again until you finish a Short or Long Rest."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Mage Slayer",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

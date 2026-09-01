@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_crossbow-expert",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "You ignore the Loading property of the Hand Crossbow, Heavy Crossbow, and Light Crossbow (all called crossbows elsewhere in this feat). If you're holding one of them, you can load a piece of ammunition into it even if you lack a free hand."
+    },
+    {
+      "desc": "Being within 5 feet of an enemy doesn't impose Disadvantage on your attack rolls with crossbows."
+    },
+    {
+      "desc": "When you make the extra attack of the Light property, you can add your ability modifier to the damage of the extra attack if that attack is with a crossbow that has the Light property and you aren't already adding that modifier to the damage."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Crossbow Expert",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Dexterity 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

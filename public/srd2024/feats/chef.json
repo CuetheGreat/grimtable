@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_chef",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Constitution or Wisdom score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "You gain proficiency with Cook's Utensils if you don't already have it."
+    },
+    {
+      "desc": "As part of a Short Rest, you can cook special food if you have ingredients and Cook's Utensils on hand. You can prepare enough of this food for a number of creatures equal to 4 plus your Proficiency Bonus. At the end of the Short Rest, any creature who eats the food and spends one or more Hit Dice to regain Hit Points regains an extra 1d8 Hit Points."
+    },
+    {
+      "desc": "With 1 hour of work or when you finish a Long Rest, you can cook a number of treats equal to your Proficiency Bonus if you have ingredients and Cook's Utensils on hand. These special treats last 8 hours after being made. A creature can use a Bonus Action to eat one of those treats to gain a number of Temporary Hit Points equal to your Proficiency Bonus."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Chef",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

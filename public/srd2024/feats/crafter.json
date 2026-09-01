@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_crafter",
+  "has_prerequisite": false,
+  "benefits": [
+    {
+      "desc": "You gain proficiency with three different Artisan's Tools of your choice from the Fast Crafting table."
+    },
+    {
+      "desc": "Whenever you buy a nonmagical item, you receive a 20 percent discount on it."
+    },
+    {
+      "desc": "When you finish a Long Rest, you can craft one piece of gear from the Fast Crafting table, provided you have the Artisan's Tools associated with that item and have proficiency with those tools. The item lasts until you finish another Long Rest, at which point the item falls apart."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Crafter",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "",
+  "type": "Origin",
+  "crossreferences": {
+    "to": []
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_charger",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength or Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you take the Dash action, your Speed increases by 10 feet for that action."
+    },
+    {
+      "desc": "If you move at least 10 feet in a straight line toward a target immediately before hitting it with a melee attack roll as part of the Attack action, choose one of the following effects: gain a 1d8 bonus to the attack's damage roll, or push the target up to 10 feet away if it is no more than one size larger than you. You can use this benefit only once on each of your turns."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Charger",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Strength or Dexterity 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

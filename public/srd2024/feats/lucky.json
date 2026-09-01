@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_lucky",
+  "has_prerequisite": false,
+  "benefits": [
+    {
+      "desc": "You have a number of Luck Points equal to your Proficiency Bonus and can spend the points on the benefits below. You regain your expended Luck Points when you finish a Long Rest."
+    },
+    {
+      "desc": "When you roll a d20 for a D20 Test, you can spend 1 Luck Point to give yourself Advantage on the roll."
+    },
+    {
+      "desc": "When a creature rolls a d20 for an attack roll against you, you can spend 1 Luck Point to impose Disadvantage on that roll."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Lucky",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "",
+  "type": "Origin",
+  "crossreferences": {
+    "to": []
+  }
+}

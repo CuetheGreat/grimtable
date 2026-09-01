@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_actor",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Charisma score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "While you're disguised as a real or fictional person, you have Advantage on Charisma (Deception or Performance) checks to convince others that you are that person."
+    },
+    {
+      "desc": "You can mimic the sounds of other creatures, including speech. A creature that hears the mimicry must succeed on a Wisdom (Insight) check to determine the effect is faked (DC 8 plus your Charisma modifier and Proficiency Bonus)."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Actor",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Charisma 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

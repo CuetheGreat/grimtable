@@ -1,0 +1,50 @@
+{
+  "key": "srd-2024_guard",
+  "benefits": [
+    {
+      "name": "Ability Scores",
+      "desc": "Strength, Intelligence, Wisdom",
+      "type": "ability_score"
+    },
+    {
+      "name": "Equipment",
+      "desc": "*Choose A or B:* (A) Spear, Light Crossbow, 20 Bolts, Gaming Set (same as above), Hooded Lantern, Manacles, Quiver, Traveler's Clothes, 12 GP; or (B) 50 GP",
+      "type": "equipment"
+    },
+    {
+      "name": "Feat",
+      "desc": "Alert",
+      "type": "feat"
+    },
+    {
+      "name": "Skill Proficiencies",
+      "desc": "Athletics and Perception",
+      "type": "skill_proficiency"
+    },
+    {
+      "name": "Tool Proficiency",
+      "desc": "Choose one kind of Gaming Set",
+      "type": "tool_proficiency"
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Guard",
+  "desc": "",
+  "crossreferences": {
+    "to": []
+  }
+}

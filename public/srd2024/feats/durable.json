@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_durable",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Constitution score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "You have Advantage on Death Saving Throws."
+    },
+    {
+      "desc": "As a Bonus Action, you can expend one of your Hit Point Dice, roll the die, and regain a number of Hit Points equal to the roll."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Durable",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

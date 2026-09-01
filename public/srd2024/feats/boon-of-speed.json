@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_boon-of-speed",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase one ability score of your choice by 1, to a maximum of 30."
+    },
+    {
+      "desc": "As a Bonus Action, you can take the Disengage action, which also ends the Grappled condition on you."
+    },
+    {
+      "desc": "Your Speed increases by 30 feet."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Boon Of Speed",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 19+",
+  "type": "Epic Boon",
+  "crossreferences": {
+    "to": []
+  }
+}

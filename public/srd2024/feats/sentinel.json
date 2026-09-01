@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_sentinel",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength or Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "Immediately after a creature within 5 feet of you takes the Disengage action or hits a target other than you with an attack, you can make an Opportunity Attack against that creature."
+    },
+    {
+      "desc": "When you hit a creature with an Opportunity Attack, the creature's Speed becomes 0 for the rest of the current turn."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Sentinel",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Strength or Dexterity 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "key": "srd-2024_farmer",
+  "benefits": [
+    {
+      "name": "Ability Scores",
+      "desc": "Strength, Constitution, Wisdom",
+      "type": "ability_score"
+    },
+    {
+      "name": "Equipment",
+      "desc": "*Choose A or B:* (A) Sickle, Carpenter's Tools, Healer's Kit, Iron Pot, Shovel, Traveler's Clothes, 30 GP; or (B) 50 GP",
+      "type": "equipment"
+    },
+    {
+      "name": "Feat",
+      "desc": "Tough",
+      "type": "feat"
+    },
+    {
+      "name": "Skill Proficiencies",
+      "desc": "Animal Handling and Nature",
+      "type": "skill_proficiency"
+    },
+    {
+      "name": "Tool Proficiency",
+      "desc": "Carpenter's Tools",
+      "type": "tool_proficiency"
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Farmer",
+  "desc": "",
+  "crossreferences": {
+    "to": []
+  }
+}

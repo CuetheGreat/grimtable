@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_tavern-brawler",
+  "has_prerequisite": false,
+  "benefits": [
+    {
+      "desc": "When you hit with your Unarmed Strike and deal damage, you can deal Bludgeoning damage equal to 1d4 plus your Strength modifier instead of the normal damage of an Unarmed Strike."
+    },
+    {
+      "desc": "Whenever you roll a damage die for your Unarmed Strike, you can reroll the die if it rolls a 1, and you must use the new roll."
+    },
+    {
+      "desc": "You have proficiency with improvised weapons."
+    },
+    {
+      "desc": "When you hit a creature with an Unarmed Strike as part of the Attack action on your turn, you can deal damage to the target and also push it 5 feet away from you. You can use this benefit only once per turn."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Tavern Brawler",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "",
+  "type": "Origin",
+  "crossreferences": {
+    "to": []
+  }
+}

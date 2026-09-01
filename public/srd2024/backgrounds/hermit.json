@@ -1,0 +1,50 @@
+{
+  "key": "srd-2024_hermit",
+  "benefits": [
+    {
+      "name": "Ability Scores",
+      "desc": "Constitution, Wisdom, Charisma",
+      "type": "ability_score"
+    },
+    {
+      "name": "Equipment",
+      "desc": "*Choose A or B:* (A) Quarterstaff, Herbalism Kit, Bedroll, Book (philosophy), Lamp, Oil (3 flasks), Traveler's Clothes, 16 GP; or (B) 50 GP",
+      "type": "equipment"
+    },
+    {
+      "name": "Feat",
+      "desc": "Healer",
+      "type": "feat"
+    },
+    {
+      "name": "Skill Proficiencies",
+      "desc": "Medicine and Religion",
+      "type": "skill_proficiency"
+    },
+    {
+      "name": "Tool Proficiency",
+      "desc": "Herbalism Kit",
+      "type": "tool_proficiency"
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Hermit",
+  "desc": "",
+  "crossreferences": {
+    "to": []
+  }
+}

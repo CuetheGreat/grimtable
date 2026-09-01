@@ -1,0 +1,34 @@
+{
+  "key": "srd-2024_medium-armor-master",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength or Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "While you're wearing Medium armor, you can add 3, rather than 2, to your AC if you have a Dexterity score of 16 or higher."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Medium Armor Master",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Medium Armor Training",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

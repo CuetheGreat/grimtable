@@ -1,0 +1,31 @@
+{
+  "key": "srd-2024_protection",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "When a creature you can see attacks a target other than you that is within 5 feet of you, you can take a Reaction to interpose your Shield if you're holding one. You impose Disadvantage on the triggering attack roll and all other attack rolls against the target until the start of your next turn if you remain within 5 feet of the target."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Protection",
+  "desc": "",
+  "prerequisite": "Fighting Style Feature",
+  "type": "Fighting Style",
+  "crossreferences": {
+    "to": []
+  }
+}

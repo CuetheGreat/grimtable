@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_dual-wielder",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength or Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you take the Attack action on your turn and attack with a weapon that has the Light property, you can make one extra attack as a Bonus Action later on the same turn with a different weapon, which must be a Melee weapon that lacks the Two-Handed property. You don't add your ability modifier to the extra attack's damage unless that modifier is negative."
+    },
+    {
+      "desc": "You can draw or stow two weapons that lack the Two-Handed property when you would normally be able to draw or stow only one."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Dual Wielder",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Strength or Dexterity 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

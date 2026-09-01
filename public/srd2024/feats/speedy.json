@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_speedy",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Dexterity or Constitution score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "Your Speed increases by 10 feet."
+    },
+    {
+      "desc": "When you take the Dash action on your turn, Difficult Terrain doesn't cost you extra movement for the rest of that turn."
+    },
+    {
+      "desc": "Opportunity Attacks have Disadvantage against you."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Speedy",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Dexterity or Constitution 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

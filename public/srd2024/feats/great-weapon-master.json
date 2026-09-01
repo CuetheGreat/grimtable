@@ -1,0 +1,37 @@
+{
+  "key": "srd-2024_great-weapon-master",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Strength score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you hit a creature with a weapon that has the Heavy property as part of the Attack action on your turn, you can cause the weapon to deal extra damage to the target. The extra damage equals your Proficiency Bonus."
+    },
+    {
+      "desc": "Immediately after you score a Critical Hit with a Melee weapon or reduce a creature to 0 Hit Points with one, you can make one attack with the same weapon as a Bonus Action."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Great Weapon Master",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Strength 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

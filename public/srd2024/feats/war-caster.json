@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_war-caster",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Intelligence, Wisdom, or Charisma score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "You have Advantage on Constitution saving throws that you make to maintain Concentration."
+    },
+    {
+      "desc": "When a creature provokes an Opportunity Attack from you by leaving your reach, you can take a Reaction to cast a spell at the creature rather than making an Opportunity Attack. The spell must have a casting time of one action and must target only that creature."
+    },
+    {
+      "desc": "You can perform the Somatic components of spells even when you have weapons or a Shield in one or both hands."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "War Caster",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Spellcasting or Pact Magic Feature",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

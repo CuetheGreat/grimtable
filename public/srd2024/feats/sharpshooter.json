@@ -1,0 +1,40 @@
+{
+  "key": "srd-2024_sharpshooter",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Dexterity score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "Your ranged attacks with weapons ignore Half Cover and Three-Quarters Cover."
+    },
+    {
+      "desc": "Being within 5 feet of an enemy doesn't impose Disadvantage on your attack rolls with Ranged weapons."
+    },
+    {
+      "desc": "Attacking at long range doesn't impose Disadvantage on your attack rolls with Ranged weapons."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Sharpshooter",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Dexterity 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

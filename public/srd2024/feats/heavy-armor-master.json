@@ -1,0 +1,34 @@
+{
+  "key": "srd-2024_heavy-armor-master",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Constitution or Strength score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you're hit by an attack while you're wearing Heavy armor, any Bludgeoning, Piercing, and Slashing damage dealt to you by that attack is reduced by an amount equal to your Proficiency Bonus."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Heavy Armor Master",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Heavy Armor Training",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}

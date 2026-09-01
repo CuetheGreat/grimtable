@@ -1,0 +1,34 @@
+{
+  "key": "srd-2024_inspiring-leader",
+  "has_prerequisite": true,
+  "benefits": [
+    {
+      "desc": "Increase your Wisdom or Charisma score by 1, to a maximum of 20."
+    },
+    {
+      "desc": "When you finish a Short or Long Rest, you can give an inspiring performance: a speech, song, or dance. When you do so, choose up to six allies (which can include yourself) within 30 feet of yourself who witness the performance. The chosen creatures each gain Temporary Hit Points equal to your character level plus the modifier of the ability you increased with this feat."
+    }
+  ],
+  "document": {
+    "name": "System Reference Document 5.2",
+    "key": "srd-2024",
+    "type": "SOURCE",
+    "display_name": "5e 2024 Rules",
+    "publisher": {
+      "name": "Wizards of the Coast",
+      "key": "wizards-of-the-coast"
+    },
+    "gamesystem": {
+      "name": "5th Edition 2024",
+      "key": "5e-2024"
+    },
+    "permalink": "https://dnd.wizards.com/resources/systems-reference-document"
+  },
+  "name": "Inspiring Leader",
+  "desc": "You gain the following benefits.",
+  "prerequisite": "Level 4+, Wisdom or Charisma 13+",
+  "type": "General",
+  "crossreferences": {
+    "to": []
+  }
+}
