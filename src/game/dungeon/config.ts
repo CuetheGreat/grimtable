@@ -56,6 +56,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['puzzle', 5],
       ['event', 4],
       ['god', 3],
+      ['forge', 3],
     ];
   }
   return [
@@ -65,6 +66,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['puzzle', 10],
     ['event', 6],
     ['god', 4],
+    ['forge', 4],
     ['shrine', 4],
   ];
 }

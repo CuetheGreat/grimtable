@@ -16,6 +16,7 @@ import type { Party } from '../party/Party';
 import { Seed } from '../rng/seed';
 import { weightedPick } from '../../utils/weightedPick';
 import { awardItem, rollOneItem, rollTreasure } from '../loot/generate';
+import { MAGIC_ITEMS, itemValue } from '../loot/magicItems';
 import { TUNING } from '../config/tuning';
 import { resolveSoloCheck, type Thematic, type Tier } from './skillCheck';
 
@@ -29,9 +30,9 @@ export type EventEffect =
   | { kind: 'healPct'; pct: number; target?: 'party' | 'one' }
   | { kind: 'damagePct'; pct: number; target?: 'party' | 'one' }
   | { kind: 'exhaustion'; levels: number; target?: 'party' | 'one' }
-  | { kind: 'condition'; name: string; target?: 'party' | 'one' };
-// Phase B/C currencies (Favor / Emberstone / Blessings / curses) will add variants here — the
-// events that hint at them ('weeping-statue') fall back to a plain item for now.
+  | { kind: 'condition'; name: string; target?: 'party' | 'one' }
+  | { kind: 'gainEmberstone'; amount: number }
+  | { kind: 'salvageItem' }; // consume the least-valuable held magic item → Emberstone by rarity
 
 export interface EventRequirement {
   item?: string;
@@ -309,6 +310,26 @@ export const EVENT_TABLE: DungeonEvent[] = [
       LEAVE,
     ],
   },
+  {
+    id: 'cold-anvil',
+    title: 'The Cold Anvil',
+    body: 'A forge-shrine gone cold. The anvil still hungers — feed it steel and it gives back emberstone.',
+    weight: (a) => [0, 0, 3, 3][a], // acts 2-3 only, where forges exist
+    options: [
+      {
+        label: 'Salvage a trinket you can spare',
+        outcomes: { onPass: [{ kind: 'salvageItem' }] },
+      },
+      {
+        label: 'Offer gold to rekindle it (120 gp)',
+        requires: { gold: 120 },
+        outcomes: {
+          onPass: [{ kind: 'loseGold', amount: 120 }, { kind: 'gainEmberstone', amount: 2 }],
+        },
+      },
+      LEAVE,
+    ],
+  },
 ];
 
 /* -- resolution -- */
@@ -440,8 +461,40 @@ export function applyEventEffect(party: Party, effect: EventEffect, seed: string
       notes.push(`${effect.name}: ${hit.map((m) => m.name).join(', ')}.`);
       break;
     }
+    case 'gainEmberstone':
+    case 'salvageItem':
+      break; // Emberstone is tallied by resolveEventOption, which can see the return channel.
   }
   return notes;
+}
+
+const SALVAGE_RANK: Record<string, number> = {
+  common: 0,
+  uncommon: 1,
+  rare: 2,
+  'very-rare': 4,
+  legendary: 5,
+};
+
+/** Consume the party's least-valuable held magic item (rarity rank ≥ 1) → Emberstone by rarity.
+ * Deterministic: cheapest `itemValue` first, tie-broken by name. Null when nothing qualifies. */
+function salvage(party: Party): { name: string; amount: number } | null {
+  const owned: Array<{ member: Party['members'][number]; name: string; value: number; amount: number }> =
+    [];
+  for (const m of party.members) {
+    for (const it of m.inventory) {
+      const cat = MAGIC_ITEMS.find((mi) => mi.name === it.name);
+      if (!cat) continue;
+      const amount = SALVAGE_RANK[cat.rarity] ?? 0;
+      if (amount <= 0) continue;
+      owned.push({ member: m, name: it.name, value: itemValue(cat), amount });
+    }
+  }
+  if (owned.length === 0) return null;
+  owned.sort((a, b) => a.value - b.value || a.name.localeCompare(b.name));
+  const pick = owned[0];
+  pick.member.removeItem(pick.name);
+  return { name: pick.name, amount: pick.amount };
 }
 
 /**
@@ -454,16 +507,17 @@ export function resolveEventOption(
   index: number,
   seed: string,
   partyLevel: number,
-): { notes: string[]; xp: number } {
+): { notes: string[]; xp: number; emberstone: number } {
   const opt = ev.options[index];
-  if (!opt) return { notes: ['Nothing happens.'], xp: 0 };
-  if (opt.safe) return { notes: ['You move on.'], xp: 0 };
+  if (!opt) return { notes: ['Nothing happens.'], xp: 0, emberstone: 0 };
+  if (opt.safe) return { notes: ['You move on.'], xp: 0, emberstone: 0 };
 
   const unmet = requirementUnmet(opt.requires, party);
-  if (unmet) return { notes: [`You can't — it ${unmet}.`], xp: 0 };
+  if (unmet) return { notes: [`You can't — it ${unmet}.`], xp: 0, emberstone: 0 };
 
   let effects: EventEffect[];
   let xp = 0;
+  let emberstone = 0;
   const notes: string[] = [];
 
   if (opt.check) {
@@ -488,6 +542,23 @@ export function resolveEventOption(
     effects = opt.outcomes.onPass;
   }
 
-  for (const fx of effects) notes.push(...applyEventEffect(party, fx, `${seed}:opt${index}:fx`));
-  return { notes, xp };
+  for (const fx of effects) {
+    if (fx.kind === 'gainEmberstone') {
+      emberstone += fx.amount;
+      notes.push(`+${fx.amount} Emberstone.`);
+      continue;
+    }
+    if (fx.kind === 'salvageItem') {
+      const got = salvage(party);
+      if (got) {
+        emberstone += got.amount;
+        notes.push(`Salvaged ${got.name} → +${got.amount} Emberstone.`);
+      } else {
+        notes.push('Nothing worth salvaging.');
+      }
+      continue;
+    }
+    notes.push(...applyEventEffect(party, fx, `${seed}:opt${index}:fx`));
+  }
+  return { notes, xp, emberstone };
 }

@@ -15,7 +15,8 @@ export type RoomKind =
   | 'event'
   | 'puzzle'
   | 'shrine'
-  | 'god';
+  | 'god'
+  | 'forge';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 
@@ -29,6 +30,8 @@ export interface RoomNode {
   exits: string[];
   /** Set true once its content (encounter, loot, ...) has been generated. */
   hydrated: boolean;
+  /** Treasure rooms only: a hoard — 4x gold + more items + Emberstone. Set by the generator. */
+  hoard?: boolean;
 }
 
 export interface DungeonFloor {

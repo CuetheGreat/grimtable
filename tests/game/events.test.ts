@@ -253,3 +253,51 @@ describe('applyEventEffect', () => {
     expect(party.members.every((m) => m.conditions.some((c) => c.name === 'Poisoned'))).toBe(true);
   });
 });
+
+describe('the Cold Anvil (Emberstone faucet)', () => {
+  const coldAnvil = () => eventById('cold-anvil')!;
+  const idx = (label: RegExp) => coldAnvil().options.findIndex((o) => label.test(o.label));
+
+  test('is in the table and only fires in acts 2-3', () => {
+    expect(EVENT_TABLE.some((e) => e.id === 'cold-anvil')).toBe(true);
+    const ev = coldAnvil();
+    expect(ev.weight(1)).toBe(0);
+    expect(ev.weight(2)).toBeGreaterThan(0);
+    expect(ev.weight(3)).toBeGreaterThan(0);
+  });
+
+  test('salvage consumes the least-valuable held magic item → Emberstone by rarity', async () => {
+    const party = await makeParty('anvil', 500);
+    const bram = party.member('Bram')!;
+    bram.addItem({ name: '+1 Shield', slot: 'shield', equipped: false, acBonus: 1 }); // uncommon → rank 1
+    bram.addItem({ name: '+2 Weapon', slot: 'weapon', equipped: false, attackBonus: 2, damageBonus: 2 }); // rare → rank 2, pricier
+    const res = resolveEventOption(party, coldAnvil(), idx(/salvage/i), 'anvil-seed', 5);
+    expect(res.emberstone).toBe(1); // cheapest first → the +1 Shield
+    expect(bram.inventory.some((i) => i.name === '+1 Shield')).toBe(false);
+    expect(bram.inventory.some((i) => i.name === '+2 Weapon')).toBe(true);
+    expect(res.notes.some((n) => /Salvaged/.test(n))).toBe(true);
+  });
+
+  test('the gold option costs 120 gp → +2 Emberstone', async () => {
+    const party = await makeParty('anvil2', 500);
+    party.gold = 200;
+    const res = resolveEventOption(party, coldAnvil(), idx(/gold/i), 'anvil-seed', 5);
+    expect(res.emberstone).toBe(2);
+    expect(party.gold).toBe(80);
+  });
+
+  test('Leave grants nothing and mutates nothing', async () => {
+    const party = await makeParty('anvil3', 500);
+    const before = party.gold;
+    const res = resolveEventOption(party, coldAnvil(), idx(/^leave$/i), 'anvil-seed', 5);
+    expect(res.emberstone).toBe(0);
+    expect(party.gold).toBe(before);
+  });
+
+  test('salvage with nothing worth salvaging is a no-op', async () => {
+    const party = await makeParty('anvil4', 500);
+    const res = resolveEventOption(party, coldAnvil(), idx(/salvage/i), 'anvil-seed', 5);
+    expect(res.emberstone).toBe(0);
+    expect(res.notes.some((n) => /nothing worth/i.test(n))).toBe(true);
+  });
+});

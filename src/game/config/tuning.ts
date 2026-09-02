@@ -39,6 +39,22 @@ export const TUNING = {
   /** Favor spent to petition a declined god for one random lesser Blessing. */
   GOD_PETITION_FAVOR: 2,
 
+  /** Forge Rooms & Emberstone (docs/core-gameplay-design.md §7). Emberstone is the third
+   * currency (gold / Favor / Emberstone). A run nets ~10-16: elites 1 each, boss 3, two treasure
+   * hoards 2 each, one Cold Anvil salvage ~2. */
+  FORGE: {
+    EMBER_PER_ELITE: 1,
+    EMBER_PER_BOSS: 3,
+    EMBER_PER_HOARD: 2,
+    /** Emberstone to REACH +2 / +3. Drops arrive at +1, so only two steps exist. */
+    ENHANCE_EMBER: { 2: 2, 3: 4 } as Record<number, number>,
+    /** Gold co-cost for the same steps. */
+    ENHANCE_GOLD: { 2: 150, 3: 600 } as Record<number, number>,
+    REFORGE_EMBER: 2,
+    TEMPER_EMBER: 1,
+    TEMPER_DAMAGE: 2,
+  },
+
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
 

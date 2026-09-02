@@ -95,6 +95,18 @@ export function RunScreen() {
           <b style={S.metaNum}>{snapshot.stats.xpEarned}</b> XP
           <span style={S.metaSep}>·</span>
           <b style={S.metaNum}>{snapshot.gold}</b> gp
+          {snapshot.favor > 0 && (
+            <>
+              <span style={S.metaSep}>·</span>
+              <b style={S.metaNum}>{snapshot.favor}</b> Favor
+            </>
+          )}
+          {snapshot.emberstone > 0 && (
+            <>
+              <span style={S.metaSep}>·</span>
+              <b style={S.metaNum}>{snapshot.emberstone}</b> Emberstone
+            </>
+          )}
           <span style={S.metaSep}>·</span>
           <DreadMeter value={dread} />
           <span style={S.metaSep}>·</span>
@@ -149,6 +161,8 @@ export function RunScreen() {
             <GodTrialView />
           ) : snapshot.phase === 'shrine' ? (
             <ShrineView />
+          ) : snapshot.phase === 'forge' ? (
+            <ForgeView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1297,6 +1311,97 @@ function ShrineView() {
           <span style={S.restChoiceDesc}>+1 Favor.</span>
         </button>
         <button style={S.restLeave} onClick={() => execute({ type: 'leaveShrine' })}>
+          Move on
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ForgeView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.forge) return null;
+  const f = snapshot.forge;
+  const empty =
+    f.enhance.length === 0 && f.reforge.length === 0 && !f.temper.available;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('forge')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-forge" scrim="center" opacity={0.28} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('forge') }}>
+          <RoomGlyph kind="forge" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            A working forge — {f.emberstone} Emberstone
+          </span>
+        </div>
+
+        {f.enhance.map((c, i) => (
+          <button
+            key={`e${i}`}
+            style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
+            disabled={!c.canAfford}
+            onClick={() =>
+              execute({ type: 'forgeChoose', op: 'enhance', pcName: c.pcName, itemName: c.itemName })
+            }
+          >
+            <span style={S.restChoiceName}>
+              Enhance {c.itemName} → +{c.nextPlus} ({c.pcName})
+            </span>
+            <span style={S.restChoiceDesc}>
+              {c.emberCost} Emberstone + {c.goldCost} gp
+            </span>
+          </button>
+        ))}
+
+        {f.reforge.map((c, i) => (
+          <button
+            key={`r${i}`}
+            style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
+            disabled={!c.canAfford}
+            onClick={() =>
+              execute({ type: 'forgeChoose', op: 'reforge', pcName: c.pcName, itemName: c.itemName })
+            }
+          >
+            <span style={S.restChoiceName}>
+              Reforge {c.itemName} ({c.pcName})
+            </span>
+            <span style={S.restChoiceDesc}>
+              Reroll within {c.rarity} · {c.emberCost} Emberstone
+              {c.poolSize === 0 ? ' · no alternatives' : ''}
+            </span>
+          </button>
+        ))}
+
+        {f.temper.available && (
+          <button
+            style={{ ...S.restChoice, opacity: f.temper.alreadyTempered ? 0.45 : 1 }}
+            disabled={f.temper.alreadyTempered}
+            onClick={() => execute({ type: 'forgeChoose', op: 'temper' })}
+          >
+            <span style={S.restChoiceName}>
+              {f.temper.alreadyTempered ? 'Weapons tempered' : `Temper weapons (+${f.temper.damage} damage)`}
+            </span>
+            <span style={S.restChoiceDesc}>
+              {f.temper.emberCost} Emberstone · until the next long rest
+            </span>
+          </button>
+        )}
+
+        {empty && (
+          <span style={S.restChoiceDesc}>Not enough Emberstone to work anything here yet.</span>
+        )}
+
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveForge' })}>
           Move on
         </button>
       </div>

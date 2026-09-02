@@ -14,9 +14,8 @@ import { TUNING } from '../config/tuning';
 import { DEFAULT_DUNGEON, roomTypeWeights, type DungeonConfig } from './config';
 import type { DungeonMap, RoomKind, RoomNode } from './types';
 
-/** Room kinds whose reward is large enough that two shouldn't sit back-to-back on one path.
- * Grows to include `forge` when it lands (Phase C). */
-const BIG_ROOMS: ReadonlySet<RoomKind> = new Set(['shop', 'treasure', 'event', 'god']);
+/** Room kinds whose reward is large enough that two shouldn't sit back-to-back on one path. */
+const BIG_ROOMS: ReadonlySet<RoomKind> = new Set(['shop', 'treasure', 'event', 'god', 'forge']);
 
 class Builder {
   private rng: Seed;
@@ -208,9 +207,15 @@ class Builder {
     }
     // (a') a rest immediately before the boss.
     ensure(N - 1, 'rest');
-    // (b) mid-act treasure.
+    // (b) mid-act treasure, each marked a hoard (4x gold + Emberstone).
+    const markHoard = (floor: number): void => {
+      const t = roomsOnFloor(floor).find((r) => r.kind === 'treasure');
+      if (t) t.hoard = true;
+    };
     ensure(Math.ceil(N / 3), 'treasure');
     ensure(Math.ceil((2 * N) / 3), 'treasure');
+    markHoard(Math.ceil(N / 3));
+    markHoard(Math.ceil((2 * N) / 3));
     // (b2) de-cluster natural BIG rooms before the per-third guarantees land their landmarks.
     deCluster();
     // (c) at least one event per act-third. If a floor in the range already rolled an event
@@ -278,9 +283,35 @@ class Builder {
       }
     }
 
+    // (c3) one forge per act-third for acts 2 & 3 only (docs §7 — upgrades are pointless at L1-4).
+    // Locked like the god landmark so the de-cluster pass can't demote it.
+    for (const [lo, hi] of [thirds[1], thirds[2]]) {
+      if (lo > hi) continue;
+      let hasForge = false;
+      const candidates: number[] = [];
+      for (let f = lo; f <= hi; f++) {
+        const rooms = roomsOnFloor(f);
+        if (rooms.some((r) => r.kind === 'forge')) hasForge = true;
+        if (rooms.some((r) => r.kind !== 'entrance' && r.kind !== 'boss' && !locked.has(r.id))) {
+          candidates.push(f);
+        }
+      }
+      if (hasForge) {
+        for (let f = lo; f <= hi; f++) {
+          const g = roomsOnFloor(f).find((r) => r.kind === 'forge');
+          if (g) {
+            locked.add(g.id);
+            break;
+          }
+        }
+      } else if (candidates.length > 0) {
+        const clear = candidates.filter((f) => !touchesLockedBig(f));
+        ensure(this.rng.choice(clear.length > 0 ? clear : candidates), 'forge');
+      }
+    }
+
     // (d) final de-cluster after the per-third guarantees. Only unlocked BIG rooms are demoted,
     // so guaranteed landmarks survive; a guaranteed↔guaranteed adjacency (both locked) is left.
-    // EXTENSION POINT (Phase C): a forge guarantee for acts 2 & 3; grow BIG_ROOMS to include it.
     deCluster();
   }
 }

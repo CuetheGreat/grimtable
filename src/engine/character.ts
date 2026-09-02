@@ -990,6 +990,33 @@ export class Character {
     this.inventory.splice(index, 1);
   }
 
+  /**
+   * Forge "Enhance": bump an equipped +N item one step, in place. Weapons gain +1 attack and +1
+   * damage; armor and shields gain +1 AC. The item is renamed ("+1 Longsword" -> "+2 Longsword",
+   * "+1 Weapon" -> "+2 Weapon") and stays equipped with the same `equippedAt`. Combat picks the
+   * new bonus up automatically -- `equippedBonusSum` recomputes every call.
+   *
+   * Returns the new name, or null when the item is absent / not equipped / not a "+1 "|"+2 "
+   * line / not a weapon|armor|shield.
+   */
+  upgradeEquipped(itemName: string): { newName: string } | null {
+    const item = this.inventory.find((i) => i.name === itemName && i.equipped);
+    if (!item) return null;
+    const m = /^\+([12]) (.+)$/.exec(item.name);
+    if (!m) return null;
+    const next = Number(m[1]) + 1; // 2 | 3
+    if (item.slot === 'weapon') {
+      item.attackBonus = (item.attackBonus ?? 0) + 1;
+      item.damageBonus = (item.damageBonus ?? 0) + 1;
+    } else if (item.slot === 'armor' || item.slot === 'shield') {
+      item.acBonus = (item.acBonus ?? 0) + 1;
+    } else {
+      return null;
+    }
+    item.name = `+${next} ${m[2]}`;
+    return { newName: item.name };
+  }
+
   addResource(name: string, max: number, recharge: Resource['recharge']): void {
     const existing = this.resources.find((r) => r.name === name);
     if (existing) {

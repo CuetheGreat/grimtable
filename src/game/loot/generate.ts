@@ -66,6 +66,17 @@ export function rollOneItem(
   );
 }
 
+/**
+ * Same-rarity, same-slot alternatives to `current` from the level-appropriate pool — the Forge
+ * "Reforge" candidate set. Empty when nothing else qualifies (e.g. the uncommon shield line has
+ * only "+1 Shield").
+ */
+export function reforgePool(avgLevel: number, current: MagicItem): MagicItem[] {
+  return itemsForLevel(avgLevel).filter(
+    (i) => i.rarity === current.rarity && i.slot === current.slot && i.name !== current.name,
+  );
+}
+
 export interface ShopEntry {
   item: MagicItem;
   price: number;

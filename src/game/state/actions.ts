@@ -12,6 +12,7 @@ export type GamePhase =
   | 'event'
   | 'god'
   | 'shrine'
+  | 'forge'
   | 'game_over'
   | 'victory';
 
@@ -33,7 +34,9 @@ export type GameAction =
   | { type: 'godPetition' } // spend Favor for a random lesser Blessing
   | { type: 'leaveGod' }
   | { type: 'shrineChoose'; choice: 'mend' | 'offering'; pay?: 'hp' | 'gold' }
-  | { type: 'leaveShrine' };
+  | { type: 'leaveShrine' }
+  | { type: 'forgeChoose'; op: 'enhance' | 'reforge' | 'temper'; pcName?: string; itemName?: string }
+  | { type: 'leaveForge' };
 
 export interface ActionResult {
   ok: boolean;

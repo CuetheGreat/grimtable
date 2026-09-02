@@ -73,6 +73,12 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M16 2v5M16 25v5M2 16h5M25 16h5M6 6l3.5 3.5M22.5 22.5 26 26M26 6l-3.5 3.5M9.5 22.5 6 26" />
     </>
   ),
+  forge: (
+    <>
+      <path d="M4 16h13l5-4 6 1-1 4a6 6 0 0 1-6 4H8a4 4 0 0 1-4-4z" />
+      <path d="M11 21v6h10v-6M20 5l7 8" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -114,6 +120,7 @@ export function roomAccent(kind: RoomKind): string {
     case 'treasure':
     case 'shop':
     case 'god':
+    case 'forge':
       return 'var(--brass-lit)';
     case 'shrine':
       return 'var(--verd-lit)';

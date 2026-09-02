@@ -152,6 +152,11 @@ async function playFullRun(seed: string): Promise<void> {
       await gsm.execute(choose ?? { type: 'leaveGod' });
     } else if (snap.phase === 'shrine') {
       await gsm.execute({ type: 'shrineChoose', choice: 'mend' });
+    } else if (snap.phase === 'forge') {
+      // Spend whatever the forge offers, then move on.
+      const acts = gsm.availableActions();
+      const op = acts.find((a) => a.type === 'forgeChoose');
+      await gsm.execute(op ?? { type: 'leaveForge' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

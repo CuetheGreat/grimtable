@@ -143,7 +143,7 @@ describe('generateDungeon — pacing guarantees', () => {
     }
   });
 
-  test('every act-third has at least one event room and one god room', () => {
+  test('every act-third has an event + a god room; acts 2-3 also get a forge', () => {
     const thirds: Array<[number, number]> = [
       [2, Math.ceil(N / 3)],
       [Math.ceil(N / 3) + 1, Math.ceil((2 * N) / 3)],
@@ -151,12 +151,33 @@ describe('generateDungeon — pacing guarantees', () => {
     ];
     for (const seed of SEEDS) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
-      for (const [lo, hi] of thirds) {
+      thirds.forEach(([lo, hi], t) => {
         const kinds: string[] = [];
         for (let f = lo; f <= hi; f++) kinds.push(...kindsOn(map, f));
         expect(kinds).toContain('event');
         expect(kinds).toContain('god');
+        if (t >= 1) expect(kinds).toContain('forge'); // acts 2 & 3 only
+      });
+      // No forge in the act-1 (progress < 0.3) band.
+      const act1Kinds: string[] = [];
+      for (let f = 2; f <= Math.floor(N * 0.3); f++) act1Kinds.push(...kindsOn(map, f));
+      expect(act1Kinds).not.toContain('forge');
+      // Both mid-act treasure rooms are hoards.
+      for (const f of [Math.ceil(N / 3), Math.ceil((2 * N) / 3)]) {
+        const t = map.floors[f - 1].roomIds.map((id) => map.rooms[id]).find((r) => r.kind === 'treasure');
+        expect(t?.hoard).toBe(true);
       }
+    }
+  });
+
+  test('generation stays connected and deterministic (kind + hoard) with the forge guarantee', () => {
+    for (const seed of SEEDS) {
+      const a = generateDungeon(seed, DEFAULT_DUNGEON);
+      const b = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(validateConnectivity(a)).toEqual([]);
+      const shape = (m: typeof a) =>
+        Object.keys(m.rooms).map((id) => `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}`);
+      expect(shape(a)).toEqual(shape(b));
     }
   });
 
@@ -164,7 +185,7 @@ describe('generateDungeon — pacing guarantees', () => {
     // The debt bag keeps combat dominant; guarantees add a handful of reward rooms per third.
     // Two guaranteed landmarks can land one hop apart on some seeds (both locked → the
     // de-cluster pass leaves them) — that is acceptable, so adjacency itself isn't asserted.
-    const BIG = new Set(['shop', 'treasure', 'event', 'god']);
+    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge']);
     for (const seed of SEEDS) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
       const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);

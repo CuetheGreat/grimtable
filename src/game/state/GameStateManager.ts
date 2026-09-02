@@ -17,8 +17,11 @@ import {
   rollTreasure,
   awardItem,
   crafterDiscount,
+  reforgePool,
   type ShopEntry,
 } from '../loot/generate';
+import { MAGIC_ITEMS, type Rarity } from '../loot/magicItems';
+import type { Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
 import {
   actOf,
@@ -85,6 +88,10 @@ export interface RunSnapshot {
   blessings: BlessingView[];
   /** Curse names currently afflicting the party. */
   curses: string[];
+  /** Run-scoped Emberstone currency (Forge Rooms). */
+  emberstone: number;
+  /** The active forge's menu (null unless `phase === 'forge'`). */
+  forge: ForgeView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -97,6 +104,35 @@ export interface ShrineView {
   offeringHpCost: number;
   offeringGoldCost: number;
   canPayGold: boolean;
+}
+
+export interface ForgeUpgradeCandidate {
+  pcName: string;
+  itemName: string;
+  slot: 'weapon' | 'armor' | 'shield';
+  currentPlus: 1 | 2;
+  nextPlus: 2 | 3;
+  emberCost: number;
+  goldCost: number;
+  canAfford: boolean;
+}
+
+export interface ForgeReforgeCandidate {
+  pcName: string;
+  itemName: string;
+  rarity: Rarity;
+  equipped: boolean;
+  emberCost: number;
+  poolSize: number;
+  canAfford: boolean;
+}
+
+export interface ForgeView {
+  emberstone: number;
+  gold: number;
+  enhance: ForgeUpgradeCandidate[];
+  reforge: ForgeReforgeCandidate[];
+  temper: { available: boolean; alreadyTempered: boolean; emberCost: number; damage: number };
 }
 
 const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
@@ -137,6 +173,12 @@ export class GameStateManager {
   private curseIds: string[] = [];
   private mods: RunModifiers = defaultRunModifiers();
 
+  /** Forge Rooms & Emberstone. `tempered` tells `doLongRest` to strip the synthetic trait;
+   * `forgeOps` seeds Reforge rolls so they stay deterministic across a mid-forge save. */
+  private emberstone = 0;
+  private tempered = false;
+  private forgeOps = 0;
+
   /** Hybrid leveling: extra levels earned from banked XP, on top of the per-floor milestone. */
   private bonusLevels = 0;
   /** Raw encounter/event XP accumulated toward the next bonus level. */
@@ -171,6 +213,8 @@ export class GameStateManager {
           : null,
       god: this.phase === 'god' && this.pendingGod ? this.godViewOf(this.pendingGod) : null,
       shrine: this.phase === 'shrine' ? this.shrineView() : null,
+      emberstone: this.emberstone,
+      forge: this.phase === 'forge' ? this.forgeView() : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -228,6 +272,64 @@ export class GameStateManager {
   private curseName(curseId: string): string {
     const godId = curseId.replace(/^curse:/, '') as GodId;
     return `Curse: ${godById(godId).name}'s Displeasure`;
+  }
+
+  /** ✦ regex for an enhanceable "+1 …" / "+2 …" line. */
+  private static readonly PLUS_RE = /^\+([12]) /;
+
+  private forgeView(): ForgeView {
+    const enhance: ForgeUpgradeCandidate[] = [];
+    const reforge: ForgeReforgeCandidate[] = [];
+    for (const m of this.party.members) {
+      for (const it of m.inventory) {
+        const plusM = GameStateManager.PLUS_RE.exec(it.name);
+        if (
+          it.equipped &&
+          plusM &&
+          (it.slot === 'weapon' || it.slot === 'armor' || it.slot === 'shield')
+        ) {
+          const currentPlus = Number(plusM[1]) as 1 | 2;
+          const nextPlus = (currentPlus + 1) as 2 | 3;
+          const emberCost = TUNING.FORGE.ENHANCE_EMBER[nextPlus];
+          const goldCost = TUNING.FORGE.ENHANCE_GOLD[nextPlus];
+          enhance.push({
+            pcName: m.name,
+            itemName: it.name,
+            slot: it.slot,
+            currentPlus,
+            nextPlus,
+            emberCost,
+            goldCost,
+            canAfford: this.emberstone >= emberCost && this.party.gold >= goldCost,
+          });
+        }
+        const cat = MAGIC_ITEMS.find((mi) => mi.name === it.name);
+        if (cat && cat.slot) {
+          const poolSize = reforgePool(this.avgLevel(), cat).length;
+          reforge.push({
+            pcName: m.name,
+            itemName: it.name,
+            rarity: cat.rarity,
+            equipped: it.equipped,
+            emberCost: TUNING.FORGE.REFORGE_EMBER,
+            poolSize,
+            canAfford: this.emberstone >= TUNING.FORGE.REFORGE_EMBER && poolSize > 0,
+          });
+        }
+      }
+    }
+    return {
+      emberstone: this.emberstone,
+      gold: this.party.gold,
+      enhance,
+      reforge,
+      temper: {
+        available: this.emberstone >= TUNING.FORGE.TEMPER_EMBER,
+        alreadyTempered: this.tempered,
+        emberCost: TUNING.FORGE.TEMPER_EMBER,
+        damage: TUNING.FORGE.TEMPER_DAMAGE,
+      },
+    };
   }
 
   /** The shared party level — all PCs advance together. */
@@ -379,6 +481,33 @@ export class GameStateManager {
         acts.push({ type: 'leaveShrine' });
         return acts;
       }
+      case 'forge': {
+        const v = this.forgeView();
+        const acts: GameAction[] = [];
+        for (const c of v.enhance) {
+          if (c.canAfford)
+            acts.push({
+              type: 'forgeChoose',
+              op: 'enhance',
+              pcName: c.pcName,
+              itemName: c.itemName,
+            });
+        }
+        for (const c of v.reforge) {
+          if (c.canAfford)
+            acts.push({
+              type: 'forgeChoose',
+              op: 'reforge',
+              pcName: c.pcName,
+              itemName: c.itemName,
+            });
+        }
+        if (v.temper.available && !v.temper.alreadyTempered) {
+          acts.push({ type: 'forgeChoose', op: 'temper' });
+        }
+        acts.push({ type: 'leaveForge' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -426,6 +555,11 @@ export class GameStateManager {
       case 'leaveShrine':
         this.phase = 'exploration';
         return { ok: true, notes: ['You move on.'] };
+      case 'forgeChoose':
+        return this.forgeChoose(action);
+      case 'leaveForge':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You bank the forge-fire and move on.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -504,6 +638,7 @@ export class GameStateManager {
       next.hydrated = true;
       const haul = rollTreasure(`${this.seed}:${roomId}`, this.avgLevel(), {
         rarityStep: this.mods.treasureRarityStep,
+        hoard: next.hoard,
       });
       const gold = Math.round(haul.gold * this.mods.goldMult);
       this.party.addGold(gold);
@@ -511,6 +646,10 @@ export class GameStateManager {
       for (const item of haul.items) {
         const { recipient, equipped } = awardItem(this.party, item);
         notes.push(`${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`);
+      }
+      if (next.hoard) {
+        this.emberstone += TUNING.FORGE.EMBER_PER_HOARD;
+        notes.push(`A hoard — +${TUNING.FORGE.EMBER_PER_HOARD} Emberstone.`);
       }
     } else if (next.kind === 'shop') {
       next.hydrated = true;
@@ -528,6 +667,11 @@ export class GameStateManager {
       next.hydrated = true;
       this.phase = 'shrine';
       notes.push('An old shrine. Mend the party, or make an Offering for Favor.');
+    } else if (next.kind === 'forge') {
+      next.hydrated = true;
+      this.phase = 'forge';
+      this.forgeOps = 0;
+      notes.push('A working forge. Spend Emberstone to Enhance, Reforge, or Temper your gear.');
     } else if (next.kind === 'god') {
       next.hydrated = true;
       const seed = `${this.seed}:${roomId}:god`;
@@ -575,7 +719,7 @@ export class GameStateManager {
       this.pendingEventId = null;
       return { ok: false, error: 'unknown event' };
     }
-    const { notes, xp } = resolveEventOption(
+    const { notes, xp, emberstone } = resolveEventOption(
       this.party,
       ev,
       index,
@@ -584,6 +728,7 @@ export class GameStateManager {
     );
     this.phase = 'exploration';
     this.pendingEventId = null;
+    if (emberstone) this.emberstone += emberstone; // note text produced by resolveEventOption
     const levelNotes = xp > 0 ? await this.bankXp(xp) : [];
     if (xp > 0) notes.push(`+${xp} XP.`);
     return { ok: true, notes: [...notes, ...levelNotes] };
@@ -701,6 +846,86 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
+  /* -- Forge Rooms & Emberstone -- */
+
+  private forgeChoose(a: Extract<GameAction, { type: 'forgeChoose' }>): ActionResult {
+    if (this.phase !== 'forge') return { ok: false, error: 'not at a forge' };
+    if (a.op === 'temper') return this.forgeTemper();
+    const member = this.party.members.find((m) => m.name === a.pcName);
+    if (!member || !a.itemName) return { ok: false, error: 'no such item' };
+    return a.op === 'enhance'
+      ? this.forgeEnhance(member, a.itemName)
+      : this.forgeReforge(member, a.itemName);
+  }
+
+  private forgeEnhance(member: Character, itemName: string): ActionResult {
+    const item = member.inventory.find((i) => i.name === itemName && i.equipped);
+    const m = item && GameStateManager.PLUS_RE.exec(item.name);
+    if (!item || !m) return { ok: false, error: 'not an enhanceable item' };
+    const next = (Number(m[1]) + 1) as 2 | 3;
+    const emberCost = TUNING.FORGE.ENHANCE_EMBER[next];
+    const goldCost = TUNING.FORGE.ENHANCE_GOLD[next];
+    if (this.emberstone < emberCost) return { ok: false, error: 'not enough Emberstone' };
+    if (this.party.gold < goldCost) return { ok: false, error: 'not enough gold' };
+    const res = member.upgradeEquipped(itemName);
+    if (!res) return { ok: false, error: 'cannot enhance that' };
+    this.emberstone -= emberCost;
+    this.party.spendGold(goldCost);
+    this.forgeOps += 1;
+    return {
+      ok: true,
+      notes: [`${itemName} → ${res.newName}. (−${emberCost} Emberstone, −${goldCost} gp)`],
+    };
+  }
+
+  private forgeReforge(member: Character, itemName: string): ActionResult {
+    const cost = TUNING.FORGE.REFORGE_EMBER;
+    if (this.emberstone < cost) return { ok: false, error: 'not enough Emberstone' };
+    const item = member.inventory.find((i) => i.name === itemName);
+    if (!item) return { ok: false, error: 'no such item' };
+    const cur = MAGIC_ITEMS.find((mi) => mi.name === item.name);
+    if (!cur || !cur.slot) return { ok: false, error: 'that item cannot be reforged' };
+    const pool = reforgePool(this.avgLevel(), cur);
+    if (pool.length === 0) return { ok: false, error: 'nothing to reforge into' };
+    const pick = new Seed(
+      `${this.seed}:${this.currentRoomId}:forge:reforge:${this.forgeOps}`,
+    ).choice(pool);
+    const wasEquipped = item.equipped;
+    member.removeItem(item.name);
+    member.addItem({
+      name: pick.name,
+      slot: pick.slot,
+      equipped: wasEquipped,
+      ...(pick.bonus ?? {}),
+    });
+    this.emberstone -= cost;
+    this.forgeOps += 1;
+    return {
+      ok: true,
+      notes: [`Reforged ${cur.name} → ${pick.name} (${pick.rarity}). (−${cost} Emberstone)`],
+    };
+  }
+
+  private forgeTemper(): ActionResult {
+    const cost = TUNING.FORGE.TEMPER_EMBER;
+    if (this.tempered) return { ok: false, error: 'weapons are already tempered' };
+    if (this.emberstone < cost) return { ok: false, error: 'not enough Emberstone' };
+    for (const m of this.party.members) {
+      if (m.isDead()) continue;
+      if (m.traits.some((t) => t.name === 'Tempered')) m.removeTrait('Tempered');
+      m.addTrait({ name: 'Tempered', source: 'feat', damageBonus: TUNING.FORGE.TEMPER_DAMAGE });
+    }
+    this.emberstone -= cost;
+    this.tempered = true;
+    this.forgeOps += 1;
+    return {
+      ok: true,
+      notes: [
+        `The party's weapons are tempered (+${TUNING.FORGE.TEMPER_DAMAGE} damage until the next long rest). (−${cost} Emberstone)`,
+      ],
+    };
+  }
+
   private avgLevel(): number {
     return Math.round(
       this.party.members.reduce((a, m) => a + (m.level ?? 1), 0) / this.party.members.length,
@@ -761,6 +986,16 @@ export class GameStateManager {
 
     const levelNotes = await this.bankXp(rawXp);
 
+    // Emberstone faucet: elites and the boss drop it (a wipe grants nothing — handled above).
+    const rk = this.currentRoom().kind;
+    if (rk === 'elite') {
+      this.emberstone += TUNING.FORGE.EMBER_PER_ELITE;
+      levelNotes.push(`+${TUNING.FORGE.EMBER_PER_ELITE} Emberstone.`);
+    } else if (rk === 'boss') {
+      this.emberstone += TUNING.FORGE.EMBER_PER_BOSS;
+      levelNotes.push(`+${TUNING.FORGE.EMBER_PER_BOSS} Emberstone.`);
+    }
+
     this.currentRoom().state = 'cleared';
     if (this.currentRoomId === this.map.bossId) {
       this.phase = 'victory';
@@ -815,6 +1050,12 @@ export class GameStateManager {
 
   private doLongRest(): ActionResult {
     if (this.phase !== 'rest') return { ok: false, error: 'no safe place to long rest' };
+    if (this.tempered) {
+      for (const m of this.party.members) {
+        if (m.traits.some((t) => t.name === 'Tempered')) m.removeTrait('Tempered');
+      }
+      this.tempered = false;
+    }
     this.party.longRestAll();
     this.phase = 'exploration';
     return { ok: true, notes: ['The party takes a long rest. HP, slots, and resources restored.'] };
@@ -854,7 +1095,8 @@ export class GameStateManager {
       this.phase === 'rest' ||
       this.phase === 'shop' ||
       this.phase === 'event' ||
-      this.phase === 'shrine'
+      this.phase === 'shrine' ||
+      this.phase === 'forge'
     );
   }
 
@@ -877,6 +1119,9 @@ export class GameStateManager {
         favor: this.favor,
         blessingIds: this.blessingIds,
         curseIds: this.curseIds,
+        emberstone: this.emberstone,
+        tempered: this.tempered,
+        forgeOps: this.forgeOps,
       },
     };
   }
@@ -896,8 +1141,11 @@ export class GameStateManager {
     gsm.favor = save.run.favor ?? 0;
     gsm.blessingIds = save.run.blessingIds ?? [];
     gsm.curseIds = save.run.curseIds ?? [];
-    // Blessing/curse traits ride along on Party.fromJSON; replay `apply` to rebuild `mods`
-    // (idempotent — trait writes remove-then-add, so nothing doubles).
+    gsm.emberstone = save.run.emberstone ?? 0;
+    gsm.tempered = save.run.tempered ?? false;
+    gsm.forgeOps = save.run.forgeOps ?? 0;
+    // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
+    // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
     return gsm;
   }
@@ -922,6 +1170,9 @@ export interface RunSave {
     favor?: number;
     blessingIds?: string[];
     curseIds?: string[];
+    emberstone?: number;
+    tempered?: boolean;
+    forgeOps?: number;
   };
 }
 
