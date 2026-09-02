@@ -76,8 +76,6 @@ interface DraftPC {
 interface DraftContext {
   skillCount: number;
   skillOptions: string[];
-  classLetters: string[];
-  backgroundLetters: string[];
   eligibleAbilities: Ability[];
   /** Skills the background grants outright -- not choosable, shown as already-yours. */
   backgroundSkills: string[];
@@ -90,6 +88,10 @@ interface DraftContext {
   /** Embedded species skill choice (Keen Senses / Skillful). */
   speciesSkillName?: string;
   speciesSkillOptions: string[];
+  /** Class starting-equipment options: letter -> full contents. */
+  classEquip: Record<string, string>;
+  /** Background starting-equipment options: letter -> full contents. */
+  backgroundEquip: Record<string, string>;
   /** The background's origin feat. */
   originFeatName: string;
   originFeatDesc: string;
@@ -98,6 +100,89 @@ interface DraftContext {
   originSkillOptions: string[];
   /** Origin feats a Human's Versatile trait may pick, or [] if the species has no such trait. */
   versatileFeatOptions: string[];
+}
+
+/** Resolves the SRD-derived choice context for one PC's class/species/background. Pure. */
+async function resolveContext(
+  d: Pick<DraftPC, 'className' | 'species' | 'background'>,
+): Promise<DraftContext> {
+  const [classData, background, species] = await Promise.all([
+    srdFinders.findClass(d.className) as Promise<Open5eClass>,
+    srdFinders.findBackground(d.background) as Promise<Open5eBackground>,
+    srdFinders.findSpecies(d.species) as Promise<Open5eSpecies>,
+  ]);
+  const traits = parseCoreTraitsTable(
+    classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE')?.desc ?? '',
+  );
+  const skill = parseSkillChoice(traits['Skill Proficiencies']);
+  const backgroundSkills = (firstBenefitDesc(background, 'skill_proficiency') ?? '')
+    .split(/\s*(?:,|\band\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const classSkillOptions =
+    skill.options.filter((o) => !backgroundSkills.includes(o)).length >= skill.count
+      ? skill.options.filter((o) => !backgroundSkills.includes(o))
+      : skill.options;
+  const classEquip = parseEquipmentChoice(traits['Starting Equipment']);
+  const backgroundEquip = parseEquipmentChoice(firstBenefitDesc(background, 'equipment') ?? '');
+  const eligible = (firstBenefitDesc(background, 'ability_score') ?? '')
+    .split(',')
+    .map((n) => abilityKeyFromName(n));
+
+  // Species traits, minus structural Size/Speed rows. A Lineage/Legacy trait's body is the whole
+  // markdown table -- keep only its intro sentence; the picker below presents the actual choice.
+  const speciesTraits = species.traits
+    .filter((t) => t.type !== 'SIZE' && t.type !== 'SPEED')
+    .map((t) => ({
+      name: t.name,
+      desc: parseLineageTable(t.desc).length > 0 ? t.desc.split(/\n\s*\n/)[0].trim() : t.desc,
+    }));
+
+  const lin = lineageTrait(species);
+  const lineageRows = lin ? parseLineageTable(lin.desc) : [];
+  const lineageAbilityChoices: Ability[] =
+    lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc) ? ['int', 'wis', 'cha'] : [];
+
+  const skillTrait = species.traits.find(
+    (t) => /proficiency in .*skill/i.test(t.desc) && !parseLineageTable(t.desc).length,
+  );
+  const speciesSkillOptions = skillTrait ? skillChoiceOptions(skillTrait.desc) : [];
+
+  const hasVersatile = species.traits.some((t) => /gain an Origin feat/i.test(t.desc));
+  const versatileFeatOptions = hasVersatile ? [...ORIGIN_FEATS] : [];
+
+  const featBenefit = background.benefits.find((b) => b.type === 'feat');
+  const featRaw = featBenefit?.desc ?? '';
+  const featName = featRaw.replace(/\s*\(.*\)\s*$/, '').trim();
+  let originFeatDesc = featRaw;
+  if (featName) {
+    try {
+      const feat = (await srdFinders.findFeat(featName)) as Open5eFeat;
+      originFeatDesc = feat.benefits.map((b) => b.desc).join(' ');
+    } catch {
+      /* keep the raw benefit text */
+    }
+  }
+
+  return {
+    skillCount: skill.count,
+    skillOptions: classSkillOptions,
+    classEquip,
+    backgroundEquip,
+    eligibleAbilities: eligible,
+    backgroundSkills,
+    speciesTraits,
+    lineageName: lin?.name,
+    lineageOptions: lineageRows.map((r) => r.name),
+    lineageAbilityChoices,
+    speciesSkillName: skillTrait?.name,
+    speciesSkillOptions,
+    originFeatName: featRaw || '—',
+    originFeatDesc,
+    originSkillCount: featName === 'Skilled' ? 3 : 0,
+    originSkillOptions: [...SKILL_NAMES],
+    versatileFeatOptions,
+  };
 }
 
 const DEFAULT_PARTY: Array<Pick<DraftPC, 'name' | 'className' | 'species' | 'background'>> = [
@@ -153,120 +238,64 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
   const patch = (i: number, p: Partial<DraftPC>) =>
     setDrafts((d) => d.map((pc, idx) => (idx === i ? { ...pc, ...p } : pc)));
 
-  // Resolve the class + background + species records for the active PC and derive its context.
   const draft = drafts[active];
+
+  // Pre-resolve every PC's context on mount so the rail and the Descend gate can show real
+  // readiness before the player has visited each tab.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const [classData, background, species] = await Promise.all([
-          srdFinders.findClass(draft.className) as Promise<Open5eClass>,
-          srdFinders.findBackground(draft.background) as Promise<Open5eBackground>,
-          srdFinders.findSpecies(draft.species) as Promise<Open5eSpecies>,
-        ]);
-        const traits = parseCoreTraitsTable(
-          classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE')?.desc ?? '',
-        );
-        const skill = parseSkillChoice(traits['Skill Proficiencies']);
-        // Skills the background hands over for free -- e.g. Soldier: "Athletics and Intimidation".
-        const backgroundSkills = (firstBenefitDesc(background, 'skill_proficiency') ?? '')
-          .split(/\s*(?:,|\band\b)\s*/i)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        // Don't offer a class skill the background already grants (RAW: you'd pick another) --
-        // but only if enough options remain to cover the required count.
-        const classSkillOptions =
-          skill.options.filter((o) => !backgroundSkills.includes(o)).length >= skill.count
-            ? skill.options.filter((o) => !backgroundSkills.includes(o))
-            : skill.options;
-        const classLetters = Object.keys(parseEquipmentChoice(traits['Starting Equipment']));
-        const eqDesc = firstBenefitDesc(background, 'equipment') ?? '';
-        const backgroundLetters = Object.keys(parseEquipmentChoice(eqDesc));
-        const eligible = (firstBenefitDesc(background, 'ability_score') ?? '')
-          .split(',')
-          .map((n) => abilityKeyFromName(n));
-
-        // Species traits (drop the structural Size/Speed rows).
-        const speciesTraits = species.traits
-          .filter((t) => t.type !== 'SIZE' && t.type !== 'SPEED')
-          .map((t) => ({ name: t.name, desc: t.desc }));
-
-        // Lineage / Legacy pick, if the species has one.
-        const lin = lineageTrait(species);
-        const lineageRows = lin ? parseLineageTable(lin.desc) : [];
-        const lineageAbilityChoices: Ability[] =
-          lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc) ? ['int', 'wis', 'cha'] : [];
-
-        // Embedded species skill choice (Keen Senses / Skillful).
-        const skillTrait = species.traits.find(
-          (t) => /proficiency in .*skill/i.test(t.desc) && !parseLineageTable(t.desc).length,
-        );
-        const speciesSkillOptions = skillTrait ? skillChoiceOptions(skillTrait.desc) : [];
-
-        // Human Versatile: a second Origin feat of choice.
-        const hasVersatile = species.traits.some((t) => /gain an Origin feat/i.test(t.desc));
-        const versatileFeatOptions = hasVersatile ? [...ORIGIN_FEATS] : [];
-
-        // Origin feat granted by the background.
-        const featBenefit = background.benefits.find((b) => b.type === 'feat');
-        const featRaw = featBenefit?.desc ?? '';
-        const featName = featRaw.replace(/\s*\(.*\)\s*$/, '').trim();
-        let originFeatDesc = featRaw;
-        if (featName) {
-          try {
-            const feat = (await srdFinders.findFeat(featName)) as Open5eFeat;
-            originFeatDesc = feat.benefits.map((b) => b.desc).join(' ');
-          } catch {
-            /* keep the raw benefit text */
-          }
-        }
-        const originSkillCount = featName === 'Skilled' ? 3 : 0;
-
-        if (cancelled) return;
-
-        // Seed a valid default ability boost when this PC has none yet, or when a background
-        // change left its boost pointing at abilities the new background doesn't allow. Left
-        // untouched on a plain tab revisit, so a chosen split survives navigating away.
-        const cur = drafts[active].asi;
-        const curValid =
-          Object.keys(cur).length > 0 &&
-          (Object.keys(cur) as Ability[]).every((a) => eligible.includes(a)) &&
-          Object.values(cur).reduce((s, n) => s + (n ?? 0), 0) === 3;
-        if (!curValid && eligible.length >= 2) {
-          patch(active, { asi: { [eligible[0]]: 2, [eligible[1]]: 1 } });
-        }
-
-        setContexts((c) => ({
-          ...c,
-          [active]: {
-            skillCount: skill.count,
-            skillOptions: classSkillOptions,
-            classLetters,
-            backgroundLetters,
-            eligibleAbilities: eligible,
-            backgroundSkills,
-            speciesTraits,
-            lineageName: lin?.name,
-            lineageOptions: lineageRows.map((r) => r.name),
-            lineageAbilityChoices,
-            speciesSkillName: skillTrait?.name,
-            speciesSkillOptions,
-            originFeatName: featRaw || '—',
-            originFeatDesc,
-            originSkillCount,
-            originSkillOptions: [...SKILL_NAMES],
-            versatileFeatOptions,
-          },
-        }));
-      } catch {
-        /* leave the context unset; the step will show a spinner */
-      }
-    })();
+    Promise.all(
+      drafts.map((d) =>
+        resolveContext(d)
+          .then((c) => c)
+          .catch(() => null),
+      ),
+    ).then((resolved) => {
+      if (cancelled) return;
+      setContexts((prev) => {
+        const next = { ...prev };
+        resolved.forEach((c, i) => {
+          if (c && !next[i]) next[i] = c;
+        });
+        return next;
+      });
+    });
     return () => {
       cancelled = true;
     };
-    // `drafts` is read only to decide whether to seed a default ability boost; re-running on
-    // every draft edit would be wrong. The seed patch itself uses a functional update.
+    // Mount-only: later edits refresh the active PC's context through the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-resolve the active PC's context when its class/species/background changes, and seed a
+  // default ability boost if the current one is empty or now-ineligible.
+  useEffect(() => {
+    let cancelled = false;
+    resolveContext(draft)
+      .then((resolved) => {
+        if (cancelled) return;
+        const cur = drafts[active].asi;
+        const curValid =
+          Object.keys(cur).length > 0 &&
+          (Object.keys(cur) as Ability[]).every((a) => resolved.eligibleAbilities.includes(a)) &&
+          Object.values(cur).reduce((s, n) => s + (n ?? 0), 0) === 3;
+        if (!curValid && resolved.eligibleAbilities.length >= 2) {
+          patch(active, {
+            asi: {
+              [resolved.eligibleAbilities[0]]: 2,
+              [resolved.eligibleAbilities[1]]: 1,
+            },
+          });
+        }
+        setContexts((c) => ({ ...c, [active]: resolved }));
+      })
+      .catch(() => {
+        /* leave the context unset; the step shows a spinner */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `drafts` is read only to seed the ability boost; re-running on every edit would be wrong.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, draft.className, draft.background, draft.species]);
 
@@ -404,6 +433,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
           Assemble your party
         </span>
         <span style={S.readyPill}>
+          <span style={{ color: 'var(--ash)' }}>seed {runSeed} · </span>
           {drafts.filter((pc, i) => pcValid(pc, contexts[i], i)).length}/4 ready
         </span>
       </header>
@@ -718,13 +748,13 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
                   <div style={S.row3}>
                     <LetterPick
                       label="Class equipment"
-                      letters={ctx.classLetters}
+                      options={ctx.classEquip}
                       value={draft.classEquipmentChoice}
                       onChange={(v) => patch(active, { classEquipmentChoice: v })}
                     />
                     <LetterPick
                       label="Background equipment"
-                      letters={ctx.backgroundLetters}
+                      options={ctx.backgroundEquip}
                       value={draft.backgroundEquipmentChoice}
                       onChange={(v) => patch(active, { backgroundEquipmentChoice: v })}
                     />
@@ -831,15 +861,17 @@ function Select({
 
 function LetterPick({
   label,
-  letters,
+  options,
   value,
   onChange,
 }: {
   label: string;
-  letters: string[];
+  /** letter -> the option's full contents, shown as a preview under the buttons. */
+  options: Record<string, string>;
   value: string;
   onChange: (v: string) => void;
 }) {
+  const letters = Object.keys(options);
   return (
     <div style={S.field}>
       <span style={S.label}>{label}</span>
@@ -854,6 +886,9 @@ function LetterPick({
           </button>
         ))}
       </div>
+      {options[value] && (
+        <span style={{ ...S.dim, fontSize: '0.76rem', lineHeight: 1.4 }}>{options[value]}</span>
+      )}
     </div>
   );
 }
