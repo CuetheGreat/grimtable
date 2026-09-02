@@ -57,6 +57,9 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 - Magic Initiate / lineage free-casts — modelled as generic slots for a
   non-caster rather than a once/long-rest special (casters use existing slots).
 
+The forward-looking backlog for these — grouped by the engine subsystem each
+needs — lives in `deferredMechanics.md`.
+
 Run saves made before species traits / origin feats existed are retrofitted on
 resume by `enrichPartyTraits` (`continueRun` → `createParty.ts`), reconstructing
 a minimal choice from the stored `race` / `background`. Lineage, Versatile and
