@@ -52,8 +52,8 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
   feat name recorded, no effect yet.
 - Magic Initiate / lineage free-casts — modelled as generic slots for a
   non-caster rather than a once/long-rest special (casters use existing slots).
-- Run saves created before species traits / origin feats existed are **not**
-  retrofitted on resume — the save migration chain is sync and can't run the
-  async SRD lookups these need. Such a party plays slightly weaker (no trait
-  advantages / resistances / feat HP) until the run ends; it does not crash,
-  since every new field is optional. A fresh run gets everything.
+
+Run saves made before species traits / origin feats existed are retrofitted on
+resume by `enrichPartyTraits` (`continueRun` → `createParty.ts`), reconstructing
+a minimal choice from the stored `race` / `background`. Lineage, Versatile and
+skill sub-picks are lost (no default), so those parts stay unfilled.

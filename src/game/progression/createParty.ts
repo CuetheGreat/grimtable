@@ -98,6 +98,25 @@ export async function hydrateMember(
   return c;
 }
 
+/**
+ * Retrofits species traits + the background origin feat onto a party restored from a save made
+ * before those systems existed. Reconstructs a minimal choice from the stored `race` /
+ * `background` (no lineage / Versatile / skill sub-picks survive a save). Idempotent — skips any
+ * member that already carries a `source: 'species'` trait.
+ */
+export async function enrichPartyTraits(party: Party, srd: SrdFinders): Promise<void> {
+  for (const c of party.members) {
+    if (!c.race || c.traits.some((t) => t.source === 'species')) continue;
+    const choice = {
+      species: c.race,
+      class: c.characterClass ?? '',
+      background: c.background ?? '',
+    } as PartyMemberChoice;
+    await applySpeciesTraits(c, choice, srd);
+    if (c.background) await applyOriginFeat(c, choice, srd);
+  }
+}
+
 /** Builds a full Party from parallel arrays of choices and their rolled scores. */
 export async function createParty(
   choices: PartyMemberChoice[],

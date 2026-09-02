@@ -98,8 +98,8 @@ const CHOICES: PartyMemberChoice[] = [
 async function startedRun(seed = 'save', full = false): Promise<GameStateManager> {
   initializeRNG(seed);
   wireDiceToSeededRng();
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   const party = await createParty(CHOICES, scores, srdFinders, { gold: 40 });
   const map = generateDungeon(seed, full ? DEFAULT_DUNGEON : SLICE_DUNGEON);
@@ -152,6 +152,32 @@ describe('saveSystem', () => {
     expect(restored!.party.members.every((m) => m.hp === m.maxHP)).toBe(true);
   });
 
+  test('enrichPartyTraits retrofits species traits onto a pre-trait save', async () => {
+    const { enrichPartyTraits } = await import('../../src/game/progression/createParty');
+    const gsm = await startedRun('enrich');
+    // Simulate an old save: strip species traits + origin feats from every member.
+    for (const m of gsm.party.members) {
+      m.traits = m.traits.filter((t) => t.source !== 'species');
+      m.feats = [];
+    }
+    expect(gsm.party.members.every((m) => !m.traits.some((t) => t.source === 'species'))).toBe(
+      true,
+    );
+
+    await enrichPartyTraits(gsm.party, srdFinders);
+
+    const dwarf = gsm.party.members.find((m) => m.race === 'Dwarf')!;
+    expect(dwarf.traits.some((t) => t.name === 'Dwarven Resilience')).toBe(true);
+    expect(dwarf.resistsDamageType('poison')).toBe(true);
+    // The Soldier background feat is back too.
+    expect(dwarf.feats).toContain('Savage Attacker');
+
+    // Idempotent — a second pass changes nothing.
+    const before = dwarf.traits.length;
+    await enrichPartyTraits(gsm.party, srdFinders);
+    expect(dwarf.traits.length).toBe(before);
+  });
+
   test('does not save mid-combat', async () => {
     // Full dungeon: BFS from the entrance to the nearest combat room, walk there, stop in combat.
     const gsm = await startedRun('sc-full', true);
@@ -170,7 +196,9 @@ describe('saveSystem', () => {
       // eslint-disable-next-line no-await-in-loop
       while (['rest', 'shop'].includes(gsm.snapshot().phase)) {
         // eslint-disable-next-line no-await-in-loop
-        await gsm.execute(gsm.snapshot().phase === 'rest' ? { type: 'leaveRest' } : { type: 'leaveShop' });
+        await gsm.execute(
+          gsm.snapshot().phase === 'rest' ? { type: 'leaveRest' } : { type: 'leaveShop' },
+        );
       }
     }
     expect(gsm.snapshot().phase).toBe('combat');

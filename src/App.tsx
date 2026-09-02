@@ -91,7 +91,9 @@ function Shell() {
                 className="gt-lift"
                 style={{ ...S.primary, ...S.resume }}
                 onClick={() => {
-                  if (continueRun()) setScreen({ name: 'run' });
+                  void continueRun().then((ok) => {
+                    if (ok) setScreen({ name: 'run' });
+                  });
                 }}
               >
                 Resume descent — floor {saveMeta.floor} · level {saveMeta.level} ·{' '}
