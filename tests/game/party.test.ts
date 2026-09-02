@@ -56,13 +56,14 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function makeParty(): Promise<Party> {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores('party-seed', i, 0, {
-      name: c.class,
-      // The real class record's saving_throws would come from SRD; the priority table is keyed
-      // by name so the empty list is only the fallback path, unused here.
-      saving_throws: [],
-    }).scores,
+  const scores = CHOICES.map(
+    (c, i) =>
+      rollAndAssignAbilityScores('party-seed', i, 0, {
+        name: c.class,
+        // The real class record's saving_throws would come from SRD; the priority table is keyed
+        // by name so the empty list is only the fallback path, unused here.
+        saving_throws: [],
+      }).scores,
   );
   return createParty(CHOICES, scores, srdFinders, { gold: 25 });
 }
@@ -100,9 +101,25 @@ describe('createParty', () => {
     await expect(createParty(CHOICES, [], srdFinders)).rejects.toThrow(/same length/);
   });
 
+  test('rejects an empty party and duplicate / blank member names', async () => {
+    await expect(createParty([], [], srdFinders)).rejects.toThrow(/at least one member/);
+
+    const two = [CHOICES[0], { ...CHOICES[1], name: CHOICES[0].name }];
+    const scores = two.map(
+      () =>
+        CHOICES[0].abilityScoreIncrease &&
+        rollAndAssignAbilityScores('x', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    );
+    await expect(createParty(two, scores, srdFinders)).rejects.toThrow(/unique/);
+
+    const blank = [{ ...CHOICES[0], name: '  ' }];
+    await expect(createParty(blank, [scores[0]], srdFinders)).rejects.toThrow(/non-empty name/);
+  });
+
   test('folds each PC starting gold into the shared purse and zeroes personal pouches', async () => {
-    const scores = CHOICES.map((c, i) =>
-      rollAndAssignAbilityScores('gold-seed', i, 0, { name: c.class, saving_throws: [] }).scores,
+    const scores = CHOICES.map(
+      (c, i) =>
+        rollAndAssignAbilityScores('gold-seed', i, 0, { name: c.class, saving_throws: [] }).scores,
     );
     const party = await createParty(CHOICES, scores, srdFinders, { gold: 25 });
     // 25 stipend + parsed coins from four option-A picks (Fighter 4 + Soldier 14 + Rogue 8 +

@@ -578,6 +578,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                             <button
                               key={a}
                               type="button"
+                              aria-pressed={draft.lineageSpellAbility === a}
                               onClick={() => patch(active, { lineageSpellAbility: a })}
                               style={{
                                 ...S.chip,
@@ -602,6 +603,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       {ctx.speciesSkillOptions.map((skill) => (
                         <button
                           key={skill}
+                          aria-pressed={draft.speciesSkillChoice === skill}
                           onClick={() => patch(active, { speciesSkillChoice: skill })}
                           style={{
                             ...S.chip,
@@ -656,6 +658,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                           return (
                             <button
                               key={skill}
+                              aria-pressed={on}
                               onClick={() => {
                                 if (on) {
                                   patch(active, {
@@ -752,6 +755,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       return (
                         <button
                           key={skill}
+                          aria-pressed={on}
                           onClick={() => toggleSkill(skill)}
                           style={{ ...S.chip, ...(on ? S.chipOn : null) }}
                         >
@@ -787,6 +791,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                     <span style={S.label}>Off-hand</span>
                     <button
                       type="button"
+                      aria-pressed={draft.shield}
                       onClick={() => patch(active, { shield: !draft.shield })}
                       style={{
                         ...S.chip,
@@ -1010,6 +1015,7 @@ function LetterPick({
         {letters.map((l) => (
           <button
             key={l}
+            aria-pressed={value === l}
             onClick={() => onChange(l)}
             style={{ ...S.chip, ...(value === l ? S.chipOn : null) }}
           >
@@ -1045,6 +1051,7 @@ function AsiRow({
           <button
             key={v}
             type="button"
+            aria-pressed={picked === v}
             onClick={() => onPick(v)}
             style={{ ...S.chip, ...(picked === v ? S.chipOn : null) }}
           >
@@ -1097,6 +1104,7 @@ function AsiPicker({
             <button
               key={mo}
               type="button"
+              aria-pressed={mode === mo}
               onClick={() => setMode(mo)}
               style={{ ...S.chip, ...(mode === mo ? S.chipOn : null) }}
             >

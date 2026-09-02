@@ -78,6 +78,16 @@ export async function createParty(
   if (choices.length !== rolledScores.length) {
     throw new Error('createParty: choices and rolledScores must be the same length.');
   }
+  if (choices.length === 0) {
+    throw new Error('createParty: needs at least one member.');
+  }
+  const names = choices.map((c) => c.name.trim());
+  if (names.some((n) => !n)) {
+    throw new Error('createParty: every member needs a non-empty name.');
+  }
+  if (new Set(names).size !== names.length) {
+    throw new Error(`createParty: member names must be unique (got ${names.join(', ')}).`);
+  }
   const memberOptions = await Promise.all(
     choices.map((choice, i) => createPartyMember(choice, rolledScores[i], srd)),
   );
