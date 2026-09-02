@@ -10,14 +10,22 @@
 
 import { Seed } from '../rng/seed';
 import { weightedPick } from '../../utils/weightedPick';
+import { TUNING } from '../config/tuning';
 import { DEFAULT_DUNGEON, roomTypeWeights, type DungeonConfig } from './config';
 import type { DungeonMap, RoomKind, RoomNode } from './types';
+
+/** Room kinds whose reward is large enough that two shouldn't sit back-to-back on one path.
+ * Grows to include `forge` when it lands (Phase C). */
+const BIG_ROOMS: ReadonlySet<RoomKind> = new Set(['shop', 'treasure', 'event', 'god']);
 
 class Builder {
   private rng: Seed;
   private rooms: Record<string, RoomNode> = {};
   private floors: string[][] = [];
   private counter = 0;
+  /** Per-kind "owed" weight: a kind not placed on a floor accrues its base weight, biasing its
+   * pick chance on later floors so the run never starves of shops / rests / events. */
+  private debt: Partial<Record<RoomKind, number>> = {};
 
   constructor(
     private seed: string,
@@ -49,9 +57,26 @@ class Builder {
     return Math.max(2, prevCount + this.rng.nextInt(-1, 1));
   }
 
-  private pickKind(floor: number): RoomKind {
-    const progress = floor / this.config.totalFloors;
-    return weightedPick(roomTypeWeights(progress), { nextFloat: () => this.rng.nextFloat() });
+  /** Fill one floor's rooms from a debt-weighted bag over the floor's base weight table. */
+  private pickFloorKinds(floor: number, count: number): RoomKind[] {
+    const base = roomTypeWeights(floor / this.config.totalFloors);
+    const placed = new Set<RoomKind>();
+    const kinds: RoomKind[] = [];
+    for (let i = 0; i < count; i++) {
+      const entries = base.map(
+        ([kind, w]) =>
+          [kind, w * (1 + (this.debt[kind] ?? 0) * TUNING.ROOM_DEBT_GAIN)] as [RoomKind, number],
+      );
+      const kind = weightedPick(entries, { nextFloat: () => this.rng.nextFloat() });
+      this.debt[kind] = 0;
+      placed.add(kind);
+      kinds.push(kind);
+    }
+    // Kinds the floor could have offered but didn't accrue debt.
+    for (const [kind, w] of base) {
+      if (!placed.has(kind)) this.debt[kind] = (this.debt[kind] ?? 0) + w;
+    }
+    return kinds;
   }
 
   private connect(from: RoomNode[], to: RoomNode[]): void {
@@ -90,7 +115,7 @@ class Builder {
   }
 
   build(): DungeonMap {
-    const { totalFloors, restEveryFloors } = this.config;
+    const { totalFloors } = this.config;
 
     const entrance = this.newRoom('entrance', 1);
     entrance.state = 'available';
@@ -100,7 +125,8 @@ class Builder {
       const prevIds = this.floors[this.floors.length - 1];
       const prev = prevIds.map((id) => this.rooms[id]);
       const count = this.roomCount(floor, prev.length);
-      const current = Array.from({ length: count }, () => this.newRoom(this.pickKind(floor), floor));
+      const kinds = this.pickFloorKinds(floor, count);
+      const current = kinds.map((k) => this.newRoom(k, floor));
       this.connect(prev, current);
       this.floors.push(current.map((r) => r.id));
     }
@@ -111,13 +137,7 @@ class Builder {
     for (const r of preBoss) if (!r.exits.includes(boss.id)) r.exits.push(boss.id);
     this.floors.push([boss.id]);
 
-    // Force a rest room onto the cadence floors (convert a combat room if possible).
-    for (let floor = restEveryFloors; floor < totalFloors; floor += restEveryFloors) {
-      const ids = this.floors[floor - 1] ?? [];
-      const combat = ids.map((id) => this.rooms[id]).filter((r) => r.kind === 'combat');
-      const target = combat.length > 0 ? this.rng.choice(combat) : this.rooms[this.rng.choice(ids)];
-      if (target && target.kind !== 'boss' && target.kind !== 'entrance') target.kind = 'rest';
-    }
+    this.guarantee();
 
     return {
       seed: this.seed,
@@ -126,6 +146,142 @@ class Builder {
       entranceId: entrance.id,
       bossId: boss.id,
     };
+  }
+
+  /**
+   * Post-process pass: relabel a few rooms so pacing landmarks always exist, then break any
+   * back-to-back "big room" adjacency. Only ever changes a room's `kind` — never its edges,
+   * `floor`, or the id counter — so `validateConnectivity` and determinism are untouched. On a
+   * short config (e.g. the 4-floor slice) each step is best-effort: it silently skips a floor
+   * with no free room to convert.
+   */
+  private guarantee(): void {
+    const N = this.config.totalFloors;
+    const locked = new Set<string>();
+
+    const roomsOnFloor = (floor: number): RoomNode[] =>
+      (this.floors[floor - 1] ?? []).map((id) => this.rooms[id]);
+
+    const isInterior = (floor: number): boolean => floor >= 2 && floor <= N - 1;
+
+    /** Ensure floor `floor` has at least one `kind` room; convert a free room if needed. Always
+     * `locked`s the resulting landmark (natural or converted) so a later step can't clobber it. */
+    const ensure = (floor: number, kind: RoomKind): void => {
+      if (!isInterior(floor)) return;
+      const rooms = roomsOnFloor(floor);
+      const existing = rooms.find((r) => r.kind === kind);
+      if (existing) {
+        locked.add(existing.id);
+        return;
+      }
+      const free = rooms.filter(
+        (r) => r.kind !== 'entrance' && r.kind !== 'boss' && !locked.has(r.id),
+      );
+      if (free.length === 0) return;
+      const combats = free.filter((r) => r.kind === 'combat');
+      const target = this.rng.choice(combats.length > 0 ? combats : free);
+      target.kind = kind;
+      locked.add(target.id);
+    };
+
+    /** Break BIG→BIG edges: demote the downstream neighbour, or the upstream room if the
+     * neighbour is a locked landmark. Two locked landmarks in a row are left as-is (rare). */
+    const deCluster = (): void => {
+      for (const room of Object.values(this.rooms)) {
+        if (!BIG_ROOMS.has(room.kind)) continue;
+        for (const exitId of room.exits) {
+          const nb = this.rooms[exitId];
+          if (!BIG_ROOMS.has(nb.kind) || nb.kind === 'boss') continue;
+          if (!locked.has(nb.id)) {
+            nb.kind = 'combat';
+          } else if (!locked.has(room.id) && room.kind !== 'entrance') {
+            room.kind = 'combat';
+            break;
+          }
+        }
+      }
+    };
+
+    // (a) rest cadence — unchanged behaviour, now via ensure().
+    for (let f = this.config.restEveryFloors; f < N; f += this.config.restEveryFloors) {
+      ensure(f, 'rest');
+    }
+    // (a') a rest immediately before the boss.
+    ensure(N - 1, 'rest');
+    // (b) mid-act treasure.
+    ensure(Math.ceil(N / 3), 'treasure');
+    ensure(Math.ceil((2 * N) / 3), 'treasure');
+    // (b2) de-cluster natural BIG rooms before the per-third guarantees land their landmarks.
+    deCluster();
+    // (c) at least one event per act-third. If a floor in the range already rolled an event
+    // naturally, lock it so the adjacency pass below can't demote it; otherwise convert one.
+    const thirds: Array<[number, number]> = [
+      [2, Math.ceil(N / 3)],
+      [Math.ceil(N / 3) + 1, Math.ceil((2 * N) / 3)],
+      [Math.ceil((2 * N) / 3) + 1, N - 1],
+    ];
+    /** Would converting a room on `floor` put a BIG room next to a locked BIG landmark? */
+    const touchesLockedBig = (floor: number): boolean => {
+      const here = new Set(this.floors[floor - 1] ?? []);
+      for (const r of Object.values(this.rooms)) {
+        if (!locked.has(r.id) || !BIG_ROOMS.has(r.kind)) continue;
+        if (r.exits.some((e) => here.has(e))) return true; // locked landmark feeds this floor
+        if (here.has(r.id)) return true;
+        if ([...here].some((id) => this.rooms[id].exits.includes(r.id))) return true; // floor feeds it
+      }
+      return false;
+    };
+
+    for (const [lo, hi] of thirds) {
+      if (lo > hi) continue;
+      let existing: RoomNode | undefined;
+      const candidates: number[] = [];
+      for (let f = lo; f <= hi; f++) {
+        const rooms = roomsOnFloor(f);
+        if (!existing) existing = rooms.find((r) => r.kind === 'event');
+        if (rooms.some((r) => r.kind !== 'entrance' && r.kind !== 'boss' && !locked.has(r.id))) {
+          candidates.push(f);
+        }
+      }
+      if (existing) {
+        locked.add(existing.id);
+      } else if (candidates.length > 0) {
+        const clear = candidates.filter((f) => !touchesLockedBig(f));
+        ensure(this.rng.choice(clear.length > 0 ? clear : candidates), 'event');
+      }
+    }
+
+    // (c2) exactly one god room per act-third (docs/core-gameplay-design.md §2.2, §5). Locked so
+    // the adjacency pass can't demote it; prefer a floor not adjacent to another locked landmark.
+    for (const [lo, hi] of thirds) {
+      if (lo > hi) continue;
+      let hasGod = false;
+      const candidates: number[] = [];
+      for (let f = lo; f <= hi; f++) {
+        const rooms = roomsOnFloor(f);
+        if (rooms.some((r) => r.kind === 'god')) hasGod = true;
+        if (rooms.some((r) => r.kind !== 'entrance' && r.kind !== 'boss' && !locked.has(r.id))) {
+          candidates.push(f);
+        }
+      }
+      if (hasGod) {
+        for (let f = lo; f <= hi; f++) {
+          const g = roomsOnFloor(f).find((r) => r.kind === 'god');
+          if (g) {
+            locked.add(g.id);
+            break;
+          }
+        }
+      } else if (candidates.length > 0) {
+        const clear = candidates.filter((f) => !touchesLockedBig(f));
+        ensure(this.rng.choice(clear.length > 0 ? clear : candidates), 'god');
+      }
+    }
+
+    // (d) final de-cluster after the per-third guarantees. Only unlocked BIG rooms are demoted,
+    // so guaranteed landmarks survive; a guaranteed↔guaranteed adjacency (both locked) is left.
+    // EXTENSION POINT (Phase C): a forge guarantee for acts 2 & 3; grow BIG_ROOMS to include it.
+    deCluster();
   }
 }
 

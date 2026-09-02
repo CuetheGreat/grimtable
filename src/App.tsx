@@ -78,7 +78,7 @@ function Shell() {
             </p>
             <h1 style={S.title}>GRIMTABLE</h1>
             <div style={S.rule} />
-            <p style={S.tag}>Four souls. Twenty floors. One way down.</p>
+            <p style={S.tag}>Four souls. Fifteen floors. One way down.</p>
           </div>
 
           {lastReward != null && (

@@ -1,9 +1,10 @@
 # grimtable
 
 A faithful 5e SRD **party dungeon roguelike**. You build and control a party of four
-adventurers, descend a twenty-floor dungeon of encounters built to real DMG XP budgets, and try
+adventurers, descend a fifteen-floor dungeon of encounters built to real DMG XP budgets, and try
 to survive to the boss. Real 5e rules: advantage/disadvantage, saving throws, spell slots,
-concentration, death saves, the twelve SRD classes to level 20.
+concentration, death saves, the twelve SRD classes to level 20. Hybrid leveling: a milestone
+level per floor, plus extra levels earned from banked encounter/event XP (capped at 20).
 
 Built on a rules engine vendored from the sibling project [`dnd_mcp`](../dnd_mcp)
 (`character` + `dice` + `encounter`), a bundled SRD data set, and a spellcasting layer built on

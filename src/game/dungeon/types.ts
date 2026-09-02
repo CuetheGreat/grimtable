@@ -14,7 +14,8 @@ export type RoomKind =
   | 'shop'
   | 'event'
   | 'puzzle'
-  | 'shrine';
+  | 'shrine'
+  | 'god';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 

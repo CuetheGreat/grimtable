@@ -143,6 +143,12 @@ export function RunScreen() {
             <ShopView />
           ) : snapshot.phase === 'rest' ? (
             <RestView />
+          ) : snapshot.phase === 'event' ? (
+            <EventView />
+          ) : snapshot.phase === 'god' ? (
+            <GodTrialView />
+          ) : snapshot.phase === 'shrine' ? (
+            <ShrineView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1120,6 +1126,179 @@ function ShopView() {
       <button style={S.ghostWide} onClick={() => execute({ type: 'leaveShop' })}>
         Leave
       </button>
+      </div>
+    </div>
+  );
+}
+
+function EventView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.event) return null;
+  const ev = snapshot.event;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('event')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-event" scrim="center" opacity={0.25} />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('event') }}>
+          <RoomGlyph kind="event" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            {ev.title}
+          </span>
+        </div>
+        <p style={S.shopNote}>{ev.body}</p>
+        {ev.options.map((opt, i) => {
+          const isLeave = /^leave$/i.test(opt.label);
+          if (isLeave) {
+            return (
+              <button key={i} style={S.restLeave} onClick={() => execute({ type: 'leaveEvent' })}>
+                {opt.label}
+              </button>
+            );
+          }
+          return (
+            <button
+              key={i}
+              style={{ ...S.restChoice, opacity: opt.disabled ? 0.45 : 1 }}
+              disabled={opt.disabled}
+              onClick={() => execute({ type: 'eventChoose', index: i })}
+            >
+              <span style={S.restChoiceName}>{opt.label}</span>
+              {opt.hint && <span style={S.restChoiceDesc}>{opt.hint}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function GodTrialView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.god) return null;
+  const g = snapshot.god;
+  const passed = g.steps.filter((s) => s.success).length;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('god')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-god" scrim="center" opacity={0.25} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('god') }}>
+          <RoomGlyph kind="god" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            {g.name} — {g.domain}
+          </span>
+        </div>
+        <p style={S.shopNote}>{g.blurb}</p>
+        <p style={S.shopNote}>
+          The trial: {passed}/{g.steps.length} passed — <b>{g.outcome}</b>
+          {g.angered ? '. The god is angered — you leave cursed.' : '.'}
+        </p>
+
+        {g.offer.map((b, i) => (
+          <button
+            key={b.id}
+            style={S.restChoice}
+            onClick={() => execute({ type: 'godChoose', index: i })}
+          >
+            <span style={S.restChoiceName}>
+              {b.name} <span style={{ color: 'var(--bone-dim)' }}>({b.rarity})</span>
+            </span>
+            <span style={S.restChoiceDesc}>{b.desc}</span>
+          </button>
+        ))}
+
+        {(g.favorOffer > 0 || g.offer.length === 0) && (
+          <button style={S.restChoice} onClick={() => execute({ type: 'godTakeFavor' })}>
+            <span style={S.restChoiceName}>Take {g.favorOffer} Favor</span>
+          </button>
+        )}
+        {g.canPetition && (
+          <button style={S.restChoice} onClick={() => execute({ type: 'godPetition' })}>
+            <span style={S.restChoiceName}>Petition (2 Favor)</span>
+            <span style={S.restChoiceDesc}>Beg a random lesser blessing of this god.</span>
+          </button>
+        )}
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGod' })}>
+          Leave
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ShrineView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.shrine) return null;
+  const s = snapshot.shrine;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('shrine')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-shrine" scrim="center" opacity={0.28} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('shrine') }}>
+          <RoomGlyph kind="shrine" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            An old shrine
+          </span>
+        </div>
+        <button style={S.restChoice} onClick={() => execute({ type: 'shrineChoose', choice: 'mend' })}>
+          <span style={S.restChoiceName}>Mend</span>
+          <span style={S.restChoiceDesc}>
+            Restore 25% HP{s.hasCurse ? ' and lift one curse.' : '.'}
+          </span>
+        </button>
+        <button
+          style={S.restChoice}
+          onClick={() => execute({ type: 'shrineChoose', choice: 'offering', pay: 'hp' })}
+        >
+          <span style={S.restChoiceName}>Offering — {s.offeringHpCost} HP each</span>
+          <span style={S.restChoiceDesc}>Bleed for the shrine → +1 Favor.</span>
+        </button>
+        <button
+          style={{ ...S.restChoice, opacity: s.canPayGold ? 1 : 0.45 }}
+          disabled={!s.canPayGold}
+          onClick={() => execute({ type: 'shrineChoose', choice: 'offering', pay: 'gold' })}
+        >
+          <span style={S.restChoiceName}>Offering — {s.offeringGoldCost} gp</span>
+          <span style={S.restChoiceDesc}>+1 Favor.</span>
+        </button>
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveShrine' })}>
+          Move on
+        </button>
       </div>
     </div>
   );

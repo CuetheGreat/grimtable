@@ -15,14 +15,17 @@ export interface TreasureHaul {
   items: MagicItem[];
 }
 
-/** Roll a treasure haul for a party of `avgLevel`. Bosses/hoards pass a bigger `bonus`. */
+/** Roll a treasure haul for a party of `avgLevel`. `hoard` quadruples gold + draws more items;
+ * `rarityStep` shifts the item pool up ~one DMG tier per step (a Blessing effect). */
 export function rollTreasure(
   seed: string,
   avgLevel: number,
-  opts?: { hoard?: boolean },
+  opts?: { hoard?: boolean; rarityStep?: number },
 ): TreasureHaul {
   const rng = new Seed(`${seed}:treasure`);
-  const pool = itemsForLevel(avgLevel);
+  const pool = itemsForLevel(
+    Math.max(1, Math.min(20, avgLevel + (opts?.rarityStep ?? 0) * 6)),
+  );
   const goldBase = Math.round((10 + avgLevel * avgLevel * 3) * (opts?.hoard ? 4 : 1));
   const gold = goldBase + rng.nextInt(0, goldBase);
 
@@ -37,6 +40,30 @@ export function rollTreasure(
     );
   }
   return { gold, items };
+}
+
+/**
+ * Roll a single magic item for a party of `avgLevel` — used by event / puzzle rewards.
+ * `rarityStep` bumps the eligible pool up ~one DMG tier per step (clamped to level 20);
+ * `consumable` restricts to potions (falling back to the full pool if none qualify).
+ */
+export function rollOneItem(
+  seed: string,
+  avgLevel: number,
+  opts?: { rarityStep?: number; consumable?: boolean },
+): MagicItem {
+  const rng = new Seed(`${seed}:item`);
+  const step = opts?.rarityStep ?? 0;
+  const level = Math.max(1, Math.min(20, avgLevel + step * 6));
+  let pool = itemsForLevel(level);
+  if (opts?.consumable) {
+    const potions = pool.filter((i) => i.potionHeal);
+    if (potions.length > 0) pool = potions;
+  }
+  return weightedPick(
+    pool.map((it) => [it, rarityWeight(it.rarity)] as [MagicItem, number]),
+    { nextFloat: () => rng.nextFloat() },
+  );
 }
 
 export interface ShopEntry {

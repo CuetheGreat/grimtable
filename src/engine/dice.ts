@@ -45,6 +45,11 @@ export function setDiceRng(fn: () => number): void {
   rng = fn;
 }
 
+/** The current RNG source — capture it to restore after a temporary `setDiceRng` swap. */
+export function getDiceRng(): () => number {
+  return rng;
+}
+
 /** Restore the default Math.random source. */
 export function resetDiceRng(): void {
   rng = Math.random;

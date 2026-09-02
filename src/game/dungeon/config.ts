@@ -20,7 +20,7 @@ export interface DungeonConfig {
 }
 
 export const DEFAULT_DUNGEON: DungeonConfig = {
-  totalFloors: 20,
+  totalFloors: 15,
   branchingFactor: 3,
   convergenceRate: 0.3,
   restEveryFloors: 5,
@@ -43,6 +43,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['rest', 8],
       ['event', 6],
       ['shop', 4],
+      ['god', 2],
     ];
   }
   if (progress < 0.7) {
@@ -54,6 +55,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['rest', 6],
       ['puzzle', 5],
       ['event', 4],
+      ['god', 3],
     ];
   }
   return [
@@ -62,23 +64,26 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['treasure', 12],
     ['puzzle', 10],
     ['event', 6],
+    ['god', 4],
     ['shrine', 4],
   ];
 }
 
-/** Target encounter difficulty for a combat room on a given floor (easy -> hard across the run; only the boss and a late elite hit 'deadly'). */
+/**
+ * Target encounter difficulty for a room, keyed off the party's *level* rather than floor
+ * progress (hybrid leveling lets the two drift). `combat` ramps easy -> medium -> hard; `elite`
+ * is one band harder (and hits 'deadly' past `hardMaxLevel`); `boss` is always 'deadly'.
+ */
 export function floorDifficulty(
-  floor: number,
-  totalFloors: number,
+  partyLevel: number,
   kind: 'combat' | 'elite' | 'boss',
 ): 'easy' | 'medium' | 'hard' | 'deadly' {
   if (kind === 'boss') return 'deadly';
-  const { easyUntil, mediumUntil, hardUntil } = TUNING.DIFFICULTY_RAMP;
-  const progress = floor / totalFloors;
+  const { easyMaxLevel, mediumMaxLevel, hardMaxLevel } = TUNING.DIFFICULTY_RAMP;
   const base: 'easy' | 'medium' | 'hard' =
-    progress < easyUntil ? 'easy' : progress < mediumUntil ? 'medium' : 'hard';
+    partyLevel <= easyMaxLevel ? 'easy' : partyLevel <= mediumMaxLevel ? 'medium' : 'hard';
   if (kind === 'elite') {
-    if (progress >= hardUntil) return 'deadly';
+    if (partyLevel > hardMaxLevel) return 'deadly';
     return base === 'easy' ? 'medium' : 'hard';
   }
   return base;

@@ -13,8 +13,31 @@ export const TUNING = {
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
 
-  /** Displayed XP is scaled down from the raw multiplier-adjusted budget sum (cosmetic; leveling is milestone). */
+  /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */
   XP_DISPLAY_SCALE: 0.15,
+
+  /**
+   * Hybrid leveling. A milestone level is granted on every floor advance (party level >= floor);
+   * on top of that, raw encounter/event XP is *banked* and each time it crosses `bonusLevelCost`
+   * the party gains an extra level (capped at 20). `bonusLevelCost(level) =
+   * round(BASE * (1 + level * SLOPE))`. A greedy clear nets ~4-6 bonus levels over 15 floors; a
+   * skip-heavy run nets ~1-2. Deliberately NOT 5e's `xpThresholdForLevel` (L20 = 355k — far too
+   * steep once compressed into one run).
+   */
+  BONUS_LEVEL_XP_BASE: 220,
+  BONUS_LEVEL_XP_SLOPE: 0.55,
+  /** A solved event / puzzle check contributes this much to the XP bank (feeds bonus leveling). */
+  EVENT_XP_ON_SUCCESS: 40,
+
+  /** God Rooms & Blessings (docs/core-gameplay-design.md §5). Blessings are persistent in-run
+   * modifiers; Favor is the run-scoped currency that buys them. */
+  BLESSING_CAP_PER_RUN: 6,
+  /** Shrine "Offering": pay this % of each PC's max HP (floored at 1 HP) for +1 Favor. */
+  SHRINE_OFFERING_HP_PCT: 15,
+  /** Shrine "Offering": alternative gold cost for +1 Favor. */
+  SHRINE_OFFERING_GOLD: 50,
+  /** Favor spent to petition a declined god for one random lesser Blessing. */
+  GOD_PETITION_FAVOR: 2,
 
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
@@ -25,11 +48,19 @@ export const TUNING = {
   /** Rounds a Barbarian's Rage lasts (5e: 1 minute = 10 rounds). */
   RAGE_ROUNDS: 10,
 
-  /** Difficulty ramp: fraction-of-run thresholds for the standard combat-room target. */
+  /** Probability of an extra cross-connection between same-width floors is unaffected; this
+   * biases the room-type bag: a kind not placed on a floor accrues debt = its base weight, and
+   * its next-floor pick weight is `base * (1 + debt * ROOM_DEBT_GAIN)`. Placement resets debt. */
+  ROOM_DEBT_GAIN: 0.6,
+
+  /**
+   * Difficulty ramp keyed off *party level* (not floor fraction) — levels and floors drift apart
+   * under hybrid leveling. `combat`: easy at/below `easyMaxLevel`, medium at/below
+   * `mediumMaxLevel`, else hard. `elite`: one band harder. `boss`: always deadly.
+   */
   DIFFICULTY_RAMP: {
-    easyUntil: 0.35,
-    mediumUntil: 0.7,
-    hardUntil: 0.92,
-    // beyond hardUntil -> 'deadly' only for the boss; a plain combat room caps at 'hard'.
+    easyMaxLevel: 4,
+    mediumMaxLevel: 9,
+    hardMaxLevel: 15,
   },
 } as const;

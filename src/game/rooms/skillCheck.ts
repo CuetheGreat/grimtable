@@ -1,0 +1,270 @@
+/**
+ * The non-combat resolution engine — the counterpart to the band-combat resolver. Rooms
+ * (events now; god / forge / puzzle later) call these to turn a party's ability spread into a
+ * pass/fail against a difficulty tier, reusing `Character.rollAbilityCheck` so every rule it
+ * already models (conditions, exhaustion, Halfling Luck, Heroic Inspiration, trait save
+ * advantage) still applies.
+ *
+ * Determinism: each resolver takes a `seed` string, wraps the synchronous roll block in
+ * `withSeededDice` (a temporary `setDiceRng` swap restored in `finally`), and is therefore
+ * reproducible from the seed alone — independent of the run's global RNG, which it never
+ * disturbs. `rollAbilityCheck` is synchronous and no combat is ever in flight during a room
+ * interaction, so the swap window never straddles an `await`.
+ *
+ * @module game/rooms/skillCheck
+ */
+
+import { getDiceRng, setDiceRng, type D20RollResult } from '../../engine/dice';
+import type { Ability, Character } from '../../engine/character';
+import { SKILL_NAMES } from '../../engine/srd2024parse';
+import { Seed } from '../rng/seed';
+import type { Party } from '../party/Party';
+
+export type Tier = 'trivial' | 'easy' | 'medium' | 'hard' | 'brutal';
+
+/** How well the chosen PC / ability fits the obstacle: a perfect fit rolls with advantage, a
+ * nonsensical one with disadvantage. */
+export type Thematic = 'perfect' | 'nonsense';
+
+export interface CheckSpec {
+  ability?: Ability;
+  /** A canonical `SKILL_NAMES` entry; its ability is looked up, and proficiency counts. */
+  skill?: string;
+  tier: Tier;
+  thematic?: Thematic;
+  /** Added to the tier DC (e.g. a Blessing that eases god trials). Clamped so the DC never drops below 5. */
+  dcDelta?: number;
+}
+
+export interface CheckResultView {
+  who: string;
+  ability: Ability;
+  skill?: string;
+  proficient: boolean;
+  dc: number;
+  roll: D20RollResult;
+  success: boolean;
+}
+
+export interface PartyCheckResult {
+  dc: number;
+  passes: number;
+  fails: number;
+  perMember: CheckResultView[];
+  /** `passes >= ceil(living / 2)`. */
+  success: boolean;
+}
+
+export interface Obstacle {
+  ability?: Ability;
+  skill?: string;
+  tier: Tier;
+  thematic?: Thematic;
+  dcDelta?: number;
+}
+
+export interface ChallengeResult {
+  successes: number;
+  failures: number;
+  successesNeeded: number;
+  failuresAllowed: number;
+  outcome: 'full' | 'partial' | 'zero';
+  steps: CheckResultView[];
+}
+
+/** Canonical 5e skill -> the ability its check uses. Keys are exactly `SKILL_NAMES`. */
+export const SKILL_ABILITY: Record<string, Ability> = {
+  Athletics: 'str',
+  Acrobatics: 'dex',
+  'Sleight of Hand': 'dex',
+  Stealth: 'dex',
+  Arcana: 'int',
+  History: 'int',
+  Investigation: 'int',
+  Nature: 'int',
+  Religion: 'int',
+  'Animal Handling': 'wis',
+  Insight: 'wis',
+  Medicine: 'wis',
+  Perception: 'wis',
+  Survival: 'wis',
+  Deception: 'cha',
+  Intimidation: 'cha',
+  Performance: 'cha',
+  Persuasion: 'cha',
+};
+
+/** DC ladder keyed to the shared party level `L` (see docs/core-gameplay-design.md §3.2). */
+export function dcFor(tier: Tier, partyLevel: number): number {
+  const L = Math.max(1, partyLevel);
+  switch (tier) {
+    case 'trivial':
+      return 8 + Math.floor(L / 4);
+    case 'easy':
+      return 10 + Math.floor(L / 3);
+    case 'medium':
+      return 12 + Math.floor(L / 2);
+    case 'hard':
+      return 15 + Math.floor(L / 2);
+    case 'brutal':
+      return 18 + Math.floor(L / 2);
+  }
+}
+
+/** Run `fn` with the engine dice source swapped to `seed`, then restore the prior source. */
+export function withSeededDice<T>(seed: Seed, fn: () => T): T {
+  const prev = getDiceRng();
+  setDiceRng(() => seed.nextFloat());
+  try {
+    return fn();
+  } finally {
+    setDiceRng(prev);
+  }
+}
+
+function abilityOf(spec: CheckSpec | Obstacle): Ability {
+  if (spec.ability) return spec.ability;
+  if (spec.skill && SKILL_ABILITY[spec.skill]) return SKILL_ABILITY[spec.skill];
+  return 'wis';
+}
+
+/** Living, conscious PCs — a downed member throws inside `rollAbilityCheck` on an action check. */
+function living(party: Party): Character[] {
+  return party.members.filter((m) => m.hp > 0 && !m.isDead());
+}
+
+function isProficient(m: Character, skill?: string): boolean {
+  return !!skill && (m.proficiencies?.includes(skill) ?? false);
+}
+
+/** Approximate score for *picking* which PC attempts a check (the roll adds equipment/trait
+ * bonuses on top). */
+function selectionScore(m: Character, ability: Ability, prof: boolean): number {
+  return m.abilityModifier(ability) + (prof ? m.proficiencyBonus : 0);
+}
+
+function advDis(thematic?: Thematic): { advantage?: boolean; disadvantage?: boolean } {
+  if (thematic === 'perfect') return { advantage: true };
+  if (thematic === 'nonsense') return { disadvantage: true };
+  return {};
+}
+
+function toView(
+  m: Character | null,
+  ability: Ability,
+  skill: string | undefined,
+  proficient: boolean,
+  dc: number,
+  roll: D20RollResult | null,
+): CheckResultView {
+  return {
+    who: m?.name ?? '—',
+    ability,
+    skill,
+    proficient,
+    dc,
+    roll:
+      roll ?? {
+        rolls: [0],
+        chosen: 0,
+        modifier: 0,
+        total: 0,
+        mode: 'normal',
+        isCriticalHit: false,
+        isCriticalMiss: false,
+      },
+    success: roll ? roll.total >= dc : false,
+  };
+}
+
+/** One PC — the best-fit living member — rolls against the tier DC. */
+export function resolveSoloCheck(
+  party: Party,
+  spec: CheckSpec,
+  seed: string,
+  partyLevel: number,
+): CheckResultView {
+  const ability = abilityOf(spec);
+  const dc = Math.max(5, dcFor(spec.tier, partyLevel) + (spec.dcDelta ?? 0));
+  const pool = living(party);
+  if (pool.length === 0) return toView(null, ability, spec.skill, false, dc, null);
+
+  const pc = [...pool].sort((a, b) => {
+    const sa = selectionScore(a, ability, isProficient(a, spec.skill));
+    const sb = selectionScore(b, ability, isProficient(b, spec.skill));
+    return sb - sa;
+  })[0];
+
+  const prof = isProficient(pc, spec.skill);
+  const result = withSeededDice(new Seed(`${seed}:solo`), () =>
+    pc.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+  );
+  return toView(pc, ability, spec.skill, prof, dc, result.roll);
+}
+
+/** Every living PC rolls; the party passes with at least half succeeding. */
+export function resolvePartyCheck(
+  party: Party,
+  spec: CheckSpec,
+  seed: string,
+  partyLevel: number,
+): PartyCheckResult {
+  const ability = abilityOf(spec);
+  const dc = dcFor(spec.tier, partyLevel);
+  const pool = living(party);
+  const need = Math.ceil(pool.length / 2);
+
+  const perMember = pool.map((m, i) => {
+    const prof = isProficient(m, spec.skill);
+    const result = withSeededDice(new Seed(`${seed}:pc${i}`), () =>
+      m.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+    );
+    return toView(m, ability, spec.skill, prof, dc, result.roll);
+  });
+
+  const passes = perMember.filter((v) => v.success).length;
+  return { dc, passes, fails: perMember.length - passes, perMember, success: passes >= need };
+}
+
+/**
+ * X successes before Y failures. Each obstacle is attempted by the best-fit living PC. Minimal
+ * for now — event rooms mostly use solo/party checks; the interactive assignment UI comes with
+ * puzzle / god rooms.
+ */
+export function resolveSkillChallenge(
+  party: Party,
+  opts: {
+    obstacles: Obstacle[];
+    successesNeeded: number;
+    failuresAllowed: number;
+    partyLevel: number;
+  },
+  seed: string,
+): ChallengeResult {
+  const { obstacles, successesNeeded, failuresAllowed, partyLevel } = opts;
+  let successes = 0;
+  let failures = 0;
+  const steps: CheckResultView[] = [];
+
+  for (let j = 0; j < obstacles.length; j++) {
+    if (successes >= successesNeeded || failures > failuresAllowed) break;
+    const ob = obstacles[j];
+    const step = resolveSoloCheck(
+      party,
+      { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic: ob.thematic, dcDelta: ob.dcDelta },
+      `${seed}:ob${j}`,
+      partyLevel,
+    );
+    steps.push(step);
+    if (step.success) successes++;
+    else failures++;
+  }
+
+  const outcome: ChallengeResult['outcome'] =
+    successes >= successesNeeded ? 'full' : successes > 0 ? 'partial' : 'zero';
+  return { successes, failures, successesNeeded, failuresAllowed, outcome, steps };
+}
+
+/** Guard used by a test: the skill->ability map covers exactly the canonical skill list. */
+export const SKILL_ABILITY_KEYS = Object.keys(SKILL_ABILITY);
+export { SKILL_NAMES };

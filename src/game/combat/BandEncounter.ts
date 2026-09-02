@@ -30,6 +30,8 @@ export interface BandEncounterOptions {
   partyBands?: Record<string, Band>;
   /** Starting band per monster name (its instance label); defaults everyone to 'melee'. */
   monsterBands?: Record<string, Band>;
+  /** Flat bonus added to every PC's initiative roll (a Blessing effect). */
+  initiativeBonus?: number;
 }
 
 export class BandEncounter {
@@ -55,7 +57,8 @@ export class BandEncounter {
         initiative:
           rollDie(20) +
           pc.abilityModifier('dex') +
-          ((pc.feats ?? []).includes('Alert') ? pc.proficiencyBonus : 0),
+          ((pc.feats ?? []).includes('Alert') ? pc.proficiencyBonus : 0) +
+          (options.initiativeBonus ?? 0),
         isPersistedCharacter: true,
         xp: 0,
         team: 'party',

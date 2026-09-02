@@ -78,10 +78,10 @@ async function makeParty(seed = 'dungeon') {
 }
 
 describe('generateDungeon', () => {
-  test('is deterministic and structurally valid for many seeds (20-floor)', () => {
+  test('is deterministic and structurally valid for many seeds (15-floor)', () => {
     for (const seed of ['a', 'b', 'seed-3', 'grimtable', 'xyz']) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
-      expect(map.floors).toHaveLength(20);
+      expect(map.floors).toHaveLength(15);
       expect(map.rooms[map.entranceId].kind).toBe('entrance');
       expect(map.rooms[map.bossId].kind).toBe('boss');
       expect(validateConnectivity(map)).toEqual([]);
@@ -93,7 +93,7 @@ describe('generateDungeon', () => {
 
   test('forces a rest room onto the cadence floors', () => {
     const map = generateDungeon('rest-check', DEFAULT_DUNGEON);
-    for (const floor of [5, 10, 15]) {
+    for (const floor of [5, 10]) {
       const kinds = map.floors[floor - 1].roomIds.map((id) => map.rooms[id].kind);
       expect(kinds).toContain('rest');
     }
@@ -103,6 +103,77 @@ describe('generateDungeon', () => {
     const map = generateDungeon('slice', SLICE_DUNGEON);
     expect(map.floors).toHaveLength(4);
     expect(validateConnectivity(map)).toEqual([]);
+  });
+});
+
+describe('generateDungeon — pacing guarantees', () => {
+  const SEEDS = ['pace-1', 'pace-2', 'pace-3', 'pace-4', 'pace-5', 'pace-6', 'pace-7', 'pace-8'];
+  const N = DEFAULT_DUNGEON.totalFloors; // 15
+  const kindsOn = (map: ReturnType<typeof generateDungeon>, floor: number) =>
+    map.floors[floor - 1].roomIds.map((id) => map.rooms[id].kind);
+
+  test('stays connected and deterministic', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(validateConnectivity(map)).toEqual([]);
+      expect(Object.keys(generateDungeon(seed, DEFAULT_DUNGEON).rooms)).toEqual(
+        Object.keys(map.rooms),
+      );
+    }
+  });
+
+  test('a rest room sits on the floor before the boss', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(kindsOn(map, N - 1)).toContain('rest');
+    }
+  });
+
+  test('treasure lands in both halves of the run', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const firstHalf = map.floors
+        .slice(1, Math.ceil(N / 2))
+        .flatMap((f) => f.roomIds.map((id) => map.rooms[id].kind));
+      const secondHalf = map.floors
+        .slice(Math.ceil(N / 2), N - 1)
+        .flatMap((f) => f.roomIds.map((id) => map.rooms[id].kind));
+      expect(firstHalf).toContain('treasure');
+      expect(secondHalf).toContain('treasure');
+    }
+  });
+
+  test('every act-third has at least one event room and one god room', () => {
+    const thirds: Array<[number, number]> = [
+      [2, Math.ceil(N / 3)],
+      [Math.ceil(N / 3) + 1, Math.ceil((2 * N) / 3)],
+      [Math.ceil((2 * N) / 3) + 1, N - 1],
+    ];
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const [lo, hi] of thirds) {
+        const kinds: string[] = [];
+        for (let f = lo; f <= hi; f++) kinds.push(...kindsOn(map, f));
+        expect(kinds).toContain('event');
+        expect(kinds).toContain('god');
+      }
+    }
+  });
+
+  test('combat stays the dominant room kind despite the guaranteed landmarks', () => {
+    // The debt bag keeps combat dominant; guarantees add a handful of reward rooms per third.
+    // Two guaranteed landmarks can land one hop apart on some seeds (both locked → the
+    // de-cluster pass leaves them) — that is acceptable, so adjacency itself isn't asserted.
+    const BIG = new Set(['shop', 'treasure', 'event', 'god']);
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);
+      const bigFrac = interior.filter((r) => BIG.has(r.kind)).length / interior.length;
+      expect(bigFrac).toBeLessThan(0.55);
+      const combatFrac =
+        interior.filter((r) => r.kind === 'combat' || r.kind === 'elite').length / interior.length;
+      expect(combatFrac).toBeGreaterThan(0.3);
+    }
   });
 });
 
@@ -150,6 +221,8 @@ describe('GameStateManager — a full slice run', () => {
         await gsm.execute({ type: 'resolveCombat' });
       } else if (snap.phase === 'rest') {
         await gsm.execute({ type: 'longRest' });
+      } else if (snap.phase === 'event') {
+        await gsm.execute({ type: 'leaveEvent' });
       } else if (snap.phase === 'exploration') {
         // Walk toward the boss: prefer an exit on a higher floor.
         const moves = actions.filter((a) => a.type === 'move') as Array<{ type: 'move'; roomId: string }>;
@@ -185,6 +258,7 @@ describe('GameStateManager — a full slice run', () => {
     const toFloor2 = room1.exits.map((id) => map.rooms[id]).find((r) => r.floor === 2)!;
     await gsm.execute({ type: 'move', roomId: toFloor2.id });
     expect(gsm.snapshot().floor).toBe(2);
+    // A bare floor advance (no combat resolved) is a pure milestone: exactly level 2.
     expect(party.members.every((m) => m.level === 2)).toBe(true);
     expect(party.members.every((m) => m.hitDiceRemaining === 2)).toBe(true);
   });

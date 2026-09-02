@@ -9,6 +9,9 @@ export type GamePhase =
   | 'combat'
   | 'rest'
   | 'shop'
+  | 'event'
+  | 'god'
+  | 'shrine'
   | 'game_over'
   | 'victory';
 
@@ -22,7 +25,15 @@ export type GameAction =
   | { type: 'shortRest'; pcNames?: string[] }
   | { type: 'leaveRest' }
   | { type: 'buy'; index: number }
-  | { type: 'leaveShop' };
+  | { type: 'leaveShop' }
+  | { type: 'eventChoose'; index: number } // resolve an event-room option
+  | { type: 'leaveEvent' }
+  | { type: 'godChoose'; index: number } // take an offered Blessing
+  | { type: 'godTakeFavor' } // take the trial's Favor instead of a Blessing
+  | { type: 'godPetition' } // spend Favor for a random lesser Blessing
+  | { type: 'leaveGod' }
+  | { type: 'shrineChoose'; choice: 'mend' | 'offering'; pay?: 'hp' | 'gold' }
+  | { type: 'leaveShrine' };
 
 export interface ActionResult {
   ok: boolean;

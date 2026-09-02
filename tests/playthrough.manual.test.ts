@@ -1,5 +1,5 @@
 /**
- * A full 20-floor playthrough harness (run explicitly, not part of the default suite check).
+ * A full 15-floor playthrough harness (run explicitly, not part of the default suite check).
  * Drives GameStateManager to a terminal state with a simple "walk toward the boss, fight, rest
  * when offered, short-rest when hurt" policy and prints a floor-by-floor trace.
  *
@@ -142,6 +142,16 @@ async function playFullRun(seed: string): Promise<void> {
       const buys = gsm.availableActions().filter((a) => a.type === 'buy');
       if (buys.length > 0) await gsm.execute(buys[0]);
       else await gsm.execute({ type: 'leaveShop' });
+    } else if (snap.phase === 'event') {
+      // Take the safe way out of every event room.
+      await gsm.execute({ type: 'leaveEvent' });
+    } else if (snap.phase === 'god') {
+      // Take whatever the god offers (a blessing if any, else favor), then move on.
+      const acts = gsm.availableActions();
+      const choose = acts.find((a) => a.type === 'godChoose');
+      await gsm.execute(choose ?? { type: 'leaveGod' });
+    } else if (snap.phase === 'shrine') {
+      await gsm.execute({ type: 'shrineChoose', choice: 'mend' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (
@@ -177,7 +187,7 @@ async function playFullRun(seed: string): Promise<void> {
   expect(['victory', 'game_over']).toContain(final.phase);
 }
 
-describe('full 20-floor playthrough', () => {
+describe('full 15-floor playthrough', () => {
   test('seed "alpha"', () => playFullRun('alpha'), 60_000);
   test('seed "bravo"', () => playFullRun('bravo'), 60_000);
   test('seed "charlie"', () => playFullRun('charlie'), 60_000);

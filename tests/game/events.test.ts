@@ -1,0 +1,255 @@
+import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { srdFsFetch } from '../helpers/srdFsFetch';
+import { __setSrdFetch } from '../../src/data/srdSource';
+import { __setMonsterFetch } from '../../src/data/monsterSource';
+import { srdFinders } from '../../src/data/srdFinders';
+import { resetRNG } from '../../src/game/rng/seed';
+import { resetDiceRng } from '../../src/engine/dice';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import {
+  EVENT_TABLE,
+  actOf,
+  pickEvent,
+  eventById,
+  eventView,
+  applyEventEffect,
+  resolveEventOption,
+} from '../../src/game/rooms/events';
+import { TUNING } from '../../src/game/config/tuning';
+
+beforeAll(() => {
+  __setSrdFetch(srdFsFetch);
+  __setMonsterFetch(srdFsFetch);
+});
+afterAll(() => {
+  __setSrdFetch(null);
+  __setMonsterFetch(null);
+});
+beforeEach(() => {
+  resetRNG();
+  resetDiceRng();
+});
+
+const CHOICES: PartyMemberChoice[] = [
+  {
+    name: 'Bram',
+    species: 'Dwarf',
+    class: 'Fighter',
+    background: 'Soldier',
+    skillProficiencies: ['Athletics', 'Perception'],
+    abilityScoreIncrease: { str: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Wren',
+    species: 'Human',
+    class: 'Wizard',
+    background: 'Sage',
+    skillProficiencies: ['Arcana', 'History'],
+    abilityScoreIncrease: { int: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Piety',
+    species: 'Halfling',
+    class: 'Cleric',
+    background: 'Acolyte',
+    skillProficiencies: ['Insight', 'Religion'],
+    abilityScoreIncrease: { wis: 2, cha: 1 },
+    armor: 'Scale Mail',
+    shield: true,
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+  {
+    name: 'Sable',
+    species: 'Elf',
+    class: 'Rogue',
+    background: 'Criminal',
+    skillProficiencies: ['Stealth', 'Acrobatics', 'Perception', 'Deception'],
+    abilityScoreIncrease: { dex: 2, con: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  },
+];
+
+async function makeParty(seed = 'events', gold = 500) {
+  const scores = CHOICES.map((c, i) =>
+    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  );
+  return createParty(CHOICES, scores, srdFinders, { gold });
+}
+
+function buff(party: Awaited<ReturnType<typeof makeParty>>, score = 30) {
+  for (const m of party.members)
+    for (const k of ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const)
+      m.abilityScores[k] = score;
+}
+
+describe('EVENT_TABLE shape', () => {
+  test('every event has exactly one strictly-safe Leave option', () => {
+    for (const ev of EVENT_TABLE) {
+      const safe = ev.options.filter((o) => o.safe);
+      expect(safe).toHaveLength(1);
+      expect(safe[0].check).toBeUndefined();
+      expect(safe[0].requires).toBeUndefined();
+      expect(safe[0].outcomes.onPass).toEqual([]);
+    }
+  });
+
+  test('every event has positive weight in at least one act', () => {
+    for (const ev of EVENT_TABLE) {
+      const total = ([1, 2, 3] as const).reduce((s, a) => s + ev.weight(a), 0);
+      expect(total).toBeGreaterThan(0);
+    }
+  });
+
+  test('ids are unique', () => {
+    const ids = EVENT_TABLE.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('actOf', () => {
+  test('splits a 15-floor run into thirds', () => {
+    expect(actOf(1, 15)).toBe(1);
+    expect(actOf(5, 15)).toBe(1);
+    expect(actOf(6, 15)).toBe(2);
+    expect(actOf(10, 15)).toBe(2);
+    expect(actOf(11, 15)).toBe(3);
+    expect(actOf(15, 15)).toBe(3);
+  });
+});
+
+describe('pickEvent', () => {
+  test('deterministic for a fixed (seed, act)', () => {
+    expect(pickEvent('run:r7:event', 2).id).toBe(pickEvent('run:r7:event', 2).id);
+  });
+  test('act changes the distribution', () => {
+    const early = new Set(
+      Array.from({ length: 40 }, (_, i) => pickEvent(`s${i}:event`, 1).id),
+    );
+    const late = new Set(Array.from({ length: 40 }, (_, i) => pickEvent(`s${i}:event`, 3).id));
+    // Act 1 should surface at least one early-flavored event that is rare in act 3, and vice versa.
+    expect(early).not.toEqual(late);
+  });
+});
+
+describe('eventView', () => {
+  test('disables an option whose gold requirement is unmet, with a hint', async () => {
+    const poor = await makeParty('poor', 0);
+    poor.gold = 0;
+    const ev = eventById('gambling-imp')!;
+    const view = eventView(ev, poor);
+    const wager = view.options[0];
+    expect(wager.disabled).toBe(true);
+    expect(wager.hint).toContain('50 gp');
+  });
+  test('enables it once affordable', async () => {
+    const rich = await makeParty('rich', 500);
+    const view = eventView(eventById('gambling-imp')!, rich);
+    expect(view.options[0].disabled).toBe(false);
+  });
+});
+
+describe('resolveEventOption', () => {
+  test('the safe option mutates nothing', async () => {
+    const party = await makeParty();
+    const ev = eventById('cracked-sarcophagus')!;
+    const safeIndex = ev.options.findIndex((o) => o.safe);
+    const before = { gold: party.gold, hp: party.members.map((m) => m.hp) };
+    const { notes, xp } = resolveEventOption(party, ev, safeIndex, 'seed', 5);
+    expect(xp).toBe(0);
+    expect(notes).toEqual(['You move on.']);
+    expect(party.gold).toBe(before.gold);
+    expect(party.members.map((m) => m.hp)).toEqual(before.hp);
+  });
+
+  test('an unmet requirement is a no-op', async () => {
+    const party = await makeParty('poor2', 0);
+    party.gold = 10; // below weeping-statue's 75 gp offering
+    const ev = eventById('weeping-statue')!;
+    const { notes, xp } = resolveEventOption(party, ev, 0, 'seed', 5);
+    expect(xp).toBe(0);
+    expect(party.gold).toBe(10);
+    expect(notes[0]).toMatch(/can't/i);
+  });
+
+  test('deterministic for a fixed seed', async () => {
+    const a = resolveEventOption(await makeParty(), eventById('mimic-chest')!, 0, 'fix', 5);
+    const b = resolveEventOption(await makeParty(), eventById('mimic-chest')!, 0, 'fix', 5);
+    expect(a).toEqual(b);
+  });
+
+  test('a passed check awards EVENT_XP_ON_SUCCESS', async () => {
+    // Buffed party at low level → medium/hard DCs are trivial; a success across seeds is reliable.
+    let sawSuccess = false;
+    for (let i = 0; i < 8 && !sawSuccess; i++) {
+      const party = await makeParty(`buffed${i}`);
+      buff(party);
+      const { notes, xp } = resolveEventOption(
+        party,
+        eventById('cracked-sarcophagus')!,
+        0,
+        `xp-seed-${i}`,
+        1,
+      );
+      if (notes.some((n) => /success/.test(n))) {
+        expect(xp).toBe(TUNING.EVENT_XP_ON_SUCCESS);
+        sawSuccess = true;
+      } else {
+        expect(xp).toBe(0);
+      }
+    }
+    expect(sawSuccess).toBe(true);
+  });
+});
+
+describe('applyEventEffect', () => {
+  test('gainGold / loseGold flat + pct + clamp', async () => {
+    const party = await makeParty('gold', 100);
+    party.gold = 100;
+    applyEventEffect(party, { kind: 'gainGold', amount: 50 }, 's');
+    expect(party.gold).toBe(150);
+    applyEventEffect(party, { kind: 'loseGold', amount: 30 }, 's');
+    expect(party.gold).toBe(120);
+    applyEventEffect(party, { kind: 'loseGold', amount: 50, pct: true }, 's'); // 50% of 120 = 60
+    expect(party.gold).toBe(60);
+    applyEventEffect(party, { kind: 'loseGold', amount: 9999 }, 's'); // clamps to what's left
+    expect(party.gold).toBe(0);
+  });
+
+  test('gainItem puts an item into someone', async () => {
+    const party = await makeParty();
+    const before = party.members.reduce((n, m) => n + (m.inventory?.length ?? 0), 0);
+    applyEventEffect(party, { kind: 'gainItem' }, 's');
+    const after = party.members.reduce((n, m) => n + (m.inventory?.length ?? 0), 0);
+    expect(after).toBe(before + 1);
+  });
+
+  test('healPct / damagePct move HP by a fraction of max', async () => {
+    const party = await makeParty();
+    party.members.forEach((m) => (m.hp = 1));
+    applyEventEffect(party, { kind: 'healPct', pct: 50, target: 'party' }, 's');
+    expect(party.members.every((m) => m.hp > 1)).toBe(true);
+    party.members.forEach((m) => (m.hp = m.maxHP));
+    applyEventEffect(party, { kind: 'damagePct', pct: 25, target: 'party' }, 's');
+    expect(party.members.every((m) => m.hp < m.maxHP)).toBe(true);
+  });
+
+  test('exhaustion stacks to level 2 on repeat', async () => {
+    const party = await makeParty();
+    applyEventEffect(party, { kind: 'exhaustion', levels: 1, target: 'party' }, 's');
+    applyEventEffect(party, { kind: 'exhaustion', levels: 1, target: 'party' }, 's');
+    expect(party.members[0].exhaustionLevel()).toBe(2);
+  });
+
+  test('condition adds a named condition', async () => {
+    const party = await makeParty();
+    applyEventEffect(party, { kind: 'condition', name: 'Poisoned', target: 'party' }, 's');
+    expect(party.members.every((m) => m.conditions.some((c) => c.name === 'Poisoned'))).toBe(true);
+  });
+});

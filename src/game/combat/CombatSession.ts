@@ -88,6 +88,13 @@ export interface TurnState {
 
 export interface CombatOptions {
   spellbook?: Spellbook;
+  /** Blessing-driven start-of-combat effects applied once to every living PC. */
+  startOfCombat?: {
+    /** Temp HP granted per character level (e.g. Dawn's Succor grants `level`). */
+    tempHpPerLevel?: number;
+    /** Grants Heroic Inspiration (one free reroll) — Fortune's Favor. */
+    freeRerolls?: number;
+  };
 }
 
 export class CombatSession {
@@ -105,8 +112,21 @@ export class CombatSession {
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, band: enc.bandOf(this.turn.actorId) });
+    this.applyStartOfCombat(opts.startOfCombat);
     // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
     this.advanceThroughNonPlayers();
+  }
+
+  /** Blessing hook: apply once-per-combat boons to every living PC before the first turn. */
+  private applyStartOfCombat(soc: CombatOptions['startOfCombat']): void {
+    if (!soc) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp <= 0 || pc.isDead()) continue;
+      if (soc.tempHpPerLevel) {
+        pc.addTempHP((pc.level ?? 1) * soc.tempHpPerLevel, { source: 'Blessing' });
+      }
+      if (soc.freeRerolls) pc.grantInspiration();
+    }
   }
 
   /* -- queries -- */
