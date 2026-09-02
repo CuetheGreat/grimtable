@@ -153,7 +153,11 @@ describe('buildCharacterFromSRD', () => {
     expect(rage!.current).toBe(rage!.max);
 
     const rogue = await buildCharacterFromSRD(
-      { ...base, class: 'Rogue', skillProficiencies: ['Athletics', 'Perception', 'Stealth', 'Acrobatics'] },
+      {
+        ...base,
+        class: 'Rogue',
+        skillProficiencies: ['Athletics', 'Perception', 'Stealth', 'Acrobatics'],
+      },
       srdFinders,
     );
     expect(rogue.resources ?? []).toHaveLength(0);
@@ -225,5 +229,24 @@ describe('resolveLevelUp', () => {
         srdFinders,
       ), // reaches level 2 -- not an ASI level
     ).rejects.toThrow(/doesn't grant a feat choice/);
+  });
+
+  test('an Elven Lineage grants its level-3 and level-5 spells, with a bonus slot for a non-caster', async () => {
+    const c = Character.fromJSON(await buildCharacterFromSRD(base, srdFinders)); // Elf Fighter
+    c.traits.push({ name: 'Elven Lineage: High Elf', source: 'species' });
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 2 — nothing yet
+    expect(c.spellsPrepared ?? []).not.toContain('detect-magic');
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 3 — Detect Magic
+    expect(c.spellsPrepared).toContain('detect-magic');
+    expect((c.spellSlotsMax ?? [])[2]).toBe(1); // bonus slot for the Fighter
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 4
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 5 — Misty Step
+    expect(c.spellsPrepared).toContain('misty-step');
+    // Still one bonus slot — a non-caster who got it at L3 now "has slots", so both
+    // lineage spells share the single recharging slot.
+    expect((c.spellSlotsMax ?? [])[2]).toBe(1);
   });
 });

@@ -29,6 +29,7 @@ import {
   parseUnarmoredDefenseAbilities,
   splitEquipmentItems,
   extractStartingGold,
+  parseLineageTable,
 } from './srd2024parse';
 import { findSpeciesHPTrait } from './srd2024parse';
 import type {
@@ -308,10 +309,7 @@ function featuresAtLevel(features: Open5eFeature[], level: number): string[] {
 }
 
 /** Resolves every CLASS_TABLE_DATA feature to its value at `level`: the highest-level row at or below `level`. */
-function classTableValuesAtLevel(
-  features: Open5eFeature[],
-  level: number,
-): Record<string, string> {
+function classTableValuesAtLevel(features: Open5eFeature[], level: number): Record<string, string> {
   const result: Record<string, string> = {};
   for (const f of features) {
     if (f.feature_type !== 'CLASS_TABLE_DATA' || !f.data_for_class_table) continue;
@@ -490,6 +488,50 @@ export interface LevelUpResult {
   classFeatureProgressions: Record<string, string>;
 }
 
+/** "Faerie Fire" -> "faerie-fire". */
+function spellSlug(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+/**
+ * Elven Lineage / Fiendish Legacy grant a higher-level spell at character levels 3 and 5, always
+ * prepared and castable once per long rest without a slot. Modelled by adding the spell to
+ * `spellsPrepared` and, for a character with no slots of their own, a single bonus level-2 slot
+ * (enough for any of the lineage spells, which are level 1-2).
+ */
+function grantLineageSpellAtLevel(
+  character: Character,
+  speciesData: { traits: Array<{ name: string; desc: string }> },
+  level: number,
+): void {
+  if (level !== 3 && level !== 5) return;
+  const tableTrait = speciesData.traits.find((t) => parseLineageTable(t.desc).length > 0);
+  const pick = character.traits.find((t) => /^(Elven Lineage|Fiendish Legacy): /.test(t.name));
+  if (!tableTrait || !pick) return;
+  const rowName = pick.name.split(': ')[1];
+  const row = parseLineageTable(tableTrait.desc).find((r) => r.name === rowName);
+  const spellName = level === 3 ? row?.level3 : row?.level5;
+  if (!spellName) return;
+  const slug = spellSlug(spellName);
+  character.spellsPrepared = [...new Set([...(character.spellsPrepared ?? []), slug])];
+  const hasOwnSlots = (character.spellSlotsMax ?? []).some((n) => n > 0);
+  if (!hasOwnSlots) {
+    const max = [...(character.spellSlotsMax ?? [])];
+    const cur = [...(character.spellSlots ?? [])];
+    while (max.length < 3) max.push(0);
+    while (cur.length < 3) cur.push(0);
+    max[2] += 1;
+    cur[2] += 1;
+    character.spellSlotsMax = max;
+    character.spellSlots = cur;
+    character.spellSlotRecharge = character.spellSlotRecharge ?? 'longRest';
+  }
+}
+
 /** Resolves a level-up against a character's stored SRD class (and, once chosen, subclass). */
 export async function resolveLevelUp(
   character: Character,
@@ -505,7 +547,9 @@ export async function resolveLevelUp(
 ): Promise<LevelUpResult> {
   if (!character.characterClass) {
     if (options.hitDieSize === undefined) {
-      throw new Error(`"${character.name}" has no characterClass set -- pass hitDieSize explicitly.`);
+      throw new Error(
+        `"${character.name}" has no characterClass set -- pass hitDieSize explicitly.`,
+      );
     }
     const summary = character.levelUp(options.hitDieSize, { roll: options.roll });
     return { ...summary, newLevelFeatures: [], classFeatureProgressions: {} };
@@ -523,6 +567,7 @@ export async function resolveLevelUp(
       character.hp += perLevel;
       summary.hpGained += perLevel;
     }
+    grantLineageSpellAtLevel(character, speciesData, summary.newLevel);
   }
 
   // Tough (origin feat): +2 max HP on every level gained after taking it.
@@ -577,9 +622,7 @@ export async function resolveLevelUp(
     character.addFeat(resolvedFeatName);
   }
 
-  const subclassData = character.subclass
-    ? await srd.findSubclass(character.subclass)
-    : undefined;
+  const subclassData = character.subclass ? await srd.findSubclass(character.subclass) : undefined;
   const newLevelFeatures = [
     ...featuresAtLevel(classData.features, summary.newLevel),
     ...(subclassData ? featuresAtLevel(subclassData.features, summary.newLevel) : []),

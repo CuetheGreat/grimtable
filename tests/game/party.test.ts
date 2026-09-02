@@ -120,6 +120,33 @@ describe('createParty', () => {
     await expect(createParty(blank, [scores[0]], srdFinders)).rejects.toThrow(/non-empty name/);
   });
 
+  test('Musician (origin feat): a long rest hands Heroic Inspiration to PB allies', async () => {
+    // Lyra (Musician) + two non-Human allies, so Resourceful doesn't muddy the count.
+    const choices: PartyMemberChoice[] = [
+      {
+        ...CHOICES[0],
+        name: 'Lyra',
+        background: 'Entertainer', // → Musician
+        abilityScoreIncrease: { str: 2, dex: 1 },
+      },
+      { ...CHOICES[1] }, // Sable, Elf Rogue
+      { ...CHOICES[3] }, // Piety, Halfling Cleric
+    ];
+    const scores = choices.map(
+      (c, i) =>
+        rollAndAssignAbilityScores('mus', i, 0, { name: c.class, saving_throws: [] }).scores,
+    );
+    const party = await createParty(choices, scores, srdFinders);
+    const lyra = party.member('Lyra')!;
+    expect(lyra.feats).toContain('Musician');
+    party.members.forEach((m) => (m.hasInspiration = false));
+    party.longRestAll();
+    const others = party.members.filter((m) => m !== lyra);
+    expect(others.filter((m) => m.hasInspiration).length).toBe(
+      Math.min(lyra.proficiencyBonus, others.length),
+    );
+  });
+
   test('hydrateMember returns a live, fully-hydrated Character with its own starting coins', async () => {
     const scores = rollAndAssignAbilityScores('hm', 0, 0, {
       name: 'Fighter',

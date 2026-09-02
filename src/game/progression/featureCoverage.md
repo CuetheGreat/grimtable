@@ -29,7 +29,10 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | bg → Lucky           | Lucky                           | `Luck` resource pool of PB, long-rest recharge                                                                                                                                                     |
 | bg → Magic Initiate  | Magic Initiate                  | 2 cantrips + 1 L1 spell from the chosen list, skipping ones already known; non-casters also get one L1 slot for the free cast                                                                      |
 | bg → Skilled         | Skilled                         | 3 chosen skill proficiencies                                                                                                                                                                       |
+| bg → Tavern Brawler  | Tavern Brawler                  | Unarmed strike deals 1d4 instead of the default flat 1 (`resolvePrimaryWeapon`)                                                                                                                    |
+| bg → Musician        | Musician                        | After a short/long rest, Heroic Inspiration to up to PB allies (`Party` rest methods)                                                                                                              |
 | Human                | Versatile                       | A second, freely-chosen Origin feat via `applyVersatileFeat`; the wizard now also collects the Magic Initiate spell list and the Skilled 3-skill picks for this path                               |
+| Elf / Tiefling       | lineage level-3 / level-5 spell | `resolveLevelUp` adds the row's level-3 / level-5 spell to `spellsPrepared` at those levels (+ a bonus L2 slot for a non-caster)                                                                   |
 
 Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 (`Character.resistsDamageType`). Save Advantage vs a condition is consumed in
@@ -43,12 +46,10 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
   Thunder, Cloud's Jaunt — not offered; they need a reaction window. Frost's
   Chill's speed-reduction rider is also skipped (movement is band-abstract);
   it deals its +1d6 cold.
-- Origin feats Crafter, Musician, Healer, Tavern Brawler — feat name recorded,
-  no effect (Tier 2).
-- Magic Initiate free-cast — modelled as a generic L1 slot for non-casters
-  rather than a once/long-rest special (casters use their existing slots).
-- Lineage L3/L5 spells — the chosen `lineageSpellAbility` is stored on the trait
-  but not yet consumed (only matters from level 3).
+- Origin feats Crafter (shop economy) and Healer (a combat/rest heal action) —
+  feat name recorded, no effect yet.
+- Magic Initiate / lineage free-casts — modelled as generic slots for a
+  non-caster rather than a once/long-rest special (casters use existing slots).
 - Run saves created before species traits / origin feats existed are **not**
   retrofitted on resume — the save migration chain is sync and can't run the
   async SRD lookups these need. Such a party plays slightly weaker (no trait

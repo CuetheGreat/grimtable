@@ -114,7 +114,12 @@ export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
     if (stats) candidates.push(stats);
   }
   candidates.sort((a, b) => Number(b.martial ?? false) - Number(a.martial ?? false));
-  const stats = candidates[0] ?? UNARMED;
+  let stats = candidates[0] ?? UNARMED;
+
+  // Tavern Brawler: an unarmed strike deals 1d4 instead of the default flat 1.
+  if (stats === UNARMED && (character.feats ?? []).includes('Tavern Brawler')) {
+    stats = { ...UNARMED, dice: '1d4' };
+  }
 
   const strMod = character.abilityModifier('str');
   const dexMod = character.abilityModifier('dex');

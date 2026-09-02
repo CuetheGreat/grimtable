@@ -82,11 +82,30 @@ export class Party {
   /** Long rest for the whole party (a rest room, or after a floor boss). */
   longRestAll(): void {
     for (const m of this.members) m.longRest();
+    this.musicianInspiration();
   }
 
   /** Short rest for the whole party. */
   shortRestAll(): void {
     for (const m of this.members) m.shortRest();
+    this.musicianInspiration();
+  }
+
+  /**
+   * Musician (origin feat): after a rest, the bard-at-heart hands Heroic Inspiration to up to
+   * their Proficiency Bonus of allies who don't already hold it.
+   */
+  private musicianInspiration(): void {
+    const bard = this.members.find((m) => (m.feats ?? []).includes('Musician'));
+    if (!bard) return;
+    let given = 0;
+    for (const m of this.members) {
+      if (given >= bard.proficiencyBonus) break;
+      if (m !== bard && !m.hasInspiration) {
+        m.grantInspiration();
+        given++;
+      }
+    }
   }
 
   toJSON(): PartyJSON {

@@ -12,10 +12,10 @@
  *   - Lineage / Legacy / Ancestry pick              (Elven Lineage, Fiendish Legacy, Gnomish
  *                                                    Lineage, Draconic Ancestry)
  *
- * Relentless Endurance / Resourceful / Adrenaline Rush are wired elsewhere (character.ts
- * takeDamage & longRest, CombatSession Dash). Still descriptive-only: Stonecunning, Trance,
- * Halfling Luck, Breath Weapon, Giant Ancestry, Powerful Build, Naturally Stealthy. See
- * featureCoverage.md.
+ * Wired elsewhere: Relentless Endurance / Resourceful (character.ts takeDamage & longRest),
+ * Adrenaline Rush (CombatSession Dash), Halfling Luck (Character.applyLuck), Giant Ancestry
+ * riders (resolvePcAttack), lineage L3/L5 spells (resolveLevelUp). Still descriptive-only:
+ * Stonecunning, Trance, Breath Weapon, Powerful Build, Naturally Stealthy. See featureCoverage.md.
  *
  * HP: Dwarven Toughness ("+1 HP now, +1 per level") is applied by `buildCharacterFromSRD` /
  * `resolveLevelUp` — this module records the trait but must NOT touch maxHP.

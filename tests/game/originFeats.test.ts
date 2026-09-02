@@ -119,6 +119,14 @@ describe('applyOriginFeat', () => {
     expect(pc.feats).toContain('Skilled');
     expect(pc.proficiencies).toEqual(expect.arrayContaining(['Arcana', 'Nature', 'Survival']));
   });
+
+  test('Sailor + Tavern Brawler: an unarmed strike deals 1d4', async () => {
+    const { resolvePrimaryWeapon } = await import('../../src/game/combat/weapons');
+    const pc = await buildOne({ background: 'Sailor' });
+    expect(pc.feats).toContain('Tavern Brawler');
+    pc.inventory = []; // fight bare-handed
+    expect(resolvePrimaryWeapon(pc).dice).toBe('1d4');
+  });
 });
 
 describe('applyVersatileFeat (Human Versatile)', () => {
