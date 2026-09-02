@@ -7,6 +7,7 @@ import { PartyWizard } from './ui/screens/creation/PartyWizard';
 import { RunScreen } from './ui/screens/RunScreen';
 import { HubScreen } from './ui/screens/HubScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
+import { boonRank } from './game/meta/metaStore';
 import { Crest } from './ui/art/Crest';
 import { Sigil } from './ui/art/Sigil';
 import { Tip } from './ui/art/Tip';
@@ -15,10 +16,7 @@ import { SceneBackdrop } from './ui/art/SceneBackdrop';
 import { unlockAudio } from './ui/audio/sfx';
 
 type Screen =
-  | { name: 'start' }
-  | { name: 'create'; seed: string }
-  | { name: 'run' }
-  | { name: 'hub' };
+  { name: 'start' } | { name: 'create'; seed: string } | { name: 'run' } | { name: 'hub' };
 
 const ROSTER = [
   'Barbarian',
@@ -141,6 +139,7 @@ function Shell() {
         <Wipe key={screen.name} tone="var(--violet)" />
         <PartyWizard
           runSeed={screen.seed}
+          bonusRerolls={boonRank(meta, 'lucky-start')}
           onComplete={(party) => {
             startRun(party, screen.seed);
             setScreen({ name: 'run' });

@@ -21,10 +21,7 @@ import {
   abilityKeyFromName,
   SKILL_NAMES,
 } from '../../../engine/srd2024parse';
-import {
-  lineageTrait,
-  skillChoiceOptions,
-} from '../../../game/progression/speciesTraits';
+import { lineageTrait, skillChoiceOptions } from '../../../game/progression/speciesTraits';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../../game/progression/createParty';
 import type { Party } from '../../../game/party/Party';
@@ -79,6 +76,8 @@ interface DraftContext {
   classLetters: string[];
   backgroundLetters: string[];
   eligibleAbilities: Ability[];
+  /** Skills the background grants outright -- not choosable, shown as already-yours. */
+  backgroundSkills: string[];
   /** SRD species traits, minus the structural Size/Speed rows. */
   speciesTraits: Array<{ name: string; desc: string }>;
   /** Lineage/Legacy trait name + row options, when the species has one. */
@@ -125,12 +124,18 @@ function firstBenefitDesc(background: Open5eBackground, type: string): string | 
   return background.benefits.find((b) => b.type === type)?.desc;
 }
 
+/** Ability-score rerolls allowed per PC before the meta boon adds more. */
+const BASE_REROLLS = 2;
+
 export interface PartyWizardProps {
   runSeed: string;
+  /** Extra rerolls per PC granted by the Auspicious Start meta boon. */
+  bonusRerolls?: number;
   onComplete: (party: Party) => void;
 }
 
-export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
+export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWizardProps) {
+  const maxRerolls = BASE_REROLLS + bonusRerolls;
   const { data: index, loading, error } = useSrdIndex();
   const narrow = useIsNarrow();
   const [drafts, setDrafts] = useState<DraftPC[]>(() => DEFAULT_PARTY.map(newDraft));
@@ -157,6 +162,17 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
           classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE')?.desc ?? '',
         );
         const skill = parseSkillChoice(traits['Skill Proficiencies']);
+        // Skills the background hands over for free -- e.g. Soldier: "Athletics and Intimidation".
+        const backgroundSkills = (firstBenefitDesc(background, 'skill_proficiency') ?? '')
+          .split(/\s*(?:,|\band\b)\s*/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        // Don't offer a class skill the background already grants (RAW: you'd pick another) --
+        // but only if enough options remain to cover the required count.
+        const classSkillOptions =
+          skill.options.filter((o) => !backgroundSkills.includes(o)).length >= skill.count
+            ? skill.options.filter((o) => !backgroundSkills.includes(o))
+            : skill.options;
         const classLetters = Object.keys(parseEquipmentChoice(traits['Starting Equipment']));
         const eqDesc = firstBenefitDesc(background, 'equipment') ?? '';
         const backgroundLetters = Object.keys(parseEquipmentChoice(eqDesc));
@@ -173,9 +189,7 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         const lin = lineageTrait(species);
         const lineageRows = lin ? parseLineageTable(lin.desc) : [];
         const lineageAbilityChoices: Ability[] =
-          lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc)
-            ? ['int', 'wis', 'cha']
-            : [];
+          lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc) ? ['int', 'wis', 'cha'] : [];
 
         // Embedded species skill choice (Keen Senses / Skillful).
         const skillTrait = species.traits.find(
@@ -216,10 +230,11 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
           ...c,
           [active]: {
             skillCount: skill.count,
-            skillOptions: skill.options,
+            skillOptions: classSkillOptions,
             classLetters,
             backgroundLetters,
             eligibleAbilities: eligible,
+            backgroundSkills,
             speciesTraits,
             lineageName: lin?.name,
             lineageOptions: lineageRows.map((r) => r.name),
@@ -261,7 +276,9 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
       speciesSkillChoice: '',
     });
 
+  const rerollsLeft = maxRerolls - draft.rerollCount;
   const roll = () => {
+    if (draft.scores && rerollsLeft <= 0) return;
     const next = draft.scores ? draft.rerollCount + 1 : 0;
     const rolled = rollAndAssignAbilityScores(runSeed, active, next, {
       name: draft.className,
@@ -275,10 +292,21 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
     if (has) {
       patch(active, { skillProficiencies: draft.skillProficiencies.filter((s) => s !== skill) });
     } else if (ctx && draft.skillProficiencies.length < ctx.skillCount) {
-      patch(active, { skillProficiencies: [...draft.skillProficiencies, skill] });
+      // A class pick supersedes the same skill picked via an origin feat (Skilled).
+      patch(active, {
+        skillProficiencies: [...draft.skillProficiencies, skill],
+        originSkillChoices: draft.originSkillChoices.filter((s) => s !== skill),
+      });
     }
   };
 
+  /** Skills a PC already holds from class picks / background / species -- hidden from Skilled. */
+  const skillsTaken = (): Set<string> =>
+    new Set([
+      ...draft.skillProficiencies,
+      ...(ctx?.backgroundSkills ?? []),
+      ...(draft.speciesSkillChoice ? [draft.speciesSkillChoice] : []),
+    ]);
 
   // Party lookups and combat slots key on the (sanitized) PC name, so it must be non-empty and
   // unique across the four PCs.
@@ -366,7 +394,10 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
         </span>
       </header>
 
-      <div className="gt-gutter gt-scroll" style={{ ...S.layout, ...(narrow ? S.layoutNarrow : null) }}>
+      <div
+        className="gt-gutter gt-scroll"
+        style={{ ...S.layout, ...(narrow ? S.layoutNarrow : null) }}
+      >
         <aside style={{ ...S.rail, ...(narrow ? S.railNarrow : null) }}>
           {drafts.map((pc, i) => {
             const ok = pcValid(pc, contexts[i], i);
@@ -414,250 +445,281 @@ export function PartyWizard({ runSeed, onComplete }: PartyWizardProps) {
           </div>
 
           <div style={S.panel}>
-        <label style={S.field}>
-          <span style={S.label}>Name</span>
-          <input
-            value={draft.name}
-            onChange={(e) => patch(active, { name: e.target.value })}
-            style={{
-              ...S.input,
-              borderColor: nameIssue(active) ? 'var(--accent-red)' : 'var(--line-lit)',
-            }}
-            maxLength={20}
-          />
-          {nameIssue(active) && (
-            <span style={{ ...S.dim, color: 'var(--accent-red)' }}>
-              {nameIssue(active) === 'empty'
-                ? 'Give this adventurer a name.'
-                : 'Each adventurer needs a distinct name.'}
-            </span>
-          )}
-        </label>
+            <label style={S.field}>
+              <span style={S.label}>Name</span>
+              <input
+                value={draft.name}
+                onChange={(e) => patch(active, { name: e.target.value })}
+                style={{
+                  ...S.input,
+                  borderColor: nameIssue(active) ? 'var(--accent-red)' : 'var(--line-lit)',
+                }}
+                maxLength={20}
+              />
+              {nameIssue(active) && (
+                <span style={{ ...S.dim, color: 'var(--accent-red)' }}>
+                  {nameIssue(active) === 'empty'
+                    ? 'Give this adventurer a name.'
+                    : 'Each adventurer needs a distinct name.'}
+                </span>
+              )}
+            </label>
 
-        <div style={S.row3}>
-          <Select label="Class" value={draft.className} options={classNames} onChange={setClass} />
-          <Select
-            label="Species"
-            value={draft.species}
-            options={speciesNames}
-            onChange={setSpecies}
-          />
-          <Select
-            label="Background"
-            value={draft.background}
-            options={backgroundNames}
-            onChange={setBackground}
-          />
-        </div>
+            <div style={S.row3}>
+              <Select
+                label="Class"
+                value={draft.className}
+                options={classNames}
+                onChange={setClass}
+              />
+              <Select
+                label="Species"
+                value={draft.species}
+                options={speciesNames}
+                onChange={setSpecies}
+              />
+              <Select
+                label="Background"
+                value={draft.background}
+                options={backgroundNames}
+                onChange={setBackground}
+              />
+            </div>
 
-        {ctx && (
-          <section style={S.section}>
-            <h3 style={S.h3}>
-              {draft.species} traits <span style={S.dim}>({ctx.speciesTraits.length})</span>
-            </h3>
-            <ul style={S.traitList}>
-              {ctx.speciesTraits.map((t) => (
-                <li key={t.name} style={S.traitItem}>
-                  <span style={S.traitName}>{t.name}</span>
-                  <span style={S.traitDesc}>{t.desc}</span>
-                </li>
-              ))}
-            </ul>
+            {ctx && (
+              <section style={S.section}>
+                <h3 style={S.h3}>
+                  {draft.species} traits <span style={S.dim}>({ctx.speciesTraits.length})</span>
+                </h3>
+                <ul style={S.traitList}>
+                  {ctx.speciesTraits.map((t) => (
+                    <li key={t.name} style={S.traitItem}>
+                      <span style={S.traitName}>{t.name}</span>
+                      <span style={S.traitDesc}>{t.desc}</span>
+                    </li>
+                  ))}
+                </ul>
 
-            {ctx.lineageOptions.length > 0 && (
-              <div style={{ ...S.row3, marginTop: 'var(--space-md)' }}>
-                <Select
-                  label={ctx.lineageName ?? 'Lineage'}
-                  value={draft.speciesLineage}
-                  options={['', ...ctx.lineageOptions]}
-                  onChange={(v) => patch(active, { speciesLineage: v })}
-                />
-                {ctx.lineageAbilityChoices.length > 0 && draft.speciesLineage !== '' && (
-                  <div style={S.field}>
-                    <span style={S.label}>Lineage spellcasting ability</span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {ctx.lineageAbilityChoices.map((a) => (
+                {ctx.lineageOptions.length > 0 && (
+                  <div style={{ ...S.row3, marginTop: 'var(--space-md)' }}>
+                    <Select
+                      label={ctx.lineageName ?? 'Lineage'}
+                      value={draft.speciesLineage}
+                      options={['', ...ctx.lineageOptions]}
+                      onChange={(v) => patch(active, { speciesLineage: v })}
+                    />
+                    {ctx.lineageAbilityChoices.length > 0 && draft.speciesLineage !== '' && (
+                      <div style={S.field}>
+                        <span style={S.label}>Lineage spellcasting ability</span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {ctx.lineageAbilityChoices.map((a) => (
+                            <button
+                              key={a}
+                              type="button"
+                              onClick={() => patch(active, { lineageSpellAbility: a })}
+                              style={{
+                                ...S.chip,
+                                ...(draft.lineageSpellAbility === a ? S.chipOn : null),
+                              }}
+                            >
+                              {ABILITY_LABEL[a]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {ctx.speciesSkillOptions.length > 0 && (
+                  <div style={{ marginTop: 'var(--space-md)' }}>
+                    <span style={S.label}>
+                      {ctx.speciesSkillName ?? 'Species skill'} — pick one
+                    </span>
+                    <div style={{ ...S.skillGrid, marginTop: 4 }}>
+                      {ctx.speciesSkillOptions.map((skill) => (
                         <button
-                          key={a}
-                          type="button"
-                          onClick={() => patch(active, { lineageSpellAbility: a })}
+                          key={skill}
+                          onClick={() => patch(active, { speciesSkillChoice: skill })}
                           style={{
                             ...S.chip,
-                            ...(draft.lineageSpellAbility === a ? S.chipOn : null),
+                            ...(draft.speciesSkillChoice === skill ? S.chipOn : null),
                           }}
                         >
-                          {ABILITY_LABEL[a]}
+                          {skill}
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
-              </div>
+              </section>
             )}
 
-            {ctx.speciesSkillOptions.length > 0 && (
-              <div style={{ marginTop: 'var(--space-md)' }}>
-                <span style={S.label}>{ctx.speciesSkillName ?? 'Species skill'} — pick one</span>
-                <div style={{ ...S.skillGrid, marginTop: 4 }}>
-                  {ctx.speciesSkillOptions.map((skill) => (
-                    <button
-                      key={skill}
-                      onClick={() => patch(active, { speciesSkillChoice: skill })}
-                      style={{
-                        ...S.chip,
-                        ...(draft.speciesSkillChoice === skill ? S.chipOn : null),
-                      }}
-                    >
-                      {skill}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {ctx && (
+              <section style={S.section}>
+                <h3 style={S.h3}>
+                  Origin feat <span style={S.dim}>· {draft.background}</span>
+                </h3>
+                <p style={S.traitName}>{ctx.originFeatName}</p>
+                <p style={S.traitDesc}>{ctx.originFeatDesc}</p>
+                {ctx.originSkillCount > 0 && (
+                  <div style={{ marginTop: 'var(--space-sm)' }}>
+                    <span style={S.label}>
+                      Skilled — pick {ctx.originSkillCount} ({draft.originSkillChoices.length}/
+                      {ctx.originSkillCount})
+                    </span>
+                    <div style={{ ...S.skillGrid, marginTop: 4 }}>
+                      {ctx.originSkillOptions
+                        .filter((skill) => !skillsTaken().has(skill))
+                        .map((skill) => {
+                          const on = draft.originSkillChoices.includes(skill);
+                          return (
+                            <button
+                              key={skill}
+                              onClick={() => {
+                                if (on) {
+                                  patch(active, {
+                                    originSkillChoices: draft.originSkillChoices.filter(
+                                      (s) => s !== skill,
+                                    ),
+                                  });
+                                } else if (draft.originSkillChoices.length < ctx.originSkillCount) {
+                                  patch(active, {
+                                    originSkillChoices: [...draft.originSkillChoices, skill],
+                                  });
+                                }
+                              }}
+                              style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                            >
+                              {skill}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </section>
             )}
-          </section>
-        )}
-
-        {ctx && (
-          <section style={S.section}>
-            <h3 style={S.h3}>
-              Origin feat <span style={S.dim}>· {draft.background}</span>
-            </h3>
-            <p style={S.traitName}>{ctx.originFeatName}</p>
-            <p style={S.traitDesc}>{ctx.originFeatDesc}</p>
-            {ctx.originSkillCount > 0 && (
-              <div style={{ marginTop: 'var(--space-sm)' }}>
-                <span style={S.label}>
-                  Skilled — pick {ctx.originSkillCount} ({draft.originSkillChoices.length}/
-                  {ctx.originSkillCount})
-                </span>
-                <div style={{ ...S.skillGrid, marginTop: 4 }}>
-                  {ctx.originSkillOptions.map((skill) => {
-                    const on = draft.originSkillChoices.includes(skill);
-                    return (
-                      <button
-                        key={skill}
-                        onClick={() => {
-                          if (on) {
-                            patch(active, {
-                              originSkillChoices: draft.originSkillChoices.filter((s) => s !== skill),
-                            });
-                          } else if (draft.originSkillChoices.length < ctx.originSkillCount) {
-                            patch(active, {
-                              originSkillChoices: [...draft.originSkillChoices, skill],
-                            });
-                          }
-                        }}
-                        style={{ ...S.chip, ...(on ? S.chipOn : null) }}
-                      >
-                        {skill}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        <section style={S.section}>
-          <div style={S.sectionHead}>
-            <h3 style={S.h3}>Ability scores</h3>
-            <button style={S.btn} onClick={roll}>
-              {draft.scores ? 'Reroll' : 'Roll 4d6 drop lowest'}
-            </button>
-          </div>
-          {draft.scores ? (
-            <div style={S.scores}>
-              {(Object.keys(ABILITY_LABEL) as Ability[]).map((a) => (
-                <div key={a} style={S.scoreCell}>
-                  <span style={S.scoreLabel}>{ABILITY_LABEL[a]}</span>
-                  <span style={S.scoreVal}>{draft.scores![a]}</span>
-                  <span style={S.scoreMod}>
-                    {fmtMod(Math.floor((draft.scores![a] - 10) / 2))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p style={S.dim}>Roll to assign your array (highest values go to your class's key stats).</p>
-          )}
-        </section>
-
-        {!ctx ? (
-          <p style={S.dim}>Resolving class & background…</p>
-        ) : (
-          <>
-            <section style={S.section}>
-              <h3 style={S.h3}>
-                Background ability boost <span style={S.dim}>(+3 total: one +2/one +1, or three +1s)</span>
-              </h3>
-              <AsiPicker
-                eligible={ctx.eligibleAbilities}
-                value={draft.asi}
-                onChange={(asi) => patch(active, { asi })}
-              />
-              <p style={{ ...S.dim, color: asiTotal === 3 ? undefined : 'var(--accent-red)' }}>
-                current total: +{asiTotal}
-              </p>
-            </section>
 
             <section style={S.section}>
-              <h3 style={S.h3}>
-                Skills{' '}
-                <span style={S.dim}>
-                  ({draft.skillProficiencies.length}/{ctx.skillCount})
-                </span>
-              </h3>
-              <div style={S.skillGrid}>
-                {ctx.skillOptions.map((skill) => {
-                  const on = draft.skillProficiencies.includes(skill);
-                  return (
-                    <button
-                      key={skill}
-                      onClick={() => toggleSkill(skill)}
-                      style={{ ...S.chip, ...(on ? S.chipOn : null) }}
-                    >
-                      {skill}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section style={S.section}>
-              <div style={S.row3}>
-                <LetterPick
-                  label="Class equipment"
-                  letters={ctx.classLetters}
-                  value={draft.classEquipmentChoice}
-                  onChange={(v) => patch(active, { classEquipmentChoice: v })}
-                />
-                <LetterPick
-                  label="Background equipment"
-                  letters={ctx.backgroundLetters}
-                  value={draft.backgroundEquipmentChoice}
-                  onChange={(v) => patch(active, { backgroundEquipmentChoice: v })}
-                />
-                <Select
-                  label="Armor (optional)"
-                  value={draft.armor}
-                  options={['', ...armorNames]}
-                  onChange={(v) => patch(active, { armor: v })}
-                />
-              </div>
-              <div style={S.field}>
-                <span style={S.label}>Off-hand</span>
+              <div style={S.sectionHead}>
+                <h3 style={S.h3}>Ability scores</h3>
                 <button
-                  type="button"
-                  onClick={() => patch(active, { shield: !draft.shield })}
-                  style={{ ...S.chip, ...(draft.shield ? S.chipOn : null), alignSelf: 'flex-start' }}
+                  style={{ ...S.btn, opacity: draft.scores && rerollsLeft <= 0 ? 0.4 : 1 }}
+                  onClick={roll}
+                  disabled={!!draft.scores && rerollsLeft <= 0}
                 >
-                  {draft.shield ? '✦ Shield' : 'Carry a shield'}
+                  {!draft.scores
+                    ? 'Roll 4d6 drop lowest'
+                    : rerollsLeft > 0
+                      ? `Reroll (${rerollsLeft} left)`
+                      : 'No rerolls left'}
                 </button>
               </div>
+              {draft.scores ? (
+                <div style={S.scores}>
+                  {(Object.keys(ABILITY_LABEL) as Ability[]).map((a) => (
+                    <div key={a} style={S.scoreCell}>
+                      <span style={S.scoreLabel}>{ABILITY_LABEL[a]}</span>
+                      <span style={S.scoreVal}>{draft.scores![a]}</span>
+                      <span style={S.scoreMod}>
+                        {fmtMod(Math.floor((draft.scores![a] - 10) / 2))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p style={S.dim}>
+                  Roll to assign your array (highest values go to your class's key stats).
+                </p>
+              )}
             </section>
-          </>
-        )}
+
+            {!ctx ? (
+              <p style={S.dim}>Resolving class & background…</p>
+            ) : (
+              <>
+                <section style={S.section}>
+                  <h3 style={S.h3}>
+                    Background ability boost{' '}
+                    <span style={S.dim}>(+3 total: one +2/one +1, or three +1s)</span>
+                  </h3>
+                  <AsiPicker
+                    eligible={ctx.eligibleAbilities}
+                    value={draft.asi}
+                    onChange={(asi) => patch(active, { asi })}
+                  />
+                  <p style={{ ...S.dim, color: asiTotal === 3 ? undefined : 'var(--accent-red)' }}>
+                    current total: +{asiTotal}
+                  </p>
+                </section>
+
+                <section style={S.section}>
+                  <h3 style={S.h3}>
+                    Skills{' '}
+                    <span style={S.dim}>
+                      ({draft.skillProficiencies.length}/{ctx.skillCount})
+                    </span>
+                  </h3>
+                  {ctx.backgroundSkills.length > 0 && (
+                    <p style={{ ...S.dim, marginBottom: 'var(--space-sm)' }}>
+                      {draft.background} already grants {ctx.backgroundSkills.join(' & ')}.
+                    </p>
+                  )}
+                  <div style={S.skillGrid}>
+                    {ctx.skillOptions.map((skill) => {
+                      const on = draft.skillProficiencies.includes(skill);
+                      return (
+                        <button
+                          key={skill}
+                          onClick={() => toggleSkill(skill)}
+                          style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                        >
+                          {skill}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section style={S.section}>
+                  <div style={S.row3}>
+                    <LetterPick
+                      label="Class equipment"
+                      letters={ctx.classLetters}
+                      value={draft.classEquipmentChoice}
+                      onChange={(v) => patch(active, { classEquipmentChoice: v })}
+                    />
+                    <LetterPick
+                      label="Background equipment"
+                      letters={ctx.backgroundLetters}
+                      value={draft.backgroundEquipmentChoice}
+                      onChange={(v) => patch(active, { backgroundEquipmentChoice: v })}
+                    />
+                    <Select
+                      label="Armor (optional)"
+                      value={draft.armor}
+                      options={['', ...armorNames]}
+                      onChange={(v) => patch(active, { armor: v })}
+                    />
+                  </div>
+                  <div style={S.field}>
+                    <span style={S.label}>Off-hand</span>
+                    <button
+                      type="button"
+                      onClick={() => patch(active, { shield: !draft.shield })}
+                      style={{
+                        ...S.chip,
+                        ...(draft.shield ? S.chipOn : null),
+                        alignSelf: 'flex-start',
+                      }}
+                    >
+                      {draft.shield ? '✦ Shield' : 'Carry a shield'}
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
           </div>
 
           {buildError && (
@@ -853,14 +915,16 @@ function AsiPicker({
         </>
       ) : (
         <span style={S.dim}>
-          +1 to {eligible.slice(0, 3).map((a) => ABILITY_LABEL[a]).join(', ')}
+          +1 to{' '}
+          {eligible
+            .slice(0, 3)
+            .map((a) => ABILITY_LABEL[a])
+            .join(', ')}
         </span>
       )}
 
       {entries.length > 0 && (
-        <span style={S.dim}>
-          {entries.map(([k, v]) => `${ABILITY_LABEL[k]} +${v}`).join(', ')}
-        </span>
+        <span style={S.dim}>{entries.map(([k, v]) => `${ABILITY_LABEL[k]} +${v}`).join(', ')}</span>
       )}
     </div>
   );
