@@ -1,4 +1,4 @@
-import { describe, test } from 'vitest';
+import { describe, test, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   Character,
@@ -11,6 +11,13 @@ import {
   characterSummary,
   type AbilityScores,
 } from '../../src/engine/character';
+import { setDiceRng, resetDiceRng } from '../../src/engine/dice';
+
+/** An RNG that yields the given d20 faces in order (then 10s). */
+function d20Queue(...faces: number[]): () => number {
+  const q = [...faces];
+  return () => ((q.shift() ?? 10) - 0.5) / 20;
+}
 
 const baseAbilityScores: AbilityScores = {
   str: 16,
@@ -719,6 +726,61 @@ describe('Character', () => {
       assert.equal(c.hasInspiration, false);
       c.longRest();
       assert.equal(c.hasInspiration, true);
+    });
+
+    describe('Halfling Luck / Heroic Inspiration reroll', () => {
+      afterEach(() => resetDiceRng());
+      const flat: AbilityScores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+      const luckling = () =>
+        new Character({
+          name: 'Pip',
+          abilityScores: flat,
+          maxHP: 10,
+          ac: 15,
+          traits: [{ name: 'Luck', source: 'species' }],
+        });
+
+      test('Halfling Luck rerolls a natural 1 and keeps the new die', () => {
+        setDiceRng(d20Queue(1, 2));
+        const r = luckling().rollAbilityCheck('dex', 10);
+        assert.deepEqual(r.roll.rolls, [1, 2]);
+        assert.equal(r.roll.chosen, 2);
+      });
+
+      test('without Luck a natural 1 stands', () => {
+        setDiceRng(d20Queue(1, 20));
+        const c = new Character({ name: 'T', abilityScores: flat, maxHP: 10, ac: 15 });
+        assert.deepEqual(c.rollAbilityCheck('dex', 10).roll.rolls, [1]);
+      });
+
+      test('Heroic Inspiration is spent to reroll a failed check and cleared', () => {
+        setDiceRng(d20Queue(4, 18));
+        const c = new Character({ name: 'T', abilityScores: flat, maxHP: 10, ac: 15 });
+        c.grantInspiration();
+        const r = c.rollAbilityCheck('dex', 15);
+        assert.equal(r.success, true);
+        assert.equal(c.hasInspiration, false);
+        assert.deepEqual(r.roll.rolls, [4, 18]);
+      });
+
+      test('Heroic Inspiration is kept when the roll already succeeds', () => {
+        setDiceRng(d20Queue(18));
+        const c = new Character({ name: 'T', abilityScores: flat, maxHP: 10, ac: 15 });
+        c.grantInspiration();
+        c.rollAbilityCheck('dex', 15);
+        assert.equal(c.hasInspiration, true);
+      });
+
+      test('Luck rerolls a natural-1 death save', () => {
+        setDiceRng(d20Queue(1, 12));
+        const c = luckling();
+        c.hp = 0;
+        c.addCondition('Unconscious');
+        const { roll } = c.rollDeathSave();
+        assert.equal(roll.chosen, 12);
+        assert.equal(c.deathSaveFailures, 0);
+        assert.equal(c.deathSaveSuccesses, 1);
+      });
     });
 
     test('tempHP fully absorbs damage, leaving hp unchanged', () => {

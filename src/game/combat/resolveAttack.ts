@@ -64,7 +64,12 @@ function selfAdvDis(conds: Condition[]): AdvState {
   let disadvantage = false;
   for (const c of conds) {
     if (c.name === 'Invisible') advantage = true;
-    if (c.name === 'Poisoned' || c.name === 'Prone' || c.name === 'Restrained' || c.name === 'Blinded')
+    if (
+      c.name === 'Poisoned' ||
+      c.name === 'Prone' ||
+      c.name === 'Restrained' ||
+      c.name === 'Blinded'
+    )
       disadvantage = true;
   }
   return { advantage, disadvantage };
@@ -146,9 +151,24 @@ function runAttack(
   );
 
   const targetAC =
-    targetSlot.ref instanceof Character ? targetSlot.ref.effectiveAC() : (targetSlot.ref as Monster).ac;
-  const roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+    targetSlot.ref instanceof Character
+      ? targetSlot.ref.effectiveAC()
+      : (targetSlot.ref as Monster).ac;
   const critRange = shape.critRange ?? 20;
+  const wouldHit = (r: {
+    chosen: number;
+    isCriticalMiss: boolean;
+    isCriticalHit: boolean;
+    total: number;
+  }) =>
+    r.chosen >= critRange
+      ? !r.isCriticalMiss
+      : r.isCriticalHit || (!r.isCriticalMiss && r.total >= targetAC);
+  let roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+  // Halfling Luck / Heroic Inspiration: PC attacker rerolls a natural 1 or a miss.
+  if (attackerSlot.ref instanceof Character) {
+    roll = attackerSlot.ref.applyLuck(roll, { failed: !wouldHit(roll) });
+  }
   const rolledCrit = roll.chosen >= critRange && !roll.isCriticalMiss;
   const isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
   const hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);

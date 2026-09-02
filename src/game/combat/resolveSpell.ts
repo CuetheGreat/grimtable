@@ -33,11 +33,15 @@ function spellMod(caster: Character): number {
 }
 
 function spellAttackBonus(caster: Character): number {
-  return spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+  return (
+    spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1))
+  );
 }
 
 function spellSaveDC(caster: Character): number {
-  return 8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+  return (
+    8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1))
+  );
 }
 
 function targetAC(ref: Character | Monster): number {
@@ -83,7 +87,10 @@ export function resolveSpell(
 
   if (!effect.isCantrip) {
     if (slotLevel < effect.level) {
-      return { cast: false, reason: `slot level ${slotLevel} is below spell level ${effect.level}` };
+      return {
+        cast: false,
+        reason: `slot level ${slotLevel} is below spell level ${effect.level}`,
+      };
     }
     if (!caster.expendSlot(slotLevel)) {
       return { cast: false, reason: `no level-${slotLevel} slot available` };
@@ -109,8 +116,12 @@ export function resolveSpell(
 
     switch (effect.kind) {
       case 'attack-damage': {
-        const roll = rollD20({ modifier: spellAttackBonus(caster) });
-        const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC(tRef));
+        const ac = targetAC(tRef);
+        let roll = rollD20({ modifier: spellAttackBonus(caster) });
+        roll = caster.applyLuck(roll, {
+          failed: !(roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac)),
+        });
+        const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac);
         const crit = roll.isCriticalHit;
         let dmg = 0;
         if (hit && dice) {

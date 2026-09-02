@@ -458,6 +458,33 @@ export class Character {
     return (this.hp <= 0 && this.deathSaveFailures >= 3) || this.exhaustionLevel() >= 6;
   }
 
+  /**
+   * Halfling Luck / Heroic Inspiration reroll of a d20 test. Luck rerolls a natural 1 and the new
+   * die must be used; failing that, a `failed` roll spends Heroic Inspiration (if held) to reroll.
+   * Returns the (possibly new) roll — recomputing total and crit flags, appending the extra die.
+   */
+  applyLuck(roll: D20RollResult, opts?: { failed?: boolean }): D20RollResult {
+    const hasHalflingLuck = this.traits.some((t) => t.name === 'Luck');
+    if (hasHalflingLuck && roll.chosen === 1) return this.rerollD20(roll);
+    if (opts?.failed && this.hasInspiration) {
+      this.hasInspiration = false;
+      return this.rerollD20(roll);
+    }
+    return roll;
+  }
+
+  private rerollD20(roll: D20RollResult): D20RollResult {
+    const die = rollDie(20);
+    return {
+      ...roll,
+      rolls: [...roll.rolls, die],
+      chosen: die,
+      total: die + roll.modifier,
+      isCriticalHit: die === 20,
+      isCriticalMiss: die === 1,
+    };
+  }
+
   isUnconscious(): boolean {
     return this.hp <= 0 && !this.isDead();
   }
@@ -475,6 +502,8 @@ export class Character {
       throw new Error(`${this.name} is not unconscious and cannot make death saves.`);
     }
     const result = rollCheck(10);
+    result.roll = this.applyLuck(result.roll, { failed: result.roll.total < 10 });
+    result.success = result.roll.total >= 10;
     if (result.roll.isCriticalHit) {
       this.hp = 1;
       this.deathSaveSuccesses = 0;
@@ -570,6 +599,11 @@ export class Character {
       advantage: advantage || traitAdvantage,
       disadvantage: disadvantage || conditionDisadvantage,
     });
+    // Halfling Luck / Heroic Inspiration reroll before the outcome is read.
+    if (!autoFail) {
+      result.roll = this.applyLuck(result.roll, { failed: !result.success });
+      result.success = result.roll.total >= dc;
+    }
     if (isSavingThrow) {
       if (result.roll.isCriticalHit) {
         result.success = true;
