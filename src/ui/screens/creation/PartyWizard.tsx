@@ -26,7 +26,7 @@ import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../../game/progression/createParty';
 import type { Party } from '../../../game/party/Party';
-import type { Ability, AbilityScores } from '../../../engine/character';
+import type { Ability, AbilityScores, Character } from '../../../engine/character';
 import type {
   Open5eBackground,
   Open5eClass,
@@ -222,10 +222,12 @@ export interface PartyWizardProps {
   runSeed: string;
   /** Extra rerolls per PC granted by the Auspicious Start meta boon. */
   bonusRerolls?: number;
+  /** Back out of creation to the start screen. */
+  onCancel: () => void;
   onComplete: (party: Party) => void;
 }
 
-export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWizardProps) {
+export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }: PartyWizardProps) {
   const maxRerolls = BASE_REROLLS + bonusRerolls;
   const { data: index, loading, error } = useSrdIndex();
   const narrow = useIsNarrow();
@@ -234,6 +236,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
   const [active, setActive] = useState(0);
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
+  const [review, setReview] = useState<Party | null>(null);
 
   const patch = (i: number, p: Partial<DraftPC>) =>
     setDrafts((d) => d.map((pc, idx) => (idx === i ? { ...pc, ...p } : pc)));
@@ -380,7 +383,8 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
 
   const allValid = drafts.every((pc, i) => pcValid(pc, contexts[i], i));
 
-  const begin = async () => {
+  // Build the party (for the review step); "Descend" then just hands the built party up.
+  const buildAndReview = async () => {
     setBuilding(true);
     setBuildError(null);
     try {
@@ -404,7 +408,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
       const scores = drafts.map((pc) => pc.scores as AbilityScores);
       // Starting gold comes from each PC's chosen equipment option; no flat stipend.
       const party = await createParty(choices, scores, srdFinders);
-      onComplete(party);
+      setReview(party);
     } catch (e) {
       setBuildError(String(e));
     } finally {
@@ -425,10 +429,24 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
   const backgroundNames = index.backgrounds.map((b) => b.name);
   const armorNames = index.armor.map((a) => a.name);
 
+  if (review) {
+    return (
+      <PartyReview
+        party={review}
+        seed={runSeed}
+        onEdit={() => setReview(null)}
+        onDescend={() => onComplete(review)}
+      />
+    );
+  }
+
   return (
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
         <span className="gt-wordmark">
+          <button onClick={onCancel} style={S.backBtn} title="Back to start">
+            ‹
+          </button>
           <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
           Assemble your party
         </span>
@@ -795,9 +813,9 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
             <button
               style={{ ...S.btnPrimary, opacity: allValid && !building ? 1 : 0.5 }}
               disabled={!allValid || building}
-              onClick={begin}
+              onClick={buildAndReview}
             >
-              {building ? 'Building…' : 'Descend'}
+              {building ? 'Assembling…' : 'Review party'}
             </button>
           </div>
         </div>
@@ -808,6 +826,119 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
 
 function fmtMod(m: number): string {
   return m >= 0 ? `+${m}` : `${m}`;
+}
+
+/** Final check before committing: the four built sheets, headline numbers only. */
+function PartyReview({
+  party,
+  seed,
+  onEdit,
+  onDescend,
+}: {
+  party: Party;
+  seed: string;
+  onEdit: () => void;
+  onDescend: () => void;
+}) {
+  return (
+    <div className="gt-screen">
+      <header className="gt-topbar gt-gutter">
+        <span className="gt-wordmark">
+          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
+          Review your party
+        </span>
+        <span style={S.readyPill}>
+          <span style={{ color: 'var(--ash)' }}>seed {seed} · </span>
+          {party.gold} gp
+        </span>
+      </header>
+
+      <div className="gt-gutter gt-scroll" style={{ paddingBlock: 'var(--space-xl)' }}>
+        <div style={S.reviewGrid}>
+          {party.members.map((m) => (
+            <ReviewCard key={m.name} c={m} />
+          ))}
+        </div>
+
+        <div style={{ ...S.footer, marginTop: 'var(--space-xl)' }}>
+          <button style={S.btn} onClick={onEdit}>
+            ‹ Keep editing
+          </button>
+          <button style={S.btnPrimary} onClick={onDescend}>
+            Descend
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReviewCard({ c }: { c: Character }) {
+  const abilities = Object.keys(ABILITY_LABEL) as Ability[];
+  const saves = new Set(c.savingThrowProficiencies ?? []);
+  const skills = (c.proficiencies ?? []).filter((p) =>
+    (SKILL_NAMES as readonly string[]).includes(p),
+  );
+  const isCaster = (c.spellSlotsMax ?? []).some((n) => n > 0) || (c.cantripsKnown ?? []).length > 0;
+  return (
+    <div style={S.reviewCard}>
+      <div style={S.panelHead}>
+        <span style={S.panelSigil}>
+          <Sigil cls={c.characterClass ?? ''} size={40} />
+        </span>
+        <div>
+          <h3 style={{ ...S.panelTitle, fontSize: '1.3rem' }}>{c.name}</h3>
+          <span style={S.panelSub}>
+            {c.race} {c.characterClass} · {c.background}
+          </span>
+        </div>
+      </div>
+
+      <div style={S.reviewStatRow}>
+        <span>
+          HP <b style={{ color: 'var(--brass-lit)' }}>{c.maxHP}</b>
+        </span>
+        <span>
+          AC <b style={{ color: 'var(--brass-lit)' }}>{c.effectiveAC()}</b>
+        </span>
+        <span>
+          Speed <b style={{ color: 'var(--brass-lit)' }}>{c.speed}</b>
+        </span>
+        <span>
+          PB <b style={{ color: 'var(--brass-lit)' }}>+{c.proficiencyBonus}</b>
+        </span>
+      </div>
+
+      <div style={S.reviewScores}>
+        {abilities.map((a) => (
+          <div key={a} style={S.scoreCell}>
+            <span style={S.scoreLabel}>
+              {ABILITY_LABEL[a]}
+              {saves.has(a) && <span style={{ color: 'var(--accent-green)' }}> ◆</span>}
+            </span>
+            <span style={S.scoreVal}>{c.abilityScores[a]}</span>
+            <span style={S.scoreMod}>{fmtMod(c.abilityModifier(a))}</span>
+          </div>
+        ))}
+      </div>
+
+      <p style={S.reviewLine}>
+        <span style={S.reviewKey}>Skills</span> {skills.join(', ') || '—'}
+      </p>
+      {(c.feats ?? []).length > 0 && (
+        <p style={S.reviewLine}>
+          <span style={S.reviewKey}>Feats</span> {(c.feats ?? []).join(', ')}
+        </p>
+      )}
+      {isCaster && (
+        <p style={S.reviewLine}>
+          <span style={S.reviewKey}>Spells</span> {(c.cantripsKnown ?? []).length} cantrips,{' '}
+          {(c.spellsPrepared ?? []).length} prepared, slots [
+          {(c.spellSlotsMax ?? []).slice(1).join('/')}]
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** Full-screen crest + message, shared by the SRD loading and error states. */
@@ -1221,5 +1352,57 @@ const S: Record<string, React.CSSProperties> = {
     lineHeight: 1.45,
     margin: 0,
     whiteSpace: 'pre-line',
+  },
+  backBtn: {
+    background: 'transparent',
+    border: '1px solid var(--line-lit)',
+    color: 'var(--bone-dim)',
+    width: 26,
+    height: 26,
+    lineHeight: '22px',
+    padding: 0,
+    marginRight: 6,
+    fontSize: '1.1rem',
+    cursor: 'pointer',
+  },
+  reviewGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+    gap: 'var(--space-lg)',
+  },
+  reviewCard: {
+    background: 'var(--slab)',
+    border: '2px solid var(--line-lit)',
+    boxShadow: 'inset 0 0 0 1px var(--line)',
+    padding: 'var(--space-lg)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+  },
+  reviewStatRow: {
+    display: 'flex',
+    gap: 'var(--space-md)',
+    flexWrap: 'wrap',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.82rem',
+    color: 'var(--bone-dim)',
+    borderTop: '1px solid var(--line-lit)',
+    paddingTop: 'var(--space-sm)',
+  },
+  reviewScores: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+  reviewLine: {
+    fontSize: '0.8rem',
+    color: 'var(--bone-dim)',
+    lineHeight: 1.4,
+    margin: 0,
+  },
+  reviewKey: {
+    fontFamily: 'var(--font-display)',
+    fontSize: '0.68rem',
+    fontWeight: 600,
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    color: 'var(--ash)',
+    marginRight: 6,
   },
 };

@@ -140,6 +140,7 @@ function Shell() {
         <PartyWizard
           runSeed={screen.seed}
           bonusRerolls={boonRank(meta, 'lucky-start')}
+          onCancel={() => setScreen({ name: 'start' })}
           onComplete={(party) => {
             startRun(party, screen.seed);
             setScreen({ name: 'run' });
