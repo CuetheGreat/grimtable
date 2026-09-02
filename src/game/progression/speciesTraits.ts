@@ -14,8 +14,9 @@
  *
  * Wired elsewhere: Relentless Endurance / Resourceful (character.ts takeDamage & longRest),
  * Adrenaline Rush (CombatSession Dash), Halfling Luck (Character.applyLuck), Giant Ancestry
- * riders (resolvePcAttack), lineage L3/L5 spells (resolveLevelUp). Still descriptive-only:
- * Stonecunning, Trance, Breath Weapon, Powerful Build, Naturally Stealthy. See featureCoverage.md.
+ * riders (resolvePcAttack), lineage L3/L5 spells (resolveLevelUp), Breath Weapon (a
+ * `Breath Weapon` resource here; the action is in CombatSession/resolveBreathWeapon). Still
+ * descriptive-only: Stonecunning, Trance, Powerful Build, Naturally Stealthy. See featureCoverage.md.
  *
  * HP: Dwarven Toughness ("+1 HP now, +1 per level") is applied by `buildCharacterFromSRD` /
  * `resolveLevelUp` — this module records the trait but must NOT touch maxHP.
@@ -191,7 +192,8 @@ export async function applySpeciesTraits(
     }
   }
 
-  // Dragonborn Draconic Ancestry: a dragon colour -> Resistance to its damage type.
+  // Dragonborn Draconic Ancestry: a dragon colour -> Resistance to its damage type + a Breath
+  // Weapon charge pool (the damage type comes from this ancestry).
   if (draconicAncestryOptions(species) && choice.speciesLineage) {
     const type = DRACONIC_ANCESTORS[choice.speciesLineage];
     if (type) {
@@ -201,6 +203,9 @@ export async function applySpeciesTraits(
         damageResistances: [type],
       });
     }
+  }
+  if (species.traits.some((t) => t.name === 'Breath Weapon')) {
+    character.addResource('Breath Weapon', character.proficiencyBonus, 'longRest');
   }
 
   // Gnome Gnomish Lineage: a lineage -> its level-1 cantrips + the chosen spellcasting ability.

@@ -15,6 +15,7 @@ import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
 import { resolvePrimaryWeapon, weaponRange } from './weapons';
 import { featureState } from '../progression/classFeatures';
+import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
 import { TUNING } from '../config/tuning';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
@@ -322,6 +323,46 @@ export function resolvePcAttack(
     log,
     opts,
   );
+}
+
+/**
+ * Dragonborn Breath Weapon: replaces an attack. Every enemy in the breather's band makes a Dex
+ * save vs `8 + CON + PB`; `Nd10` of the Draconic Ancestry damage type (N = 1/2/3/4 at levels
+ * 1/5/11/17), halved on a success. Spends one "Breath Weapon" charge. No-op without a charge.
+ */
+export function resolveBreathWeapon(enc: BandEncounter, pcId: string, log: CombatLog): void {
+  const pc = enc.slot(pcId)!.ref as Character;
+  if (!pc.useResource('Breath Weapon')) return;
+
+  const level = pc.level ?? 1;
+  const n = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
+  const dc = 8 + pc.abilityModifier('con') + pc.proficiencyBonus;
+  const colour = (
+    pc.traits.find((t) => t.name.startsWith('Draconic Ancestry: '))?.name ?? ''
+  ).split(': ')[1];
+  const type = DRACONIC_ANCESTORS[colour] ?? 'fire';
+  const band = enc.bandOf(pcId);
+
+  for (const e of enc.enemiesOf(pcId)) {
+    if (e.band !== band) continue;
+    const ref = enc.slot(e.id)?.ref;
+    if (!(ref instanceof Monster)) continue;
+    const save = ref.savingThrow('dex', dc);
+    let dmg = Math.max(0, rollDamage(`${n}d10`).total);
+    if (save.success) dmg = Math.floor(dmg / 2);
+    ref.takeDamage(dmg);
+    log.push({
+      kind: 'save',
+      who: ref.name,
+      ability: 'dex',
+      dc,
+      natural: save.natural,
+      total: save.total,
+      success: save.success,
+      effect: `Breath Weapon (${dmg} ${type})`,
+    });
+    if (ref.isDown()) log.push({ kind: 'defeated', who: ref.name, xp: ref.xp });
+  }
 }
 
 /** Resolve one of a monster's attack profiles against a target. */

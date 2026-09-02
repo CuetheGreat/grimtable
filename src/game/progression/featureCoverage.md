@@ -16,6 +16,7 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | any                  | Darkvision                      | Range recorded on the trait name; no lighting model yet                                                                                                                                            |
 | Elf / Tiefling       | Elven Lineage / Fiendish Legacy | Level-1 cell parsed (`parseLineageLevel1Benefit`): Darkvision range, Speed, damage Resistance, granted cantrip                                                                                     |
 | Dragonborn           | Draconic Ancestry               | Colour picker (`DRACONIC_ANCESTORS`) → Resistance to the dragon's damage type (`Trait.damageResistances`)                                                                                          |
+| Dragonborn           | Breath Weapon                   | `breathWeapon` combat action (`resolveBreathWeapon`): every enemy in the band makes a Dex save vs `8+CON+PB`, `Nd10` (1/2/3/4 at L1/5/11/17) of the ancestry type, half on save; PB / long rest    |
 | Gnome                | Gnomish Lineage                 | Forest / Rock picker → the lineage's level-1 cantrips + the chosen INT/WIS/CHA spellcasting ability on the trait                                                                                   |
 | Goliath              | Giant Ancestry                  | Rider-boon picker (`GIANT_BOONS`: Fire's Burn / Frost's Chill / Hill's Tumble) → on a damaging hit, spend `Giant's Might` (PB / long rest) for +1d10 fire, +1d6 cold, or Prone (`resolvePcAttack`) |
 | Orc                  | Relentless Endurance            | `takeDamage` drops to 1 HP instead of 0, once per long rest, unless killed outright                                                                                                                |
@@ -41,7 +42,8 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 ## Recorded only (descriptive trait, no mechanical hook)
 
 - Stonecunning, Trance, Halfling Nimbleness, Naturally Stealthy, Powerful Build.
-- Breath Weapon (Dragonborn) — a new combat action; Tier 2.
+- Breath Weapon in the auto-resolve loop (`turnLoop`) — offered only in the
+  interactive `CombatSession`; the AI never chooses it.
 - Giant Ancestry (Goliath) reaction/teleport boons — Stone's Endurance, Storm's
   Thunder, Cloud's Jaunt — not offered; they need a reaction window. Frost's
   Chill's speed-reduction rider is also skipped (movement is band-abstract);

@@ -15,7 +15,12 @@ import { TUNING } from '../config/tuning';
 import type { BandEncounter } from './BandEncounter';
 import { Monster } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
-import { resolveMonsterAttack, resolvePcAttack, withMod } from './resolveAttack';
+import {
+  resolveBreathWeapon,
+  resolveMonsterAttack,
+  resolvePcAttack,
+  withMod,
+} from './resolveAttack';
 import { resolveSpell } from './resolveSpell';
 import { resolveDeathSaveTurn } from './turnLoop';
 import { BANDS, bandMoveBudget, bandsBetween, reaches, type Band } from './bands';
@@ -43,6 +48,7 @@ export type CombatChoice =
   | { kind: 'disengage'; label: string }
   | { kind: 'rage'; label: string }
   | { kind: 'secondWind'; label: string }
+  | { kind: 'breathWeapon'; label: string }
   | { kind: 'endTurn'; label: string };
 
 /**
@@ -165,6 +171,10 @@ export class CombatSession {
       const sw = pc.getResource('Second Wind');
       if (pc.characterClass === 'Fighter' && (sw?.current ?? 0) > 0) {
         out.push({ kind: 'secondWind', label: 'Second Wind (heal)' });
+      }
+      const breath = pc.getResource('Breath Weapon');
+      if ((breath?.current ?? 0) > 0 && enemies.some((e) => e.band === band)) {
+        out.push({ kind: 'breathWeapon', label: 'Breath Weapon' });
       }
       // Spells.
       if (this.book) {
@@ -403,6 +413,10 @@ export class CombatSession {
         });
         break;
       }
+      case 'breathWeapon':
+        resolveBreathWeapon(this.enc, actorId, this.log);
+        this.turn.hasActed = true;
+        break;
       case 'dash': {
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;

@@ -238,4 +238,43 @@ describe('CombatSession', () => {
     session.act(dash!);
     expect(grok.tempHP).toBe(grok.proficiencyBonus);
   });
+
+  test('Dragonborn Breath Weapon: hits every enemy in the band and spends a charge', async () => {
+    initializeRNG('breath');
+    wireDiceToSeededRng();
+    const choice: PartyMemberChoice = {
+      name: 'Rax',
+      species: 'Dragonborn',
+      class: 'Fighter',
+      background: 'Soldier',
+      skillProficiencies: ['Athletics', 'Intimidation'],
+      abilityScoreIncrease: { str: 2, con: 1 },
+      classEquipmentChoice: 'A',
+      backgroundEquipmentChoice: 'A',
+      speciesLineage: 'Red', // fire
+    };
+    const scores = rollAndAssignAbilityScores('breath', 0, 0, {
+      name: 'Fighter',
+      saving_throws: [],
+    }).scores;
+    const p = await createParty([choice], [scores], srdFinders);
+    const rax = p.member('Rax')!;
+    const bw = rax.getResource('Breath Weapon')!;
+    expect(bw.max).toBe(rax.proficiencyBonus);
+
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Rax: 'melee' },
+      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+    });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const breath = session.choices().find((c) => c.kind === 'breathWeapon');
+    expect(breath).toBeDefined();
+    session.act(breath!);
+    expect(rax.getResource('Breath Weapon')!.current).toBe(bw.max - 1);
+    // Both goblins took at least the half-on-save damage.
+    expect(mons.every((m) => m.hp < m.maxHp)).toBe(true);
+  });
 });
