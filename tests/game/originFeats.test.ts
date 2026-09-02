@@ -113,3 +113,28 @@ describe('applyOriginFeat', () => {
     expect(pc.proficiencies).toEqual(expect.arrayContaining(['Arcana', 'Nature', 'Survival']));
   });
 });
+
+describe('applyVersatileFeat (Human Versatile)', () => {
+  test("adds the chosen feat alongside the background's and applies its mechanics", async () => {
+    const pc = await buildOne({ species: 'Human', background: 'Soldier', versatileFeat: 'Tough' });
+    expect(pc.feats).toEqual(expect.arrayContaining(['Savage Attacker', 'Tough']));
+    const conMod = Math.floor((pc.abilityScores.con - 10) / 2);
+    expect(pc.maxHP).toBe(10 + conMod + 2); // Tough's +2 at level 1
+  });
+
+  test('no versatileFeat on the choice -> nothing extra', async () => {
+    const pc = await buildOne({ species: 'Human', background: 'Guard' }); // Guard grants Alert
+    expect(pc.feats).toEqual(['Alert']);
+  });
+
+  test('is idempotent when it duplicates the background feat', async () => {
+    const pc = await buildOne({
+      species: 'Human',
+      background: 'Farmer', // grants Tough
+      versatileFeat: 'Tough',
+    });
+    expect(pc.feats.filter((f) => f === 'Tough')).toHaveLength(1);
+    const conMod = Math.floor((pc.abilityScores.con - 10) / 2);
+    expect(pc.maxHP).toBe(10 + conMod + 2); // applied once, not twice
+  });
+});

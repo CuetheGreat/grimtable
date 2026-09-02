@@ -22,6 +22,7 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | bg → Lucky | Lucky | `Luck` resource pool of PB, long-rest recharge |
 | bg → Magic Initiate | Magic Initiate | Non-caster only: 2 cantrips + 1 L1 spell + one L1 slot. Full casters: recorded only |
 | bg → Skilled | Skilled | 3 chosen skill proficiencies |
+| Human | Versatile | A second, freely-chosen Origin feat, applied through the same switch (`applyVersatileFeat`). Magic Initiate / Skilled via this path are recorded only — the wizard collects no sub-choice for them. |
 
 Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 (`Character.resistsDamageType`). Save Advantage vs a condition is consumed in
@@ -30,7 +31,9 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 ## Recorded only (descriptive trait, no mechanical hook)
 
 - Stonecunning, Trance, Halfling Nimbleness, Naturally Stealthy, Powerful Build,
-  Resourceful, Versatile, Adrenaline Rush.
+  Adrenaline Rush.
+- Resourceful (Human) — Heroic Inspiration on a long rest. No inspiration model
+  in the engine yet.
 - Relentless Endurance (Orc) — drop to 1 HP instead of 0, once/long-rest. High
   value; needs a hook in the downed path.
 - Halfling Luck — reroll a natural 1 on a d20 test. Needs a dice-layer hook.

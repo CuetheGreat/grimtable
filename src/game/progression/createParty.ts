@@ -14,7 +14,7 @@ import { Party } from '../party/Party';
 import { hydrateSpellcasting } from './hydrateSpellcasting';
 import { applyClassFeatures } from './classFeatures';
 import { applySpeciesTraits } from './speciesTraits';
-import { applyOriginFeat } from './originFeats';
+import { applyOriginFeat, applyVersatileFeat } from './originFeats';
 
 export interface PartyMemberChoice {
   name: string;
@@ -38,6 +38,8 @@ export interface PartyMemberChoice {
   speciesSkillChoice?: string;
   /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
   originSkillChoices?: string[];
+  /** Human's Versatile trait: a second Origin feat of choice. */
+  versatileFeat?: string;
 }
 
 /** Builds one Character's CharacterOptions from a choice + its rolled base ability scores. */
@@ -90,6 +92,7 @@ export async function createParty(
       // can extend an already-built loadout (and seed one for a non-caster).
       await applySpeciesTraits(c, choices[i], srd);
       await applyOriginFeat(c, choices[i], srd);
+      await applyVersatileFeat(c, choices[i].versatileFeat);
       // Party-based play pools gold: fold each PC's starting coins into the shared purse and
       // zero their personal pouch.
       startingGold += c.gold;

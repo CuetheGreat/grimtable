@@ -22,6 +22,7 @@ import {
   SKILL_NAMES,
 } from '../../../engine/srd2024parse';
 import { lineageTrait, skillChoiceOptions } from '../../../game/progression/speciesTraits';
+import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../../game/progression/createParty';
 import type { Party } from '../../../game/party/Party';
@@ -67,6 +68,8 @@ interface DraftPC {
   speciesSkillChoice: string;
   /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
   originSkillChoices: string[];
+  /** Human Versatile: a second Origin feat of choice. */
+  versatileFeat: string;
 }
 
 /** Everything derived from a PC's chosen class + background + species records. */
@@ -93,6 +96,8 @@ interface DraftContext {
   /** Extra skill picks the origin feat grants (Skilled -> 3). */
   originSkillCount: number;
   originSkillOptions: string[];
+  /** Origin feats a Human's Versatile trait may pick, or [] if the species has no such trait. */
+  versatileFeatOptions: string[];
 }
 
 const DEFAULT_PARTY: Array<Pick<DraftPC, 'name' | 'className' | 'species' | 'background'>> = [
@@ -117,6 +122,7 @@ function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'backgr
     lineageSpellAbility: '',
     speciesSkillChoice: '',
     originSkillChoices: [],
+    versatileFeat: '',
   };
 }
 
@@ -197,6 +203,10 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
         );
         const speciesSkillOptions = skillTrait ? skillChoiceOptions(skillTrait.desc) : [];
 
+        // Human Versatile: a second Origin feat of choice.
+        const hasVersatile = species.traits.some((t) => /gain an Origin feat/i.test(t.desc));
+        const versatileFeatOptions = hasVersatile ? [...ORIGIN_FEATS] : [];
+
         // Origin feat granted by the background.
         const featBenefit = background.benefits.find((b) => b.type === 'feat');
         const featRaw = featBenefit?.desc ?? '';
@@ -245,6 +255,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
             originFeatDesc,
             originSkillCount,
             originSkillOptions: [...SKILL_NAMES],
+            versatileFeatOptions,
           },
         }));
       } catch {
@@ -274,6 +285,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
       speciesLineage: '',
       lineageSpellAbility: '',
       speciesSkillChoice: '',
+      versatileFeat: '',
     });
 
   const rerollsLeft = maxRerolls - draft.rerollCount;
@@ -330,6 +342,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
       pc.speciesLineage === '' ||
       !!pc.lineageSpellAbility) &&
     (c.speciesSkillOptions.length === 0 || !!pc.speciesSkillChoice) &&
+    (c.versatileFeatOptions.length === 0 || !!pc.versatileFeat) &&
     pc.originSkillChoices.length === c.originSkillCount;
 
   function asiTotalOf(pc: DraftPC) {
@@ -357,6 +370,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
         lineageSpellAbility: pc.lineageSpellAbility || undefined,
         speciesSkillChoice: pc.speciesSkillChoice || undefined,
         originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
+        versatileFeat: pc.versatileFeat || undefined,
       }));
       const scores = drafts.map((pc) => pc.scores as AbilityScores);
       // Starting gold comes from each PC's chosen equipment option; no flat stipend.
@@ -550,6 +564,24 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onComplete }: PartyWiza
                         </button>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {ctx.versatileFeatOptions.length > 0 && (
+                  <div style={{ ...S.field, marginTop: 'var(--space-md)' }}>
+                    <span style={S.label}>Versatile — extra Origin feat</span>
+                    <select
+                      value={draft.versatileFeat}
+                      onChange={(e) => patch(active, { versatileFeat: e.target.value })}
+                      style={S.input}
+                    >
+                      <option value="">— choose —</option>
+                      {ctx.versatileFeatOptions.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </section>
