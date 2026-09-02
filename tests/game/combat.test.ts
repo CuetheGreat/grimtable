@@ -73,15 +73,18 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function makeParty(seed = 'combat'): Promise<Party> {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders, { gold: 0 });
 }
 
 async function goblins(n: number): Promise<Monster[]> {
   const block = (await loadStatBlock('goblin')) as SrdStatBlock;
-  return Array.from({ length: n }, (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }));
+  return Array.from(
+    { length: n },
+    (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }),
+  );
 }
 
 describe('Monster', () => {
@@ -259,7 +262,9 @@ describe('resolveAttack', () => {
     }
     expect(bram.deathSaveFailures).toBeGreaterThanOrEqual(2);
     expect(bram.hp).toBe(0);
-    expect(log.ofKind('death-save').some((e) => e.who === 'Bram' && e.result === 'failure')).toBe(true);
+    expect(log.ofKind('death-save').some((e) => e.who === 'Bram' && e.result === 'failure')).toBe(
+      true,
+    );
   });
 });
 
@@ -326,11 +331,56 @@ describe('runAutoEncounter', () => {
     const enc = new BandEncounter({
       party: await makeParty(),
       monsters: bears,
-      monsterBands: Object.fromEntries(bears.map((b) => [b.name, "melee" as const])),
+      monsterBands: Object.fromEntries(bears.map((b) => [b.name, 'melee' as const])),
     });
     const log = new CombatLog();
     const result = runAutoEncounter(enc, log);
     expect(result.outcome).toBe('party-defeat');
     expect(enc.party.isWiped()).toBe(true);
+  });
+});
+
+describe('Goliath Giant Ancestry rider', () => {
+  test("Fire's Burn adds damage on a hit and spends Giant's Might", async () => {
+    initializeRNG('giant');
+    wireDiceToSeededRng();
+    const choice: PartyMemberChoice = {
+      name: 'Karn',
+      species: 'Goliath',
+      class: 'Barbarian',
+      background: 'Soldier',
+      skillProficiencies: ['Athletics', 'Intimidation'],
+      abilityScoreIncrease: { str: 2, con: 1 },
+      classEquipmentChoice: 'A',
+      backgroundEquipmentChoice: 'A',
+      speciesLineage: "Fire's Burn",
+    };
+    const scores = rollAndAssignAbilityScores('giant', 0, 0, {
+      name: 'Barbarian',
+      saving_throws: [],
+    }).scores;
+    const party = await createParty([choice], [scores], srdFinders);
+    const karn = party.member('Karn')!;
+    expect(karn.traits.some((t) => t.name === "Giant Ancestry: Fire's Burn")).toBe(true);
+    const might = karn.getResource("Giant's Might")!;
+    expect(might.max).toBe(karn.proficiencyBonus);
+
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Karn: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const log = new CombatLog();
+    let guard = 0;
+    let landed = false;
+    while (!landed && guard++ < 30) {
+      const ev = resolvePcAttack(enc, 'Karn', mons[0].name, log);
+      if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) landed = true;
+    }
+    expect(landed).toBe(true);
+    // The first landed hit spent one charge of Giant's Might.
+    expect(karn.getResource("Giant's Might")!.current).toBe(might.max - 1);
   });
 });

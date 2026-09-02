@@ -26,6 +26,7 @@ import {
   skillChoiceOptions,
   draconicAncestryOptions,
   gnomishLineageOptions,
+  giantAncestryOptions,
 } from '../../../game/progression/speciesTraits';
 import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
@@ -150,8 +151,16 @@ async function resolveContext(
   const lin = lineageTrait(species);
   const draconic = draconicAncestryOptions(species);
   const gnomish = gnomishLineageOptions(species);
+  const giant = giantAncestryOptions(species);
   const pickTraitName =
-    lin?.name ?? (draconic ? 'Draconic Ancestry' : gnomish ? 'Gnomish Lineage' : null);
+    lin?.name ??
+    (draconic
+      ? 'Draconic Ancestry'
+      : gnomish
+        ? 'Gnomish Lineage'
+        : giant
+          ? 'Giant Ancestry'
+          : null);
 
   const speciesTraits = species.traits
     .filter((t) => t.type !== 'SIZE' && t.type !== 'SPEED')
@@ -163,7 +172,7 @@ async function resolveContext(
   const lineageName = pickTraitName ?? undefined;
   const lineageOptions = lin
     ? parseLineageTable(lin.desc).map((r) => r.name)
-    : (draconic ?? gnomish ?? []);
+    : (draconic ?? gnomish ?? giant ?? []);
   const lineageAbilityChoices: Ability[] =
     (lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc)) || gnomish
       ? ['int', 'wis', 'cha']

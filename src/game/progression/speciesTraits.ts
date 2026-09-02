@@ -53,6 +53,21 @@ export const GNOMISH_LINEAGES: Record<string, { cantrips: string[] }> = {
   'Rock Gnome': { cantrips: ['mending', 'prestidigitation'] },
 };
 
+/**
+ * Goliath Giant Ancestry — the three on-a-hit rider boons (the reaction / teleport boons need a
+ * reaction window, so the picker only offers these). `kind` is what `resolvePcAttack` reads.
+ */
+export const GIANT_BOONS: Record<string, 'fire' | 'frost' | 'hill'> = {
+  "Fire's Burn": 'fire',
+  "Frost's Chill": 'frost',
+  "Hill's Tumble": 'hill',
+};
+
+/** A species has a Giant Ancestry pick -> the rider-boon names, else null. */
+export function giantAncestryOptions(species: Pick<Open5eSpecies, 'traits'>): string[] | null {
+  return species.traits.some((t) => t.name === 'Giant Ancestry') ? Object.keys(GIANT_BOONS) : null;
+}
+
 /** A species has a Draconic Ancestry pick -> the dragon-colour options, else null. */
 export function draconicAncestryOptions(species: Pick<Open5eSpecies, 'traits'>): string[] | null {
   return species.traits.some((t) => t.name === 'Draconic Ancestry')
@@ -200,5 +215,15 @@ export async function applySpeciesTraits(
       if (choice.lineageSpellAbility) t.spellcastingAbility = choice.lineageSpellAbility;
       character.addTrait(t);
     }
+  }
+
+  // Goliath Giant Ancestry: a rider boon fired on a hit, PB times per long rest.
+  if (
+    giantAncestryOptions(species) &&
+    choice.speciesLineage &&
+    GIANT_BOONS[choice.speciesLineage]
+  ) {
+    character.addTrait({ name: `Giant Ancestry: ${choice.speciesLineage}`, source: 'species' });
+    character.addResource("Giant's Might", character.proficiencyBonus, 'longRest');
   }
 }

@@ -127,4 +127,12 @@ describe('applySpeciesTraits', () => {
     const forest = await buildOne({ species: 'Gnome', speciesLineage: 'Forest Gnome' });
     expect(forest.cantripsKnown).toContain('minor-illusion');
   });
+
+  test("Goliath Giant Ancestry records the boon trait and a Giant's Might resource", async () => {
+    const g = await buildOne({ species: 'Goliath', speciesLineage: "Frost's Chill" });
+    expect(g.traits.some((t) => t.name === "Giant Ancestry: Frost's Chill")).toBe(true);
+    const might = g.getResource("Giant's Might");
+    expect(might?.max).toBe(g.proficiencyBonus);
+    expect(might?.recharge).toBe('longRest');
+  });
 });

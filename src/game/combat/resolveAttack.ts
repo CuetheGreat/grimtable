@@ -99,6 +99,8 @@ interface AttackShape {
   damageScale?: number;
   /** Savage Attacker: roll the weapon's damage dice twice on a hit and keep the higher total. */
   savageAttacker?: boolean;
+  /** Goliath Giant Ancestry rider, spent from "Giant's Might" on a damaging hit. */
+  giantBoon?: 'fire' | 'frost' | 'hill';
 }
 
 function runAttack(
@@ -204,6 +206,22 @@ function runAttack(
       if (shape.bonusDamageDice) {
         damage += Math.max(0, rollDamage(shape.bonusDamageDice, isCrit).total);
       }
+      // Goliath Giant Ancestry rider: fires on a damaging hit while "Giant's Might" has a charge.
+      if (shape.giantBoon && damage > 0 && attackerSlot.ref instanceof Character) {
+        if (attackerSlot.ref.useResource("Giant's Might")) {
+          if (shape.giantBoon === 'fire') damage += Math.max(0, rollDamage('1d10').total);
+          else if (shape.giantBoon === 'frost') damage += Math.max(0, rollDamage('1d6').total);
+          else if (shape.giantBoon === 'hill' && targetSlot.ref instanceof Monster) {
+            targetSlot.ref.addCondition('Prone');
+            log.push({
+              kind: 'condition',
+              who: targetSlot.ref.name,
+              condition: 'Prone',
+              applied: true,
+            });
+          }
+        }
+      }
       if (shape.damageScale !== undefined) {
         damage = Math.max(1, Math.round(damage * shape.damageScale));
       }
@@ -254,6 +272,15 @@ function runAttack(
  * damage with a one-handed melee weapon), Champion crit range, and an optional Sneak Attack
  * rider (`sneakDice`, e.g. "3d6") when the caller has established the once-per-turn condition.
  */
+/** The Goliath rider `kind` from a `Giant Ancestry: <boon>` trait, or undefined. */
+function giantBoonOf(pc: Character): 'fire' | 'frost' | 'hill' | undefined {
+  const name = pc.traits.find((t) => t.name.startsWith('Giant Ancestry: '))?.name ?? '';
+  if (name.includes("Fire's Burn")) return 'fire';
+  if (name.includes("Frost's Chill")) return 'frost';
+  if (name.includes("Hill's Tumble")) return 'hill';
+  return undefined;
+}
+
 export function resolvePcAttack(
   enc: BandEncounter,
   pcId: string,
@@ -290,6 +317,7 @@ export function resolvePcAttack(
       critRange: feat.critRange,
       bonusDamageDice: opts?.sneakDice,
       savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
+      giantBoon: giantBoonOf(pc),
     },
     log,
     opts,
