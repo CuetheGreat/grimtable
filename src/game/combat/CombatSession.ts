@@ -49,6 +49,7 @@ export type CombatChoice =
   | { kind: 'rage'; label: string }
   | { kind: 'secondWind'; label: string }
   | { kind: 'breathWeapon'; label: string }
+  | { kind: 'healKit'; targetId: string; label: string }
   | { kind: 'endTurn'; label: string };
 
 /**
@@ -175,6 +176,16 @@ export class CombatSession {
       const breath = pc.getResource('Breath Weapon');
       if ((breath?.current ?? 0) > 0 && enemies.some((e) => e.band === band)) {
         out.push({ kind: 'breathWeapon', label: 'Breath Weapon' });
+      }
+      // Healer feat: expend a Healer's Kit use to patch a hurt or downed ally in reach.
+      const kit = pc.getResource("Healer's Kit");
+      if ((kit?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.isDead()) continue;
+          if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (m.name !== pc.name && this.enc.bandOf(m.name) !== band) continue;
+          out.push({ kind: 'healKit', targetId: m.name, label: `Healer's Kit → ${m.name}` });
+        }
       }
       // Spells.
       if (this.book) {
@@ -417,6 +428,26 @@ export class CombatSession {
         resolveBreathWeapon(this.enc, actorId, this.log);
         this.turn.hasActed = true;
         break;
+      case 'healKit': {
+        const medic = this.enc.slot(actorId)!.ref as Character;
+        const patient = this.enc.slot(choice.targetId)?.ref;
+        if (medic.useResource("Healer's Kit") && patient instanceof Character) {
+          // SRD Healer: 1d6 + 4 + the target's Hit Dice (≈ character level here).
+          const healed = patient.heal(rollDamage('1d6').total + 4 + (patient.level ?? 1));
+          this.log.push({
+            kind: 'save',
+            who: patient.name,
+            ability: 'heal',
+            dc: 0,
+            natural: 0,
+            total: healed,
+            success: true,
+            effect: `Healer's Kit (+${healed} HP)`,
+          });
+        }
+        this.turn.hasActed = true;
+        break;
+      }
       case 'dash': {
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;

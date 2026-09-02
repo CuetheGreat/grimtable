@@ -111,6 +111,14 @@ describe('applyOriginFeat', () => {
     expect(luck?.recharge).toBe('longRest');
   });
 
+  test("Hermit grants Healer: a Healer's Kit resource pool of proficiency bonus", async () => {
+    const pc = await buildOne({ background: 'Hermit' });
+    expect(pc.feats).toContain('Healer');
+    const kit = pc.getResource("Healer's Kit");
+    expect(kit?.max).toBe(pc.proficiencyBonus);
+    expect(kit?.recharge).toBe('longRest');
+  });
+
   test('Noble + Skilled: the three chosen skills land in proficiencies', async () => {
     const pc = await buildOne({
       background: 'Noble',

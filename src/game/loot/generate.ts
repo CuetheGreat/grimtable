@@ -65,6 +65,17 @@ export function rollShop(seed: string, avgLevel: number): ShopEntry[] {
 }
 
 /**
+ * Crafter origin feat: knock 20% off every shop entry (SRD's "nonmagical item" discount, widened
+ * to the whole merchant since grimtable's shop is all magic gear). Floor of 1 gp. A no-op unless
+ * some party member carries the feat. Applied to `entry.price` at roll time so the snapshot, the
+ * affordability filter and `buy()` all agree and the discount survives a save with no extra flag.
+ */
+export function crafterDiscount(stock: ShopEntry[], party: Party): ShopEntry[] {
+  if (!party.members.some((m) => (m.feats ?? []).includes('Crafter'))) return stock;
+  return stock.map((e) => ({ ...e, price: Math.max(1, Math.round(e.price * 0.8)) }));
+}
+
+/**
  * Give a magic item to the party. Consumables go into a shared bag (first member's inventory);
  * equippables go to the member they most improve, and equip if it's a slot upgrade.
  */
@@ -76,9 +87,10 @@ export function awardItem(party: Party, item: MagicItem): { recipient: string; e
   // Pick the recipient: martials want weapons, everyone wants AC/saves.
   const rank = (c: Character): number => {
     if (item.slot === 'weapon') return c.abilityModifier('str') + c.abilityModifier('dex');
-    return -(c.effectiveAC()); // lowest-AC member benefits most from defensive gear
+    return -c.effectiveAC(); // lowest-AC member benefits most from defensive gear
   };
-  const recipient = [...party.members].filter((m) => !m.isDead()).sort((a, b) => rank(b) - rank(a))[0] ??
+  const recipient =
+    [...party.members].filter((m) => !m.isDead()).sort((a, b) => rank(b) - rank(a))[0] ??
     party.members[0];
   const equipped = !!item.slot;
   recipient.addItem({

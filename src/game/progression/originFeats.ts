@@ -10,10 +10,14 @@
  *   - Magic Initiate  -> 2 cantrips + 1 level-1 spell from the chosen list (skipping ones already
  *                        known); non-casters also get a single L1 slot for the free cast
  *   - Skilled         -> 3 chosen skill proficiencies (from the background grant only)
+ *   - Healer          -> a "Healer's Kit" resource (PB uses / long rest) spent by the in-combat
+ *                        `healKit` action (`CombatSession`)
+ *   - Crafter         -> a party-wide 20% discount on shop stock (applied in `GameStateManager`
+ *                        when a shop is rolled)
  *
- * Recorded only (no mechanical hook yet): Crafter, Musician, Healer, Tavern Brawler; and any of
- * the sub-choice feats (Magic Initiate, Skilled) taken via Versatile, where the wizard doesn't
- * collect the sub-choice. See featureCoverage.md.
+ * Recorded only (no mechanical hook yet): Musician's non-rest riders, Tavern Brawler's shove, and
+ * any of the sub-choice feats (Magic Initiate, Skilled) taken via Versatile where the wizard
+ * doesn't collect the sub-choice. See featureCoverage.md.
  *
  * @module game/progression/originFeats
  */
@@ -105,8 +109,15 @@ async function applyFeatMechanics(
       for (const skill of (opts.skillChoices ?? []).slice(0, 3)) addProficiency(character, skill);
       break;
     }
+    case 'Healer': {
+      // A Healer's Kit has finite uses; a PB-per-long-rest pool matches the game's other
+      // creation-granted resources (Lucky, Breath Weapon). Spent by CombatSession's healKit.
+      character.addResource("Healer's Kit", character.proficiencyBonus, 'longRest');
+      break;
+    }
     // Alert + Savage Attacker are read directly from character.feats by the combat / initiative
-    // code; Crafter / Musician / Healer / Tavern Brawler are recorded only.
+    // code; Crafter is read by GameStateManager when a shop is rolled; Musician / Tavern Brawler
+    // are wired externally (Party rest methods / resolvePrimaryWeapon).
     default:
       break;
   }

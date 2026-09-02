@@ -12,7 +12,13 @@ import { resolveLevelUp } from '../../engine/characterBuilder';
 import { hydrateSpellcasting } from '../progression/hydrateSpellcasting';
 import { applyClassFeatures } from '../progression/classFeatures';
 import { TUNING } from '../config/tuning';
-import { rollShop, rollTreasure, awardItem, type ShopEntry } from '../loot/generate';
+import {
+  rollShop,
+  rollTreasure,
+  awardItem,
+  crafterDiscount,
+  type ShopEntry,
+} from '../loot/generate';
 import { srdFinders } from '../../data/srdFinders';
 import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
@@ -60,12 +66,7 @@ export class GameStateManager {
 
   private shortRestsPerFloor: number;
 
-  constructor(
-    party: Party,
-    map: DungeonMap,
-    seed: string,
-    opts?: { shortRestsPerFloor?: number },
-  ) {
+  constructor(party: Party, map: DungeonMap, seed: string, opts?: { shortRestsPerFloor?: number }) {
     this.party = party;
     this.map = map;
     this.seed = seed;
@@ -121,28 +122,28 @@ export class GameStateManager {
     if (!this.combat) return null;
     const t = this.combat.turnState();
     const bands = [
-        ...this.party.members.map((m) => ({
-          id: m.name,
-          side: 'party' as const,
-          band: this.combatBandOf(m.name),
-          hp: Math.max(0, m.hp),
-          maxHp: m.maxHP,
-          down: m.hp <= 0,
-          art: m.characterClass,
-          img: undefined as string | undefined,
-          conditions: m.conditions.map((c) => c.name),
-        })),
-        ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
-          id: mon.name,
-          side: 'monsters' as const,
-          band: this.combatBandOf(mon.name),
-          hp: Math.max(0, mon.hp),
-          maxHp: mon.maxHp,
-          down: mon.isDown(),
-          art: mon.block.index,
-          img: mon.block.image,
-          conditions: mon.conditions.map((c) => c.name),
-        })),
+      ...this.party.members.map((m) => ({
+        id: m.name,
+        side: 'party' as const,
+        band: this.combatBandOf(m.name),
+        hp: Math.max(0, m.hp),
+        maxHp: m.maxHP,
+        down: m.hp <= 0,
+        art: m.characterClass,
+        img: undefined as string | undefined,
+        conditions: m.conditions.map((c) => c.name),
+      })),
+      ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
+        id: mon.name,
+        side: 'monsters' as const,
+        band: this.combatBandOf(mon.name),
+        hp: Math.max(0, mon.hp),
+        maxHp: mon.maxHp,
+        down: mon.isDown(),
+        art: mon.block.index,
+        img: mon.block.image,
+        conditions: mon.conditions.map((c) => c.name),
+      })),
     ];
     const byId = new Map(bands.map((b) => [b.id, b]));
     const order = this.combat.enc
@@ -232,9 +233,11 @@ export class GameStateManager {
   }
 
   private async move(roomId: string): Promise<ActionResult> {
-    if (this.phase !== 'exploration') return { ok: false, error: `cannot move during ${this.phase}` };
+    if (this.phase !== 'exploration')
+      return { ok: false, error: `cannot move during ${this.phase}` };
     const room = this.currentRoom();
-    if (!room.exits.includes(roomId)) return { ok: false, error: 'not an exit of the current room' };
+    if (!room.exits.includes(roomId))
+      return { ok: false, error: 'not an exit of the current room' };
 
     room.state = 'cleared';
     this.stats.roomsCleared += 1;
@@ -251,7 +254,9 @@ export class GameStateManager {
       this.stats.floorsCleared = next.floor - 1;
       this.shortRestsUsed = 0;
       await this.levelParty();
-      notes.push(`Descended to floor ${this.floor}; the party reaches level ${this.party.members[0].level}.`);
+      notes.push(
+        `Descended to floor ${this.floor}; the party reaches level ${this.party.members[0].level}.`,
+      );
     }
 
     // Room content.
@@ -263,7 +268,10 @@ export class GameStateManager {
         { seed: `${this.seed}:${roomId}`, kind: next.kind },
       );
       next.hydrated = true;
-      const enc = new BandEncounter({ party: this.party, monsters: this.pendingEncounter.monsters });
+      const enc = new BandEncounter({
+        party: this.party,
+        monsters: this.pendingEncounter.monsters,
+      });
       const spellbook = await loadSpellbook(this.party);
       this.combat = new CombatSession(enc, { spellbook });
       this.phase = 'combat';
@@ -289,9 +297,16 @@ export class GameStateManager {
       }
     } else if (next.kind === 'shop') {
       next.hydrated = true;
-      this.shopStock = rollShop(`${this.seed}:${roomId}`, this.avgLevel());
+      this.shopStock = crafterDiscount(
+        rollShop(`${this.seed}:${roomId}`, this.avgLevel()),
+        this.party,
+      );
       this.phase = 'shop';
-      notes.push(`A wandering merchant. Party gold: ${this.party.gold} gp.`);
+      const haggled = this.party.members.some((m) => (m.feats ?? []).includes('Crafter'));
+      notes.push(
+        `A wandering merchant. Party gold: ${this.party.gold} gp.` +
+          (haggled ? ' Your Crafter talks the merchant down (−20%).' : ''),
+      );
     } else if (next.kind === 'shrine') {
       next.hydrated = true;
       for (const m of this.party.members) if (!m.isDead()) m.heal(Math.floor(m.maxHP * 0.25));
@@ -319,7 +334,9 @@ export class GameStateManager {
     const { recipient, equipped } = awardItem(this.party, entry.item);
     return {
       ok: true,
-      notes: [`Bought ${entry.item.name} for ${entry.price} gp → ${recipient}${equipped ? ' [equipped]' : ''}.`],
+      notes: [
+        `Bought ${entry.item.name} for ${entry.price} gp → ${recipient}${equipped ? ' [equipped]' : ''}.`,
+      ],
     };
   }
 
@@ -346,7 +363,9 @@ export class GameStateManager {
     const outcome = this.combat.outcome();
     const xp = Math.round(this.combat.xpEarned() * TUNING.XP_DISPLAY_SCALE);
     this.stats.xpEarned += xp;
-    this.stats.monstersDefeated += (this.pendingEncounter?.monsters ?? []).filter((m) => m.isDown()).length;
+    this.stats.monstersDefeated += (this.pendingEncounter?.monsters ?? []).filter((m) =>
+      m.isDown(),
+    ).length;
     const rounds = this.combat.turnState().round;
     this.combat = null;
     this.pendingEncounter = null;
@@ -400,7 +419,8 @@ export class GameStateManager {
       : this.party.members;
     for (const m of members) {
       m.shortRest();
-      if (m.hitDiceRemaining > 0 && m.hp < m.maxHP) m.spendHitDice(1, hitDieFor(m), { roll: false });
+      if (m.hitDiceRemaining > 0 && m.hp < m.maxHP)
+        m.spendHitDice(1, hitDieFor(m), { roll: false });
     }
     this.shortRestsUsed += 1;
     return {

@@ -4,7 +4,7 @@ import { __setSrdFetch } from '../../src/data/srdSource';
 import { srdFinders } from '../../src/data/srdFinders';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
-import { rollTreasure, rollShop, awardItem } from '../../src/game/loot/generate';
+import { rollTreasure, rollShop, awardItem, crafterDiscount } from '../../src/game/loot/generate';
 import { itemsForLevel } from '../../src/game/loot/magicItems';
 
 beforeAll(() => __setSrdFetch(srdFsFetch));
@@ -34,8 +34,8 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function party() {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores('loot', i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores('loot', i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders, { gold: 50 });
 }
@@ -69,7 +69,9 @@ describe('awardItem', () => {
     const r1 = awardItem(p, weapon);
     expect(r1.recipient).toBe('Bram'); // higher str+dex
     expect(r1.equipped).toBe(true);
-    expect(p.member('Bram')!.inventory.some((i) => i.name === '+2 Weapon' && i.equipped)).toBe(true);
+    expect(p.member('Bram')!.inventory.some((i) => i.name === '+2 Weapon' && i.equipped)).toBe(
+      true,
+    );
     // The +2 weapon feeds the attack bonus.
     expect(p.member('Bram')!.equipmentAttackBonus()).toBe(2);
 
@@ -97,5 +99,36 @@ describe('rollShop', () => {
     expect(new Set(stock.map((s) => s.item.name)).size).toBe(stock.length);
     expect(stock.every((s) => s.price > 0)).toBe(true);
     expect(rollShop('shop-1', 10)).toEqual(stock); // deterministic
+  });
+});
+
+describe('crafterDiscount', () => {
+  const CRAFTER: PartyMemberChoice = {
+    name: 'Tamsin',
+    species: 'Human',
+    class: 'Rogue',
+    background: 'Artisan', // grants the Crafter feat
+    skillProficiencies: ['Stealth', 'Acrobatics', 'Sleight of Hand', 'Perception'],
+    abilityScoreIncrease: { dex: 2, int: 1 },
+    classEquipmentChoice: 'A',
+    backgroundEquipmentChoice: 'A',
+  };
+
+  test('a Crafter in the party knocks 20% off every entry; nobody → no change', async () => {
+    const scores = [
+      rollAndAssignAbilityScores('craft', 0, 0, { name: 'Rogue', saving_throws: [] }).scores,
+    ];
+    const withCrafter = await createParty([CRAFTER], scores, srdFinders);
+    const withoutCrafter = await party(); // Bram/Wren, no Crafter
+
+    const stock = rollShop('shop-craft', 10);
+    expect(crafterDiscount(stock, withoutCrafter)).toEqual(stock);
+
+    const discounted = crafterDiscount(stock, withCrafter);
+    expect(discounted).not.toEqual(stock);
+    discounted.forEach((e, i) => {
+      expect(e.price).toBe(Math.max(1, Math.round(stock[i].price * 0.8)));
+      expect(e.item).toBe(stock[i].item); // same items, just cheaper
+    });
   });
 });

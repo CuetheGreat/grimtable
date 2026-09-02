@@ -277,4 +277,64 @@ describe('CombatSession', () => {
     // Both goblins took at least the half-on-save damage.
     expect(mons.every((m) => m.hp < m.maxHp)).toBe(true);
   });
+
+  test("Hermit's Healer feat: healKit spends a kit use to revive a downed ally", async () => {
+    initializeRNG('healer-kit');
+    wireDiceToSeededRng();
+    const medic: PartyMemberChoice = {
+      name: 'Mira',
+      species: 'Human',
+      class: 'Cleric',
+      background: 'Hermit', // grants the Healer feat
+      skillProficiencies: ['Insight', 'History'],
+      abilityScoreIncrease: { wis: 2, con: 1 },
+      classEquipmentChoice: 'A',
+      backgroundEquipmentChoice: 'A',
+    };
+    const patient: PartyMemberChoice = {
+      name: 'Dorn',
+      species: 'Human',
+      class: 'Fighter',
+      background: 'Soldier',
+      skillProficiencies: ['Athletics', 'Intimidation'],
+      abilityScoreIncrease: { str: 2, con: 1 },
+      classEquipmentChoice: 'A',
+      backgroundEquipmentChoice: 'A',
+    };
+    const cs = [medic, patient];
+    const scores = cs.map(
+      (c, i) =>
+        rollAndAssignAbilityScores('healer-kit', i, 0, { name: c.class, saving_throws: [] }).scores,
+    );
+    const p = await createParty(cs, scores, srdFinders);
+    const mira = p.member('Mira')!;
+    const dorn = p.member('Dorn')!;
+    const kit = mira.getResource("Healer's Kit")!;
+    expect(kit.max).toBe(mira.proficiencyBonus);
+
+    dorn.takeDamage(dorn.maxHP + 5);
+    expect(dorn.isUnconscious()).toBe(true);
+
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Mira: 'melee', Dorn: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    let guard = 0;
+    while (session.turnState().actorId !== 'Mira' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    expect(session.turnState().actorId).toBe('Mira');
+
+    const heal = session.choices().find((c) => c.kind === 'healKit' && c.targetId === 'Dorn');
+    expect(heal).toBeDefined();
+    session.act(heal!);
+
+    expect(mira.getResource("Healer's Kit")!.current).toBe(kit.max - 1);
+    expect(dorn.isUnconscious()).toBe(false);
+    expect(dorn.hp).toBeGreaterThanOrEqual(1 + 4 + (dorn.level ?? 1)); // 1d6(≥1) + 4 + level
+  });
 });

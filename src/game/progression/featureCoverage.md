@@ -32,6 +32,8 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | bg → Skilled         | Skilled                         | 3 chosen skill proficiencies                                                                                                                                                                       |
 | bg → Tavern Brawler  | Tavern Brawler                  | Unarmed strike deals 1d4 instead of the default flat 1 (`resolvePrimaryWeapon`)                                                                                                                    |
 | bg → Musician        | Musician                        | After a short/long rest, Heroic Inspiration to up to PB allies (`Party` rest methods)                                                                                                              |
+| bg → Healer          | Healer                          | `healKit` combat action (`CombatSession`): spend a "Healer's Kit" use (PB / long rest) to restore `1d6 + 4 + level` HP to a hurt or downed ally in the healer's band; revives via `Character.heal` |
+| bg → Crafter         | Crafter                         | Party-wide 20% discount on shop stock, baked into `entry.price` when the merchant is rolled (`GameStateManager.applyCrafterDiscount`)                                                              |
 | Human                | Versatile                       | A second, freely-chosen Origin feat via `applyVersatileFeat`; the wizard now also collects the Magic Initiate spell list and the Skilled 3-skill picks for this path                               |
 | Elf / Tiefling       | lineage level-3 / level-5 spell | `resolveLevelUp` adds the row's level-3 / level-5 spell to `spellsPrepared` at those levels (+ a bonus L2 slot for a non-caster)                                                                   |
 
@@ -48,8 +50,10 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
   Thunder, Cloud's Jaunt — not offered; they need a reaction window. Frost's
   Chill's speed-reduction rider is also skipped (movement is band-abstract);
   it deals its +1d6 cold.
-- Origin feats Crafter (shop economy) and Healer (a combat/rest heal action) —
-  feat name recorded, no effect yet.
+- Healer in the auto-resolve loop (`turnLoop`) — the `healKit` action is offered
+  only in the interactive `CombatSession`; the AI never patches an ally up.
+- Crafter's Artisan's Tools proficiencies and its faster-crafting clause — no
+  tool-check or crafting subsystem exists; only the shop discount is modelled.
 - Magic Initiate / lineage free-casts — modelled as generic slots for a
   non-caster rather than a once/long-rest special (casters use existing slots).
 
