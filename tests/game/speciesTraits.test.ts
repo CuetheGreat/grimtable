@@ -104,4 +104,27 @@ describe('applySpeciesTraits', () => {
     const lineage = elf.traits.find((t) => t.name === 'Elven Lineage: High Elf');
     expect(lineage?.spellcastingAbility).toBe('int');
   });
+
+  test('Dragonborn Draconic Ancestry grants Resistance to its dragon damage type', async () => {
+    const red = await buildOne({ species: 'Dragonborn', speciesLineage: 'Red' });
+    expect(red.resistsDamageType('fire')).toBe(true);
+    expect(red.traits.some((t) => t.name === 'Draconic Ancestry: Red')).toBe(true);
+
+    const white = await buildOne({ species: 'Dragonborn', speciesLineage: 'White' });
+    expect(white.resistsDamageType('cold')).toBe(true);
+  });
+
+  test('Gnomish Lineage grants its cantrips and records the spellcasting ability', async () => {
+    const rock = await buildOne({
+      species: 'Gnome',
+      speciesLineage: 'Rock Gnome',
+      lineageSpellAbility: 'int',
+    });
+    expect(rock.cantripsKnown).toEqual(expect.arrayContaining(['mending', 'prestidigitation']));
+    const trait = rock.traits.find((t) => t.name === 'Gnomish Lineage: Rock Gnome');
+    expect(trait?.spellcastingAbility).toBe('int');
+
+    const forest = await buildOne({ species: 'Gnome', speciesLineage: 'Forest Gnome' });
+    expect(forest.cantripsKnown).toContain('minor-illusion');
+  });
 });

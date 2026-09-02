@@ -69,8 +69,8 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function party(seed = 'session') {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders);
 }
@@ -130,7 +130,9 @@ describe('CombatSession', () => {
       expect(casts.every((c) => 'spellSlug' in c && c.label.includes('→'))).toBe(true);
       // Every cast choice is tagged support|attack for the split action bar.
       expect(
-        casts.every((c) => c.kind === 'cast' && (c.castKind === 'support' || c.castKind === 'attack')),
+        casts.every(
+          (c) => c.kind === 'cast' && (c.castKind === 'support' || c.castKind === 'attack'),
+        ),
       ).toBe(true);
     }
   });
@@ -206,5 +208,34 @@ describe('CombatSession', () => {
       expect(s.kind === 'cast' || s.kind === 'attack' || s.kind === 'move').toBe(true);
       if (s.kind === 'cast') expect(s.label.toLowerCase()).toMatch(/wound|healing/);
     }
+  });
+
+  test('Orc Adrenaline Rush: Dashing grants Proficiency-Bonus temp HP', async () => {
+    initializeRNG('adrenaline');
+    wireDiceToSeededRng();
+    const choice: PartyMemberChoice = {
+      name: 'Grok',
+      species: 'Orc',
+      class: 'Barbarian',
+      background: 'Soldier',
+      skillProficiencies: ['Athletics', 'Intimidation'],
+      abilityScoreIncrease: { str: 2, con: 1 },
+      classEquipmentChoice: 'A',
+      backgroundEquipmentChoice: 'A',
+    };
+    const scores = rollAndAssignAbilityScores('adrenaline', 0, 0, {
+      name: 'Barbarian',
+      saving_throws: [],
+    }).scores;
+    const p = await createParty([choice], [scores], srdFinders);
+    const grok = p.member('Grok')!;
+    expect(grok.traits.some((t) => t.name === 'Adrenaline Rush')).toBe(true);
+
+    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const dash = session.choices().find((c) => c.kind === 'dash');
+    expect(dash).toBeDefined();
+    session.act(dash!);
+    expect(grok.tempHP).toBe(grok.proficiencyBonus);
   });
 });

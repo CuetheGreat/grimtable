@@ -124,14 +124,16 @@ export class CombatSession {
   choices(): CombatChoice[] {
     if (this.isOver() || !this.turn.isPC) return [];
     const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
-    if (pc.isUnconscious() || pc.isDead() || pc.isIncapacitated()) return [{ kind: 'endTurn', label: 'End turn' }];
+    if (pc.isUnconscious() || pc.isDead() || pc.isIncapacitated())
+      return [{ kind: 'endTurn', label: 'End turn' }];
 
     const out: CombatChoice[] = [];
     const band = this.enc.bandOf(this.turn.actorId);
     const enemies = this.enc.enemiesOf(this.turn.actorId);
 
     // Weapon attacks: available for the first attack (uses the action) and any Extra Attacks.
-    const canAttack = (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
+    const canAttack =
+      (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
     if (canAttack) {
       const weapon = resolvePrimaryWeapon(pc);
       const [, longRange] = weaponRange(weapon.stats);
@@ -153,7 +155,11 @@ export class CombatSession {
     if (!this.turn.hasActed) {
       // Class actions.
       const rage = pc.getResource('Rage');
-      if (pc.characterClass === 'Barbarian' && !pc.hasCondition('Raging') && (rage?.current ?? 0) > 0) {
+      if (
+        pc.characterClass === 'Barbarian' &&
+        !pc.hasCondition('Raging') &&
+        (rage?.current ?? 0) > 0
+      ) {
         out.push({ kind: 'rage', label: 'Rage' });
       }
       const sw = pc.getResource('Second Wind');
@@ -191,7 +197,15 @@ export class CombatSession {
 
       const profiles = mon.attackProfiles();
       if (profiles.length === 0) {
-        out.push({ monsterId: monId, targetId: null, attacks: 0, dmgLo: 0, dmgHi: 0, ranged: false, willMove: false });
+        out.push({
+          monsterId: monId,
+          targetId: null,
+          attacks: 0,
+          dmgLo: 0,
+          dmgHi: 0,
+          ranged: false,
+          willMove: false,
+        });
         continue;
       }
 
@@ -347,7 +361,13 @@ export class CombatSession {
       }
       case 'move': {
         const mv = this.enc.move(actorId, choice.direction);
-        this.log.push({ kind: 'move', actor: actorId, from: mv.from, to: mv.to, provokedFrom: mv.provokedBy });
+        this.log.push({
+          kind: 'move',
+          actor: actorId,
+          from: mv.from,
+          to: mv.to,
+          provokedFrom: mv.provokedBy,
+        });
         this.turn.bandStepsLeft -= 1;
         this.resolveOpportunity(actorId, mv.provokedBy);
         break;
@@ -383,10 +403,26 @@ export class CombatSession {
         });
         break;
       }
-      case 'dash':
+      case 'dash': {
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;
+        // Orc Adrenaline Rush: Dashing grants temp HP equal to Proficiency Bonus.
+        const dasher = this.enc.slot(actorId)!.ref as Character;
+        if (dasher.traits.some((t) => t.name === 'Adrenaline Rush')) {
+          const gained = dasher.addTempHP(dasher.proficiencyBonus);
+          this.log.push({
+            kind: 'save',
+            who: dasher.name,
+            ability: 'heal',
+            dc: 0,
+            natural: 0,
+            total: gained,
+            success: true,
+            effect: `Adrenaline Rush (+${dasher.proficiencyBonus} temp HP)`,
+          });
+        }
         break;
+      }
       case 'disengage':
         this.dodgers.add(`disengage:${actorId}`);
         this.turn.hasActed = true;
@@ -473,11 +509,9 @@ export class CombatSession {
     const reachable = hasRanged ? enemies : enemies.filter((e) => e.band === monBand);
     if (reachable.length === 0) {
       const nearest = [...enemies].sort(
-        (a, b) =>
-          bandsBetween(a.band as Band, monBand) - bandsBetween(b.band as Band, monBand),
+        (a, b) => bandsBetween(a.band as Band, monBand) - bandsBetween(b.band as Band, monBand),
       )[0];
-      const dir =
-        BANDS.indexOf(monBand) > BANDS.indexOf(nearest.band as Band) ? 'in' : 'out';
+      const dir = BANDS.indexOf(monBand) > BANDS.indexOf(nearest.band as Band) ? 'in' : 'out';
       const mv = this.enc.move(monId, dir);
       this.log.push({ kind: 'move', actor: monId, from: mv.from, to: mv.to });
     }
@@ -502,8 +536,10 @@ export class CombatSession {
       const slot = this.enc.slot(pid);
       if (!slot || this.enc.isDown(slot)) continue;
       if (slot.ref instanceof Monster) {
-        const profile = slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
-        if (profile) resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+        const profile =
+          slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
+        if (profile)
+          resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
       }
     }
   }
@@ -526,9 +562,7 @@ export class CombatSession {
     if (dice <= 0) return undefined;
     const target = this.enc.slot(targetId);
     if (!target) return undefined;
-    const allyAdjacent = this.enc
-      .alliesOf(attackerId)
-      .some((a) => a.band === target.band);
+    const allyAdjacent = this.enc.alliesOf(attackerId).some((a) => a.band === target.band);
     const exposed = target.ref.conditions.some((c) =>
       ['Prone', 'Restrained', 'Stunned', 'Paralyzed'].includes(c.name),
     );
@@ -537,11 +571,15 @@ export class CombatSession {
 
   private pcSpeed(id: string): number {
     const ref = this.enc.slot(id)?.ref;
-    return ref instanceof Character ? ref.effectiveSpeed() ?? 30 : 30;
+    return ref instanceof Character ? (ref.effectiveSpeed() ?? 30) : 30;
   }
 
   /** Optional: for testing / "auto" fallback — the max damage-dealing dice for a spell at a level. */
-  static spellDice(effect: SpellEffect, slotLevel: number, characterLevel: number): string | undefined {
+  static spellDice(
+    effect: SpellEffect,
+    slotLevel: number,
+    characterLevel: number,
+  ): string | undefined {
     return diceForCast(effect, slotLevel, characterLevel);
   }
 
@@ -555,8 +593,12 @@ export class CombatSession {
     if (choices.length === 0) return { kind: 'endTurn', label: 'End turn' };
     const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
 
-    const casts = choices.filter((c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast');
-    const attacks = choices.filter((c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack');
+    const casts = choices.filter(
+      (c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast',
+    );
+    const attacks = choices.filter(
+      (c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack',
+    );
 
     // Heal a downed / badly-hurt ally (the full party — a downed ally isn't in alliesOf()).
     const mates = this.enc.party.members.filter((m) => m.name !== this.turn.actorId && !m.isDead());
@@ -621,7 +663,8 @@ export class CombatSession {
     // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack.
     if (attacks.length > 0) {
       return [...attacks].sort(
-        (a, b) => (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
+        (a, b) =>
+          (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
       )[0];
     }
 

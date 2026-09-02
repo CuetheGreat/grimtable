@@ -5,14 +5,16 @@
  *
  *   - Advantage on saves to avoid/end a condition   (Fey Ancestry, Brave, Dwarven Resilience)
  *   - Advantage on a whole ability's saves          (Gnomish Cunning)
- *   - Damage Resistance                             (Dwarven Resilience, lineage/legacy grants)
+ *   - Damage Resistance                             (Dwarven Resilience, lineage/legacy grants,
+ *                                                    Draconic Ancestry)
  *   - Darkvision range                              (recorded on a trait; no lighting model yet)
  *   - Embedded skill proficiency choice             (Elf Keen Senses, Human Skillful)
- *   - Lineage / Legacy level-1 pick                 (Elf Elven Lineage, Tiefling Fiendish Legacy)
+ *   - Lineage / Legacy / Ancestry pick              (Elven Lineage, Fiendish Legacy, Gnomish
+ *                                                    Lineage, Draconic Ancestry)
  *
- * Descriptive-only at present (recorded as traits, no mechanical hook): Stonecunning, Trance,
- * Relentless Endurance, Halfling Luck, Breath Weapon, Draconic/Giant Ancestry, Gnomish Lineage,
- * Adrenaline Rush, Powerful Build, Naturally Stealthy, Resourceful, Versatile. See
+ * Relentless Endurance / Resourceful / Adrenaline Rush are wired elsewhere (character.ts
+ * takeDamage & longRest, CombatSession Dash). Still descriptive-only: Stonecunning, Trance,
+ * Halfling Luck, Breath Weapon, Giant Ancestry, Powerful Build, Naturally Stealthy. See
  * featureCoverage.md.
  *
  * HP: Dwarven Toughness ("+1 HP now, +1 per level") is applied by `buildCharacterFromSRD` /
@@ -26,9 +28,43 @@ import type { Open5eSpecies, SrdFinders } from '../../engine/srdTypes';
 import {
   parseLineageTable,
   parseLineageLevel1Benefit,
+  parseBoldParagraphOptions,
   SKILL_NAMES,
 } from '../../engine/srd2024parse';
 import type { PartyMemberChoice } from './createParty';
+
+/** Dragonborn Draconic Ancestry: dragon colour -> damage type (resistance + Breath Weapon). */
+export const DRACONIC_ANCESTORS: Record<string, string> = {
+  Black: 'acid',
+  Blue: 'lightning',
+  Brass: 'fire',
+  Bronze: 'lightning',
+  Copper: 'acid',
+  Gold: 'fire',
+  Green: 'poison',
+  Red: 'fire',
+  Silver: 'cold',
+  White: 'cold',
+};
+
+/** Gnomish Lineage: level-1 cantrip grants. The 1/long-rest prepared spell is non-combat. */
+export const GNOMISH_LINEAGES: Record<string, { cantrips: string[] }> = {
+  'Forest Gnome': { cantrips: ['minor-illusion'] },
+  'Rock Gnome': { cantrips: ['mending', 'prestidigitation'] },
+};
+
+/** A species has a Draconic Ancestry pick -> the dragon-colour options, else null. */
+export function draconicAncestryOptions(species: Pick<Open5eSpecies, 'traits'>): string[] | null {
+  return species.traits.some((t) => t.name === 'Draconic Ancestry')
+    ? Object.keys(DRACONIC_ANCESTORS)
+    : null;
+}
+
+/** A species has a Gnomish Lineage pick -> the option names, else null. */
+export function gnomishLineageOptions(species: Pick<Open5eSpecies, 'traits'>): string[] | null {
+  const t = species.traits.find((x) => x.name === 'Gnomish Lineage');
+  return t ? parseBoldParagraphOptions(t.desc).map((o) => o.name) : null;
+}
 
 /** Mechanical overlay for a species trait, keyed by the SRD trait name. */
 interface TraitEffect {
@@ -137,6 +173,32 @@ export async function applySpeciesTraits(
       }
       if (benefit.speed) character.speed = benefit.speed;
       if (benefit.cantrips) pushCantrips(character, benefit.cantrips);
+    }
+  }
+
+  // Dragonborn Draconic Ancestry: a dragon colour -> Resistance to its damage type.
+  if (draconicAncestryOptions(species) && choice.speciesLineage) {
+    const type = DRACONIC_ANCESTORS[choice.speciesLineage];
+    if (type) {
+      character.addTrait({
+        name: `Draconic Ancestry: ${choice.speciesLineage}`,
+        source: 'species',
+        damageResistances: [type],
+      });
+    }
+  }
+
+  // Gnome Gnomish Lineage: a lineage -> its level-1 cantrips + the chosen spellcasting ability.
+  if (gnomishLineageOptions(species) && choice.speciesLineage) {
+    const lin = GNOMISH_LINEAGES[choice.speciesLineage];
+    if (lin) {
+      pushCantrips(character, lin.cantrips);
+      const t: Trait = {
+        name: `Gnomish Lineage: ${choice.speciesLineage}`,
+        source: 'species',
+      };
+      if (choice.lineageSpellAbility) t.spellcastingAbility = choice.lineageSpellAbility;
+      character.addTrait(t);
     }
   }
 }

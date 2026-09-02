@@ -15,6 +15,11 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | Dwarf                | Dwarven Toughness               | +1 HP now / per level — applied by `buildCharacterFromSRD` + `resolveLevelUp`, recorded (not re-applied) here                                                                                       |
 | any                  | Darkvision                      | Range recorded on the trait name; no lighting model yet                                                                                                                                             |
 | Elf / Tiefling       | Elven Lineage / Fiendish Legacy | Level-1 cell parsed (`parseLineageLevel1Benefit`): Darkvision range, Speed, damage Resistance, granted cantrip                                                                                      |
+| Dragonborn           | Draconic Ancestry               | Colour picker (`DRACONIC_ANCESTORS`) → Resistance to the dragon's damage type (`Trait.damageResistances`)                                                                                           |
+| Gnome                | Gnomish Lineage                 | Forest / Rock picker → the lineage's level-1 cantrips + the chosen INT/WIS/CHA spellcasting ability on the trait                                                                                    |
+| Orc                  | Relentless Endurance            | `takeDamage` drops to 1 HP instead of 0, once per long rest, unless killed outright                                                                                                                 |
+| Orc                  | Adrenaline Rush                 | Dashing grants temp HP = PB (`CombatSession` Dash handler)                                                                                                                                          |
+| Human                | Resourceful                     | `grantInspiration()` on a long rest (Heroic Inspiration is still a dormant token — a reroll consumer is Tier 2)                                                                                     |
 | Elf / Human          | Keen Senses / Skillful          | Chosen skill proficiency                                                                                                                                                                            |
 | bg → Tough           | Tough                           | +2 max HP per level (creation + `resolveLevelUp`)                                                                                                                                                   |
 | bg → Alert           | Alert                           | +PB to initiative (`BandEncounter` combatant build)                                                                                                                                                 |
@@ -30,18 +35,15 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 
 ## Recorded only (descriptive trait, no mechanical hook)
 
-- Stonecunning, Trance, Halfling Nimbleness, Naturally Stealthy, Powerful Build,
-  Adrenaline Rush.
-- Resourceful (Human) — Heroic Inspiration on a long rest. No inspiration model
-  in the engine yet.
-- Relentless Endurance (Orc) — drop to 1 HP instead of 0, once/long-rest. High
-  value; needs a hook in the downed path.
-- Halfling Luck — reroll a natural 1 on a d20 test. Needs a dice-layer hook.
-- Breath Weapon (Dragonborn), Draconic Ancestry, Giant Ancestry (Goliath),
-  Gnomish Lineage — no lineage picker yet (Gnomish Lineage uses bold paragraphs,
-  not the standard 3-tier table; Draconic/Giant use different table columns).
+- Stonecunning, Trance, Halfling Nimbleness, Naturally Stealthy, Powerful Build.
+- Halfling Luck — reroll a natural 1 on a d20 test. Needs a dice-layer hook
+  (Tier 2, shared with a Heroic-Inspiration reroll consumer).
+- Breath Weapon (Dragonborn) — a new combat action; Tier 2.
+- Giant Ancestry (Goliath) — Tier 2 will offer the three rider boons only
+  (Fire's Burn / Frost's Chill / Hill's Tumble); the reaction/teleport boons
+  (Stone's Endurance, Storm's Thunder, Cloud's Jaunt) need a reaction window.
 - Origin feats Crafter, Musician, Healer, Tavern Brawler — feat name recorded,
-  no effect.
+  no effect (Tier 2).
 - Magic Initiate on a full caster — the RAW +2 cantrips are dropped to keep
   `hydrateSpellcasting`'s loadout contract; the free-cast is modelled as a
   generic L1 slot for non-casters rather than a once/long-rest special.

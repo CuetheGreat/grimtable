@@ -37,9 +37,7 @@ const FEAT_ABILITY_INCREASE_RE = /Increase your ([A-Za-z, ]+?) score by 1, to a 
 const FEAT_SAVING_THROW_GAP_RE = /lack saving throw proficiency/i;
 
 /** Detects a 2024 half-feat's built-in ability score increase from its `benefits` prose. */
-export function parseFeatAbilityIncrease(
-  benefits: { desc: string }[],
-): FeatAbilityIncrease | null {
+export function parseFeatAbilityIncrease(benefits: { desc: string }[]): FeatAbilityIncrease | null {
   for (const benefit of benefits) {
     if (FEAT_SAVING_THROW_GAP_RE.test(benefit.desc)) {
       return { abilities: [], requiresSavingThrowGap: true };
@@ -168,7 +166,10 @@ export interface LineageOption {
 export function parseLineageTable(desc: string): LineageOption[] {
   const rows: LineageOption[] = [];
   for (const raw of desc.split('\n')) {
-    const cells = raw.trim().split('|').map((c) => c.trim());
+    const cells = raw
+      .trim()
+      .split('|')
+      .map((c) => c.trim());
     // A markdown row `|a|b|c|d|` splits to ['', a, b, c, d, ''] -> exactly 6 parts.
     if (cells.length !== 6 || cells[0] !== '' || cells[5] !== '') continue;
     const [, col1, l1, l3, l5] = cells;
@@ -202,6 +203,21 @@ export function parseLineageLevel1Benefit(cell: string): LineageLevel1Benefit {
     cantrips.push(m[1].trim().toLowerCase().replace(/[' ]+/g, '-'));
   }
   if (cantrips.length) out.cantrips = cantrips;
+  return out;
+}
+
+/**
+ * Splits a trait body written as bold-labelled paragraphs -- `**Forest Gnome.** …` /
+ * `**Rock Gnome.** …` -- into `{ name, desc }` entries. Used for Gnomish Lineage, which unlike
+ * Elf/Tiefling has no markdown table.
+ */
+export function parseBoldParagraphOptions(desc: string): Array<{ name: string; desc: string }> {
+  const out: Array<{ name: string; desc: string }> = [];
+  const re = /\*\*([^.*]+)\.\*\*\s*([\s\S]*?)(?=\n\s*\*\*[^.*]+\.\*\*|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(desc))) {
+    out.push({ name: m[1].trim(), desc: m[2].trim() });
+  }
   return out;
 }
 
@@ -274,10 +290,7 @@ export function parseEquipmentChoice(desc: string): Record<string, string> {
   let match: RegExpExecArray | null;
   while ((match = optionRe.exec(rest)) !== null) {
     const [, letter, text] = match;
-    options[letter] = text
-      .trim()
-      .replace(/;\s*$/, '')
-      .trim();
+    options[letter] = text.trim().replace(/;\s*$/, '').trim();
   }
   if (Object.keys(options).length === 0) {
     throw new Error(`No equipment options found in: "${desc}"`);

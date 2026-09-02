@@ -335,6 +335,8 @@ export interface CharacterOptions {
    */
   featureState?: Record<string, unknown>;
   hasInspiration?: boolean;
+  /** Orc Relentless Endurance: spent for the current long-rest cycle. */
+  relentlessEnduranceUsed?: boolean;
   gold?: number;
   persona?: CharacterPersona;
   isPlayerCharacter?: boolean;
@@ -386,6 +388,7 @@ export class Character {
   concentratingOn?: { spell: string; roundsRemaining?: number };
   featureState: Record<string, unknown>;
   hasInspiration: boolean;
+  relentlessEnduranceUsed: boolean;
   gold: number;
   persona?: CharacterPersona;
   isPlayerCharacter: boolean;
@@ -442,6 +445,7 @@ export class Character {
     this.concentratingOn = params.concentratingOn;
     this.featureState = params.featureState ?? {};
     this.hasInspiration = params.hasInspiration ?? false;
+    this.relentlessEnduranceUsed = params.relentlessEnduranceUsed ?? false;
     this.gold = params.gold ?? 0;
     this.persona = params.persona;
     this.isPlayerCharacter = params.isPlayerCharacter ?? false;
@@ -665,11 +669,24 @@ export class Character {
    * 0, unless already dead. Returns the resulting hp.
    */
   takeDamage(amount: number): number {
+    const hpBefore = this.hp;
     const absorbed = Math.min(this.tempHP, amount);
     this.tempHP -= absorbed;
-    this.hp = Math.max(this.hp - (amount - absorbed), 0);
+    const toHp = amount - absorbed;
+    this.hp = Math.max(hpBefore - toHp, 0);
     if (this.hp === 0 && !this.isDead()) {
-      this.addCondition('Unconscious');
+      // Orc Relentless Endurance: drop to 1 HP instead of 0, once per long rest, unless the
+      // blow would kill outright (overkill >= HP maximum).
+      if (
+        !this.relentlessEnduranceUsed &&
+        toHp - hpBefore < this.maxHP &&
+        this.traits.some((t) => t.name === 'Relentless Endurance')
+      ) {
+        this.hp = 1;
+        this.relentlessEnduranceUsed = true;
+      } else {
+        this.addCondition('Unconscious');
+      }
     }
     return this.hp;
   }
@@ -853,9 +870,7 @@ export class Character {
   /** True if any trait grants Advantage on saves to avoid or end the named condition. */
   hasSaveAdvantageAgainst(condition: string): boolean {
     const want = condition.toLowerCase();
-    return this.traits.some((t) =>
-      (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want),
-    );
+    return this.traits.some((t) => (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want));
   }
 
   /** True if any trait grants Resistance to the named damage type. */
@@ -1073,6 +1088,11 @@ export class Character {
     if (this.tempHPExpiry?.type === 'rest') {
       this.clearTempHP();
     }
+    this.relentlessEnduranceUsed = false;
+    // Human Resourceful: Heroic Inspiration whenever you finish a Long Rest.
+    if (this.traits.some((t) => t.name === 'Resourceful')) {
+      this.grantInspiration();
+    }
   }
 
   grantInspiration(): void {
@@ -1151,6 +1171,7 @@ export class Character {
       concentratingOn: this.concentratingOn,
       featureState: this.featureState,
       hasInspiration: this.hasInspiration,
+      relentlessEnduranceUsed: this.relentlessEnduranceUsed,
       gold: this.gold,
       persona: this.persona,
       isPlayerCharacter: this.isPlayerCharacter,

@@ -21,7 +21,12 @@ import {
   abilityKeyFromName,
   SKILL_NAMES,
 } from '../../../engine/srd2024parse';
-import { lineageTrait, skillChoiceOptions } from '../../../game/progression/speciesTraits';
+import {
+  lineageTrait,
+  skillChoiceOptions,
+  draconicAncestryOptions,
+  gnomishLineageOptions,
+} from '../../../game/progression/speciesTraits';
 import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import {
@@ -136,18 +141,29 @@ async function resolveContext(
     .map((n) => abilityKeyFromName(n));
 
   // Species traits, minus structural Size/Speed rows. A Lineage/Legacy trait's body is the whole
-  // markdown table -- keep only its intro sentence; the picker below presents the actual choice.
+  // markdown table / option list -- keep only its intro sentence; the picker below presents the
+  // actual choice.
+  const lin = lineageTrait(species);
+  const draconic = draconicAncestryOptions(species);
+  const gnomish = gnomishLineageOptions(species);
+  const pickTraitName =
+    lin?.name ?? (draconic ? 'Draconic Ancestry' : gnomish ? 'Gnomish Lineage' : null);
+
   const speciesTraits = species.traits
     .filter((t) => t.type !== 'SIZE' && t.type !== 'SPEED')
     .map((t) => ({
       name: t.name,
-      desc: parseLineageTable(t.desc).length > 0 ? t.desc.split(/\n\s*\n/)[0].trim() : t.desc,
+      desc: t.name === pickTraitName ? t.desc.split(/\n\s*\n/)[0].trim() : t.desc,
     }));
 
-  const lin = lineageTrait(species);
-  const lineageRows = lin ? parseLineageTable(lin.desc) : [];
+  const lineageName = pickTraitName ?? undefined;
+  const lineageOptions = lin
+    ? parseLineageTable(lin.desc).map((r) => r.name)
+    : (draconic ?? gnomish ?? []);
   const lineageAbilityChoices: Ability[] =
-    lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc) ? ['int', 'wis', 'cha'] : [];
+    (lin && /Intelligence, Wisdom, or Charisma/i.test(lin.desc)) || gnomish
+      ? ['int', 'wis', 'cha']
+      : [];
 
   const skillTrait = species.traits.find(
     (t) => /proficiency in .*skill/i.test(t.desc) && !parseLineageTable(t.desc).length,
@@ -179,8 +195,8 @@ async function resolveContext(
     classSavingThrows: classData.saving_throws,
     backgroundSkills,
     speciesTraits,
-    lineageName: lin?.name,
-    lineageOptions: lineageRows.map((r) => r.name),
+    lineageName,
+    lineageOptions,
     lineageAbilityChoices,
     speciesSkillName: skillTrait?.name,
     speciesSkillOptions,
