@@ -79,6 +79,10 @@ interface DraftPC {
   originSkillChoices: string[];
   /** Human Versatile: a second Origin feat of choice. */
   versatileFeat: string;
+  /** Versatile → Magic Initiate spell list. */
+  versatileMagicList: string;
+  /** Versatile → Skilled: three skill picks. */
+  versatileSkillChoices: string[];
 }
 
 /** Everything derived from a PC's chosen class + background + species records. */
@@ -231,6 +235,8 @@ function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'backgr
     speciesSkillChoice: '',
     originSkillChoices: [],
     versatileFeat: '',
+    versatileMagicList: '',
+    versatileSkillChoices: [],
   };
 }
 
@@ -256,6 +262,8 @@ function draftToChoice(pc: DraftPC): PartyMemberChoice {
     speciesSkillChoice: pc.speciesSkillChoice || undefined,
     originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
     versatileFeat: pc.versatileFeat || undefined,
+    versatileMagicList: pc.versatileMagicList || undefined,
+    versatileSkillChoices: pc.versatileSkillChoices.length ? pc.versatileSkillChoices : undefined,
   };
 }
 
@@ -393,6 +401,8 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       lineageSpellAbility: '',
       speciesSkillChoice: '',
       versatileFeat: '',
+      versatileMagicList: '',
+      versatileSkillChoices: [],
     });
 
   const rerollsLeft = maxRerolls - draft.rerollCount;
@@ -451,6 +461,8 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       !!pc.lineageSpellAbility) &&
     (c.speciesSkillOptions.length === 0 || !!pc.speciesSkillChoice) &&
     (c.versatileFeatOptions.length === 0 || !!pc.versatileFeat) &&
+    (pc.versatileFeat !== 'Magic Initiate' || !!pc.versatileMagicList) &&
+    (pc.versatileFeat !== 'Skilled' || pc.versatileSkillChoices.length === 3) &&
     pc.originSkillChoices.length === c.originSkillCount;
 
   function asiTotalOf(pc: DraftPC) {
@@ -686,7 +698,13 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                     <span style={S.label}>Versatile — extra Origin feat</span>
                     <select
                       value={draft.versatileFeat}
-                      onChange={(e) => patch(active, { versatileFeat: e.target.value })}
+                      onChange={(e) =>
+                        patch(active, {
+                          versatileFeat: e.target.value,
+                          versatileMagicList: '',
+                          versatileSkillChoices: [],
+                        })
+                      }
                       style={S.input}
                     >
                       <option value="">— choose —</option>
@@ -696,6 +714,50 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                         </option>
                       ))}
                     </select>
+
+                    {draft.versatileFeat === 'Magic Initiate' && (
+                      <select
+                        value={draft.versatileMagicList}
+                        onChange={(e) => patch(active, { versatileMagicList: e.target.value })}
+                        style={{ ...S.input, marginTop: 4 }}
+                      >
+                        <option value="">— spell list —</option>
+                        {['Cleric', 'Druid', 'Wizard'].map((l) => (
+                          <option key={l} value={l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {draft.versatileFeat === 'Skilled' && (
+                      <div style={{ marginTop: 6 }}>
+                        <span style={S.label}>Pick 3 ({draft.versatileSkillChoices.length}/3)</span>
+                        <div style={{ ...S.skillGrid, marginTop: 4 }}>
+                          {[...SKILL_NAMES].map((skill) => {
+                            const on = draft.versatileSkillChoices.includes(skill);
+                            return (
+                              <button
+                                key={skill}
+                                aria-pressed={on}
+                                onClick={() =>
+                                  patch(active, {
+                                    versatileSkillChoices: on
+                                      ? draft.versatileSkillChoices.filter((s) => s !== skill)
+                                      : draft.versatileSkillChoices.length < 3
+                                        ? [...draft.versatileSkillChoices, skill]
+                                        : draft.versatileSkillChoices,
+                                  })
+                                }
+                                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                              >
+                                {skill}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </section>

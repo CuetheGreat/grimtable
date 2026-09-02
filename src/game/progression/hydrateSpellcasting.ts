@@ -32,10 +32,11 @@ const byRank = (a: { slug: string; level: number }, b: { slug: string; level: nu
  */
 export async function pickSpells(
   className: string,
-  opts: { level: number; count: number },
+  opts: { level: number; count: number; exclude?: readonly string[] },
 ): Promise<string[]> {
+  const skip = new Set(opts.exclude ?? []);
   const spells = await listSpells2024({ className });
-  return [...spells.filter((s) => s.level === opts.level)]
+  return [...spells.filter((s) => s.level === opts.level && !skip.has(s.slug))]
     .sort(byRank)
     .slice(0, opts.count)
     .map((s) => s.slug);

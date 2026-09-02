@@ -84,16 +84,23 @@ describe('applyOriginFeat', () => {
     expect(fighter.spellSlotRecharge).toBe('longRest');
   });
 
-  test('Magic Initiate on a full caster is recorded but leaves the loadout pristine', async () => {
+  test('Magic Initiate on a full caster adds 2 cantrips + 1 spell but no extra slot', async () => {
     const cleric = await buildOne({
       class: 'Cleric',
       background: 'Acolyte',
       skillProficiencies: ['Insight', 'Religion'],
     });
     expect(cleric.feats).toContain('Magic Initiate');
-    // Cleric level-1 table: 3 cantrips, slots [0,2,...]; unchanged by the feat.
-    expect(cleric.cantripsKnown).toHaveLength(3);
-    expect(cleric.spellSlotsMax).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const plain = await buildOne({
+      class: 'Cleric',
+      background: 'Guard', // Alert, no spell grant
+      skillProficiencies: ['Insight', 'Religion'],
+    });
+    // Acolyte's Magic Initiate adds exactly 2 cantrips + 1 prepared spell over the class table.
+    expect(cleric.cantripsKnown).toHaveLength((plain.cantripsKnown ?? []).length + 2);
+    expect(cleric.spellsPrepared).toHaveLength((plain.spellsPrepared ?? []).length + 1);
+    // Slots stay the class-table amount — a caster casts the extra spell from what it has.
+    expect(cleric.spellSlotsMax).toEqual(plain.spellSlotsMax);
   });
 
   test('Merchant grants Lucky: a Luck resource pool of proficiency bonus', async () => {

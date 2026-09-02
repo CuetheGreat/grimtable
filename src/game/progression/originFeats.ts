@@ -7,7 +7,8 @@
  *   - Alert           -> +PB to initiative   (read from character.feats where initiative is rolled)
  *   - Savage Attacker -> reroll weapon damage once/turn (read in resolvePcAttack)
  *   - Lucky           -> a "Luck" resource pool of PB, long-rest recharge
- *   - Magic Initiate  -> 2 cantrips + 1 level-1 spell from the chosen list, plus one bonus L1 slot
+ *   - Magic Initiate  -> 2 cantrips + 1 level-1 spell from the chosen list (skipping ones already
+ *                        known); non-casters also get a single L1 slot for the free cast
  *   - Skilled         -> 3 chosen skill proficiencies (from the background grant only)
  *
  * Recorded only (no mechanical hook yet): Crafter, Musician, Healer, Tavern Brawler; and any of
@@ -55,25 +56,28 @@ function addProficiency(character: Character, skill: string): void {
 /**
  * Magic Initiate. For a NON-caster it seeds a tiny loadout: 2 cantrips + 1 level-1 spell from
  * `listClass`, plus a single level-1 slot (longRest recharge) modelling the once-per-long-rest
- * free cast. For a full caster the feat is recorded only — they already prepare from a class
- * list, and inflating their pristine loadout would fight `hydrateSpellcasting`'s contract. The
- * caster's +2 cantrips are a tracked coverage gap.
+ * free cast. A full caster gets the same 2 cantrips + 1 level-1 spell (chosen from `listClass`,
+ * skipping anything they already know) appended past their class-table caps, but no extra slot —
+ * they cast the prepared spell from the slots they already have.
  */
 async function grantMagicInitiate(character: Character, listClass: string): Promise<void> {
   const isCaster =
     (character.spellSlotsMax ?? []).some((n) => n > 0) ||
     (character.cantripsKnown ?? []).length > 0;
-  if (isCaster) return;
 
   const [cantrips, lvl1] = await Promise.all([
-    pickSpells(listClass, { level: 0, count: 2 }),
-    pickSpells(listClass, { level: 1, count: 1 }),
+    pickSpells(listClass, { level: 0, count: 2, exclude: character.cantripsKnown }),
+    pickSpells(listClass, { level: 1, count: 1, exclude: character.spellsPrepared }),
   ]);
   character.cantripsKnown = uniq([...(character.cantripsKnown ?? []), ...cantrips]);
   character.spellsPrepared = uniq([...(character.spellsPrepared ?? []), ...lvl1]);
-  character.spellSlotsMax = [0, 1];
-  character.spellSlots = [0, 1];
-  character.spellSlotRecharge = 'longRest';
+
+  if (!isCaster) {
+    // A non-caster needs a slot to cast the prepared spell once per long rest.
+    character.spellSlotsMax = [0, 1];
+    character.spellSlots = [0, 1];
+    character.spellSlotRecharge = 'longRest';
+  }
 }
 
 /** Applies a feat's wired mechanics by name. Caller is responsible for the `addFeat` + guard. */
@@ -131,11 +135,18 @@ export async function applyOriginFeat(
 }
 
 /**
- * Human's Versatile trait: a second, freely-chosen Origin feat. Sub-choice feats (Magic Initiate,
- * Skilled) are recorded but not filled in -- the wizard doesn't collect their sub-choice here.
+ * Human's Versatile trait: a second, freely-chosen Origin feat. Magic Initiate / Skilled carry a
+ * sub-choice (spell list / 3 skills) the wizard collects separately.
  */
-export async function applyVersatileFeat(character: Character, featName?: string): Promise<void> {
+export async function applyVersatileFeat(
+  character: Character,
+  featName?: string,
+  sub?: { magicInitiateList?: string; skillChoices?: string[] },
+): Promise<void> {
   if (!featName || (character.feats ?? []).includes(featName)) return;
   character.addFeat(featName);
-  await applyFeatMechanics(character, featName, {});
+  await applyFeatMechanics(character, featName, {
+    magicInitiateList: sub?.magicInitiateList,
+    skillChoices: sub?.skillChoices,
+  });
 }

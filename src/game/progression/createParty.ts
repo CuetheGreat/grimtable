@@ -40,6 +40,10 @@ export interface PartyMemberChoice {
   originSkillChoices?: string[];
   /** Human's Versatile trait: a second Origin feat of choice. */
   versatileFeat?: string;
+  /** Spell list for a Versatile → Magic Initiate pick (Cleric | Druid | Wizard). */
+  versatileMagicList?: string;
+  /** Three skill picks for a Versatile → Skilled pick. */
+  versatileSkillChoices?: string[];
 }
 
 /** Builds one Character's CharacterOptions from a choice + its rolled base ability scores. */
@@ -87,7 +91,10 @@ export async function hydrateMember(
   // can extend an already-built loadout (and seed one for a non-caster).
   await applySpeciesTraits(c, choice, srd);
   await applyOriginFeat(c, choice, srd);
-  await applyVersatileFeat(c, choice.versatileFeat);
+  await applyVersatileFeat(c, choice.versatileFeat, {
+    magicInitiateList: choice.versatileMagicList,
+    skillChoices: choice.versatileSkillChoices,
+  });
   return c;
 }
 

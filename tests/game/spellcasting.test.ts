@@ -237,21 +237,22 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function makeParty(seed = 'spellcast') {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders);
 }
 
 describe('hydrateSpellcasting (via createParty)', () => {
-  test('a level-1 Wizard prepares the class-table count, keeping the iconic picks', async () => {
+  test('a level-1 Wizard prepares the class-table count plus the Sage Magic Initiate grant', async () => {
     const party = await makeParty();
     const wren = party.member('Wren')!;
+    // Magic Initiate adds no slot for a caster.
     expect(wren.spellSlotsMax).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(wren.spellSlots).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
-    // Wizard L1: 3 cantrips known, 4 spells prepared.
-    expect(wren.cantripsKnown).toHaveLength(3);
-    expect(wren.spellsPrepared).toHaveLength(4);
+    // Wizard L1 table: 3 cantrips + 4 prepared; Sage's Magic Initiate adds 2 more cantrips + 1 spell.
+    expect(wren.cantripsKnown).toHaveLength(5);
+    expect(wren.spellsPrepared).toHaveLength(5);
     expect(wren.spellsPrepared).toContain('magic-missile'); // priority pick survives the cap
   });
 
@@ -282,7 +283,10 @@ describe('hydrateSpellcasting (via createParty)', () => {
 describe('resolveSpell in combat', () => {
   async function goblins(n: number) {
     const block = (await loadStatBlock('goblin')) as SrdStatBlock;
-    return Array.from({ length: n }, (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }));
+    return Array.from(
+      { length: n },
+      (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }),
+    );
   }
 
   test('a cantrip costs no slot; a leveled spell spends one', async () => {
@@ -300,16 +304,40 @@ describe('resolveSpell in combat', () => {
     const wren = party.member('Wren')!;
 
     const before = wren.spellSlots[1];
-    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('fire-bolt'),
+      { slotLevel: 0, targetIds: [mons[0].name] },
+      log,
+    );
     expect(wren.spellSlots[1]).toBe(before); // cantrip
 
-    const r = resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    const r = resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     expect(r.cast).toBe(true);
     expect(wren.spellSlots[1]).toBe(before - 1);
 
     // Out of slots -> refused, no mutation.
-    resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
-    const r2 = resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
+    const r2 = resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     expect(r2.cast).toBe(false);
   });
 
@@ -320,7 +348,13 @@ describe('resolveSpell in combat', () => {
     const mons = await goblins(1);
     const enc = new BandEncounter({ party, monsters: mons, partyBands: { Wren: 'near' } });
     const log = new CombatLog();
-    resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     const atk = log.ofKind('attack').at(-1)!;
     expect(atk.outcome).toBe('hit');
     expect(atk.damage).toBeGreaterThanOrEqual(3 * 2); // 3 darts, each >= 2
@@ -364,7 +398,13 @@ describe('resolveSpell in combat', () => {
     const bram = party.member('Bram')!;
     bram.takeDamage(bram.maxHP + 5);
     expect(bram.isUnconscious()).toBe(true);
-    resolveSpell(enc, 'Piety', await spell('cure-wounds'), { slotLevel: 1, targetIds: ['Bram'] }, log);
+    resolveSpell(
+      enc,
+      'Piety',
+      await spell('cure-wounds'),
+      { slotLevel: 1, targetIds: ['Bram'] },
+      log,
+    );
     expect(bram.hp).toBeGreaterThan(0);
     expect(bram.isUnconscious()).toBe(false);
   });
@@ -383,7 +423,13 @@ describe('resolveSpell in combat', () => {
     let guard = 0;
     while (!mons[0].hasCondition('Paralyzed') && guard++ < 40) {
       mons[0].removeCondition('Paralyzed');
-      resolveSpell(enc, 'Piety', await spell('hold-person'), { slotLevel: 2, targetIds: [mons[0].name] }, log);
+      resolveSpell(
+        enc,
+        'Piety',
+        await spell('hold-person'),
+        { slotLevel: 2, targetIds: [mons[0].name] },
+        log,
+      );
       if (piety.spellSlots[2] === 0) {
         piety.spellSlots[2] = 3;
       }
@@ -403,7 +449,13 @@ describe('resolveSpell in combat', () => {
     piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     const log = new CombatLog();
-    resolveSpell(enc, 'Piety', await spell('hold-person'), { slotLevel: 2, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Piety',
+      await spell('hold-person'),
+      { slotLevel: 2, targetIds: [mons[0].name] },
+      log,
+    );
     expect(piety.isConcentrating()).toBe(true);
 
     const { dealDamage } = await import('../../src/game/combat/spellDamage');
@@ -412,6 +464,8 @@ describe('resolveSpell in combat', () => {
       dealDamage(enc, 'Piety', 8, log);
     }
     expect(piety.isConcentrating()).toBe(false);
-    expect(log.ofKind('concentration').some((e) => e.broken && e.spell === 'Hold Person')).toBe(true);
+    expect(log.ofKind('concentration').some((e) => e.broken && e.spell === 'Hold Person')).toBe(
+      true,
+    );
   });
 });
