@@ -68,6 +68,29 @@ export async function createPartyMember(
   return { ...options, isPlayerCharacter: true };
 }
 
+/**
+ * Builds one fully-hydrated Character from a choice + rolled scores: SRD build, spellcasting,
+ * class features, species traits, and the origin + Versatile feats -- the exact per-member
+ * sequence `createParty` runs. `c.gold` holds the PC's own starting coins (createParty pools
+ * them; the creation wizard's live preview shows them). Throws if the choice is incomplete
+ * (missing skill picks, an invalid ability boost, …).
+ */
+export async function hydrateMember(
+  choice: PartyMemberChoice,
+  rolledScores: AbilityScores,
+  srd: SrdFinders,
+): Promise<Character> {
+  const c = Character.fromJSON(await createPartyMember(choice, rolledScores, srd));
+  await hydrateSpellcasting(c);
+  applyClassFeatures(c);
+  // Species traits + origin feat run after spellcasting so lineage cantrips / Magic Initiate
+  // can extend an already-built loadout (and seed one for a non-caster).
+  await applySpeciesTraits(c, choice, srd);
+  await applyOriginFeat(c, choice, srd);
+  await applyVersatileFeat(c, choice.versatileFeat);
+  return c;
+}
+
 /** Builds a full Party from parallel arrays of choices and their rolled scores. */
 export async function createParty(
   choices: PartyMemberChoice[],
@@ -88,23 +111,12 @@ export async function createParty(
   if (new Set(names).size !== names.length) {
     throw new Error(`createParty: member names must be unique (got ${names.join(', ')}).`);
   }
-  const memberOptions = await Promise.all(
-    choices.map((choice, i) => createPartyMember(choice, rolledScores[i], srd)),
-  );
-  // Hydrate spellcasting on real Character instances, then hand the party their JSON.
+  // Party-based play pools gold: fold each PC's starting coins into the shared purse and zero
+  // their personal pouch.
   let startingGold = opts?.gold ?? 0;
   const hydrated = await Promise.all(
-    memberOptions.map(async (options, i) => {
-      const c = Character.fromJSON(options);
-      await hydrateSpellcasting(c);
-      applyClassFeatures(c);
-      // Species traits + origin feat run after spellcasting so lineage cantrips / Magic Initiate
-      // can extend an already-built loadout (and seed one for a non-caster).
-      await applySpeciesTraits(c, choices[i], srd);
-      await applyOriginFeat(c, choices[i], srd);
-      await applyVersatileFeat(c, choices[i].versatileFeat);
-      // Party-based play pools gold: fold each PC's starting coins into the shared purse and
-      // zero their personal pouch.
+    choices.map(async (choice, i) => {
+      const c = await hydrateMember(choice, rolledScores[i], srd);
       startingGold += c.gold;
       c.gold = 0;
       return c.toJSON();

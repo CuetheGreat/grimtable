@@ -24,7 +24,11 @@ import {
 import { lineageTrait, skillChoiceOptions } from '../../../game/progression/speciesTraits';
 import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
-import { createParty, type PartyMemberChoice } from '../../../game/progression/createParty';
+import {
+  createParty,
+  hydrateMember,
+  type PartyMemberChoice,
+} from '../../../game/progression/createParty';
 import type { Party } from '../../../game/party/Party';
 import type { Ability, AbilityScores, Character } from '../../../engine/character';
 import type {
@@ -218,6 +222,27 @@ function firstBenefitDesc(background: Open5eBackground, type: string): string | 
   return background.benefits.find((b) => b.type === type)?.desc;
 }
 
+/** A draft PC -> the headless choice shape `createParty` / `hydrateMember` consume. */
+function draftToChoice(pc: DraftPC): PartyMemberChoice {
+  return {
+    name: sanitizeName(pc.name),
+    species: pc.species,
+    class: pc.className,
+    background: pc.background,
+    skillProficiencies: pc.skillProficiencies,
+    abilityScoreIncrease: pc.asi,
+    armor: pc.armor || undefined,
+    shield: pc.shield || undefined,
+    classEquipmentChoice: pc.classEquipmentChoice,
+    backgroundEquipmentChoice: pc.backgroundEquipmentChoice,
+    speciesLineage: pc.speciesLineage || undefined,
+    lineageSpellAbility: pc.lineageSpellAbility || undefined,
+    speciesSkillChoice: pc.speciesSkillChoice || undefined,
+    originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
+    versatileFeat: pc.versatileFeat || undefined,
+  };
+}
+
 /** Ability-score rerolls allowed per PC before the meta boon adds more. */
 const BASE_REROLLS = 2;
 
@@ -240,11 +265,42 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [review, setReview] = useState<Party | null>(null);
+  const [preview, setPreview] = useState<Character | null>(null);
 
   const patch = (i: number, p: Partial<DraftPC>) =>
     setDrafts((d) => d.map((pc, idx) => (idx === i ? { ...pc, ...p } : pc)));
 
   const draft = drafts[active];
+
+  // Live preview: rebuild the active PC as a real Character whenever a build-relevant field
+  // changes, so the sheet and inventory on the sides track configuration. Throws (and clears
+  // the preview) until the PC is buildable -- scores rolled, skills picked, boost valid.
+  const previewChoice = draftToChoice(draft);
+  const previewKey = draft.scores
+    ? JSON.stringify([{ ...previewChoice, name: '' }, draft.scores])
+    : null;
+  useEffect(() => {
+    if (!draft.scores) {
+      setPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      hydrateMember(
+        { ...previewChoice, name: previewChoice.name || 'Adventurer' },
+        draft.scores!,
+        srdFinders,
+      )
+        .then((c) => !cancelled && setPreview(c))
+        .catch(() => !cancelled && setPreview(null));
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // previewKey folds in every field that affects the built sheet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey]);
 
   // Pre-resolve every PC's context on mount so the rail and the Descend gate can show real
   // readiness before the player has visited each tab.
@@ -392,23 +448,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
     setBuilding(true);
     setBuildError(null);
     try {
-      const choices: PartyMemberChoice[] = drafts.map((pc) => ({
-        name: sanitizeName(pc.name),
-        species: pc.species,
-        class: pc.className,
-        background: pc.background,
-        skillProficiencies: pc.skillProficiencies,
-        abilityScoreIncrease: pc.asi,
-        armor: pc.armor || undefined,
-        shield: pc.shield || undefined,
-        classEquipmentChoice: pc.classEquipmentChoice,
-        backgroundEquipmentChoice: pc.backgroundEquipmentChoice,
-        speciesLineage: pc.speciesLineage || undefined,
-        lineageSpellAbility: pc.lineageSpellAbility || undefined,
-        speciesSkillChoice: pc.speciesSkillChoice || undefined,
-        originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
-        versatileFeat: pc.versatileFeat || undefined,
-      }));
+      const choices = drafts.map(draftToChoice);
       const scores = drafts.map((pc) => pc.scores as AbilityScores);
       // Starting gold comes from each PC's chosen equipment option; no flat stipend.
       const party = await createParty(choices, scores, srdFinders);
@@ -464,37 +504,41 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
         className="gt-gutter gt-scroll"
         style={{ ...S.layout, ...(narrow ? S.layoutNarrow : null) }}
       >
-        <aside style={{ ...S.rail, ...(narrow ? S.railNarrow : null) }}>
-          {drafts.map((pc, i) => {
-            const ok = pcValid(pc, contexts[i], i);
-            return (
-              <button
-                key={i}
-                onClick={() => setActive(i)}
-                style={{
-                  ...S.tab,
-                  ...(i === active ? S.tabActive : null),
-                  borderColor: ok ? 'var(--accent-green)' : 'var(--line-lit)',
-                }}
-              >
-                <span
+        <aside style={{ ...S.leftCol, ...(narrow ? S.leftColNarrow : null) }}>
+          <div style={{ ...S.rail, ...(narrow ? S.railNarrow : null) }}>
+            {drafts.map((pc, i) => {
+              const ok = pcValid(pc, contexts[i], i);
+              return (
+                <button
+                  key={i}
+                  onClick={() => setActive(i)}
                   style={{
-                    ...S.tabSigil,
-                    color: i === active ? 'var(--brass-lit)' : 'var(--bone-dim)',
+                    ...S.tab,
+                    ...(i === active ? S.tabActive : null),
+                    borderColor: ok ? 'var(--accent-green)' : 'var(--line-lit)',
                   }}
                 >
-                  <Sigil cls={pc.className} size={28} />
-                </span>
-                <span style={S.tabText}>
-                  {pc.name || `PC ${i + 1}`}
-                  <span style={S.tabSub}>
-                    {pc.species} {pc.className}
+                  <span
+                    style={{
+                      ...S.tabSigil,
+                      color: i === active ? 'var(--brass-lit)' : 'var(--bone-dim)',
+                    }}
+                  >
+                    <Sigil cls={pc.className} size={28} />
                   </span>
-                </span>
-                {ok && <span className="gt-lozenge" style={{ color: 'var(--accent-green)' }} />}
-              </button>
-            );
-          })}
+                  <span style={S.tabText}>
+                    {pc.name || `PC ${i + 1}`}
+                    <span style={S.tabSub}>
+                      {pc.species} {pc.className}
+                    </span>
+                  </span>
+                  {ok && <span className="gt-lozenge" style={{ color: 'var(--accent-green)' }} />}
+                </button>
+              );
+            })}
+          </div>
+
+          <InventoryPanel c={preview} />
         </aside>
 
         <div style={S.panelCol}>
@@ -828,6 +872,21 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
             </button>
           </div>
         </div>
+
+        <aside style={{ ...S.sheetAside, ...(narrow ? S.sheetAsideNarrow : null) }}>
+          <h3 style={{ ...S.h3, margin: 0 }}>Compiled sheet</h3>
+          {preview ? (
+            <ReviewCard c={preview} />
+          ) : (
+            <div style={S.reviewCard}>
+              <p style={S.dim}>
+                {draft.scores
+                  ? 'Finish this adventurer — pick skills and any required choices — to see the built sheet.'
+                  : 'Roll ability scores to preview the built sheet.'}
+              </p>
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );
@@ -878,6 +937,34 @@ function PartyReview({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Left-column panel: the live preview PC's starting gear and coins. */
+function InventoryPanel({ c }: { c: Character | null }) {
+  const items = c?.inventory ?? [];
+  return (
+    <div style={S.invPanel}>
+      <span style={S.label}>Starting gear</span>
+      {!c ? (
+        <span style={S.dim}>—</span>
+      ) : items.length === 0 ? (
+        <span style={S.dim}>Nothing carried.</span>
+      ) : (
+        items.map((it, i) => (
+          <span key={`${it.name}-${i}`} style={S.invItem}>
+            <span>{it.name}</span>
+            {it.equipped && <span style={{ color: 'var(--brass-lit)' }}>equipped</span>}
+          </span>
+        ))
+      )}
+      {c && (
+        <span style={{ ...S.invItem, borderTop: '1px solid var(--line-lit)', paddingTop: 4 }}>
+          <span>Coins</span>
+          <span style={{ color: 'var(--brass-lit)' }}>{c.gold} gp</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -1156,26 +1243,55 @@ const S: Record<string, React.CSSProperties> = {
   },
   layout: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr)',
-    gap: 'clamp(1rem, 3vw, 2.5rem)',
+    gridTemplateColumns: 'minmax(190px, 240px) minmax(0, 1fr) minmax(250px, 340px)',
+    gap: 'clamp(1rem, 2.5vw, 2rem)',
     paddingBlock: 'var(--space-xl)',
     alignItems: 'start',
   },
   layoutNarrow: { gridTemplateColumns: '1fr', gap: 'var(--space-md)' },
+  leftCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-md)',
+    position: 'sticky',
+    top: 'var(--space-md)',
+  },
+  leftColNarrow: { position: 'static' },
   rail: {
     display: 'flex',
     flexDirection: 'column',
     gap: 0,
-    position: 'sticky',
-    top: 'var(--space-md)',
     borderBottom: '1px solid var(--line-lit)',
   },
   railNarrow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    position: 'static',
     borderBottom: 'none',
     gap: 4,
+  },
+  sheetAside: {
+    position: 'sticky',
+    top: 'var(--space-md)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-sm)',
+  },
+  sheetAsideNarrow: { position: 'static' },
+  invPanel: {
+    background: 'var(--slab)',
+    border: '1px solid var(--line-lit)',
+    padding: 'var(--space-md)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+  },
+  invItem: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.75rem',
+    color: 'var(--bone-dim)',
+    display: 'flex',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   tab: {
     padding: '0.7rem 0.9rem',

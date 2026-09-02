@@ -3,7 +3,11 @@ import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { srdFinders } from '../../src/data/srdFinders';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
-import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import {
+  createParty,
+  hydrateMember,
+  type PartyMemberChoice,
+} from '../../src/game/progression/createParty';
 import { Party } from '../../src/game/party/Party';
 
 beforeAll(() => __setSrdFetch(srdFsFetch));
@@ -114,6 +118,19 @@ describe('createParty', () => {
 
     const blank = [{ ...CHOICES[0], name: '  ' }];
     await expect(createParty(blank, [scores[0]], srdFinders)).rejects.toThrow(/non-empty name/);
+  });
+
+  test('hydrateMember returns a live, fully-hydrated Character with its own starting coins', async () => {
+    const scores = rollAndAssignAbilityScores('hm', 0, 0, {
+      name: 'Fighter',
+      saving_throws: [],
+    }).scores;
+    const c = await hydrateMember(CHOICES[0], scores, srdFinders);
+    expect(c.characterClass).toBe('Fighter');
+    expect(c.maxHP).toBeGreaterThan(0);
+    expect(c.effectiveAC()).toBeGreaterThan(0);
+    expect(c.feats).toContain('Savage Attacker'); // Soldier origin feat applied
+    expect(c.gold).toBe(18); // Fighter A (4) + Soldier A (14), not yet pooled
   });
 
   test('folds each PC starting gold into the shared purse and zeroes personal pouches', async () => {
