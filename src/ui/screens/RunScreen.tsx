@@ -163,6 +163,8 @@ export function RunScreen() {
             <ShrineView />
           ) : snapshot.phase === 'forge' ? (
             <ForgeView />
+          ) : snapshot.phase === 'puzzle' ? (
+            <PuzzleRoomView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1403,6 +1405,120 @@ function ForgeView() {
 
         <button style={S.restLeave} onClick={() => execute({ type: 'leaveForge' })}>
           Move on
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PuzzleRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.puzzle) return null;
+  const p = snapshot.puzzle;
+  const prog = p.progress;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('puzzle')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-puzzle" scrim="center" opacity={0.25} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('puzzle') }}>
+          <RoomGlyph kind="puzzle" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            {p.title}
+            {p.hasKey ? ' — keyed' : ''}
+          </span>
+        </div>
+        <p style={S.shopNote}>{p.blurb}</p>
+
+        {p.stage === 'riddle' && p.riddle && (
+          <>
+            <p style={S.shopNote}>
+              <b>{p.riddle.prompt}</b>
+            </p>
+            {p.riddle.answers.map((ans, i) => (
+              <button
+                key={i}
+                style={S.restChoice}
+                onClick={() => execute({ type: 'puzzleAnswer', index: i })}
+              >
+                <span style={S.restChoiceName}>{ans}</span>
+              </button>
+            ))}
+          </>
+        )}
+
+        {p.stage === 'challenge' && (
+          <>
+            <p style={S.shopNote}>
+              {prog.successes}/{prog.successesNeeded} cleared · {prog.failures}/{prog.failuresAllowed} failed
+            </p>
+            {p.currentObstacle && (
+              <p style={S.shopNote}>
+                Next: <b>{p.currentObstacle.skill ?? p.currentObstacle.ability}</b> — DC {p.currentObstacle.dc}
+              </p>
+            )}
+            {p.candidates.map((c, i) => (
+              <button
+                key={i}
+                style={{ ...S.restChoice, opacity: c.down ? 0.4 : 1 }}
+                disabled={c.down}
+                onClick={() => execute({ type: 'puzzleAssign', pcName: c.pcName })}
+              >
+                <span style={S.restChoiceName}>
+                  {c.pcName} — {c.skill ?? c.ability} {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
+                  {c.proficient ? ' ·prof' : ''}
+                  {c.down ? ' ·down' : ''}
+                </span>
+              </button>
+            ))}
+          </>
+        )}
+
+        {p.stage === 'reward' && p.reward && (
+          <>
+            <p style={S.shopNote}>{p.reward.text}</p>
+            {p.reward.choices?.length
+              ? p.reward.choices.map((it, i) => (
+                  <button
+                    key={i}
+                    style={S.restChoice}
+                    onClick={() => execute({ type: 'puzzleClaim', index: i })}
+                  >
+                    <span style={S.restChoiceName}>
+                      {it.name} <span style={{ color: 'var(--bone-dim)' }}>({it.rarity})</span>
+                    </span>
+                    <span style={S.restChoiceDesc}>{it.note}</span>
+                  </button>
+                ))
+              : (
+                  <button style={S.restChoice} onClick={() => execute({ type: 'puzzleClaim' })}>
+                    <span style={S.restChoiceName}>Take it</span>
+                  </button>
+                )}
+          </>
+        )}
+
+        {p.steps.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {p.steps.map((s, i) => (
+              <span key={i} style={S.restChoiceDesc}>
+                {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} — {s.success ? 'clear' : 'fail'}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <button style={S.restLeave} onClick={() => execute({ type: 'leavePuzzle' })}>
+          {p.stage === 'reward' ? 'Move on' : 'Give up'}
         </button>
       </div>
     </div>

@@ -23,6 +23,9 @@ export interface MagicItem {
   >;
   /** A one-shot consumable rather than an equippable — heals this many HP when used. */
   potionHeal?: string;
+  /** Quest / utility item — never appears in a random loot roll (treasure, shop, event, reforge,
+   * puzzle). Handed out only by scripted content. */
+  utility?: boolean;
   note: string;
 }
 
@@ -57,15 +60,18 @@ export const MAGIC_ITEMS: MagicItem[] = [
   // --- legendary ---
   { name: '+3 Armor', rarity: 'legendary', slot: 'armor', bonus: { acBonus: 3 }, note: '+3 AC.' },
   { name: 'Belt of Fire Giant Strength', rarity: 'legendary', slot: 'accessory', attunement: true, bonus: { attackBonus: 2, damageBonus: 4 }, note: 'Strength 25.' },
+
+  // --- utility / quest (excluded from every random loot pool) ---
+  { name: 'Vault Key', rarity: 'rare', utility: true, note: 'A toothless key that hums beside sealed doors. Opens one Sealed Vault, then crumbles.' },
 ];
 
-/** Items eligible at a party level (DMG tier caps). */
+/** Items eligible at a party level (DMG tier caps). Utility/quest items are never rolled. */
 export function itemsForLevel(level: number): MagicItem[] {
   const cap: Rarity =
     level >= 17 ? 'legendary' : level >= 11 ? 'very-rare' : level >= 5 ? 'rare' : 'uncommon';
   const order: Rarity[] = ['common', 'uncommon', 'rare', 'very-rare', 'legendary'];
   const maxRank = order.indexOf(cap);
-  return MAGIC_ITEMS.filter((i) => order.indexOf(i.rarity) <= maxRank);
+  return MAGIC_ITEMS.filter((i) => !i.utility && order.indexOf(i.rarity) <= maxRank);
 }
 
 const RARITY_WEIGHT: Record<Rarity, number> = {

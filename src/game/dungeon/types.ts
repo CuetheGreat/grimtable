@@ -32,6 +32,8 @@ export interface RoomNode {
   hydrated: boolean;
   /** Treasure rooms only: a hoard — 4x gold + more items + Emberstone. Set by the generator. */
   hoard?: boolean;
+  /** Puzzle rooms only: which `PUZZLE_VARIANTS` id runs here. Stamped by the generator. */
+  variant?: string;
 }
 
 export interface DungeonFloor {

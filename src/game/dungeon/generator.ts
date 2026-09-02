@@ -13,9 +13,18 @@ import { weightedPick } from '../../utils/weightedPick';
 import { TUNING } from '../config/tuning';
 import { DEFAULT_DUNGEON, roomTypeWeights, type DungeonConfig } from './config';
 import type { DungeonMap, RoomKind, RoomNode } from './types';
+import { actOf } from '../rooms/events';
+import { pickPuzzleVariant } from '../rooms/puzzles';
 
 /** Room kinds whose reward is large enough that two shouldn't sit back-to-back on one path. */
-const BIG_ROOMS: ReadonlySet<RoomKind> = new Set(['shop', 'treasure', 'event', 'god', 'forge']);
+const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
+  'shop',
+  'treasure',
+  'event',
+  'god',
+  'forge',
+  'puzzle',
+]);
 
 class Builder {
   private rng: Seed;
@@ -310,9 +319,47 @@ class Builder {
       }
     }
 
+    // (c4) one puzzle per act-third (docs/core-gameplay-design.md §6). Locked like the god
+    // landmark so the de-cluster pass can't demote it; prefer a floor clear of other landmarks.
+    for (const [lo, hi] of thirds) {
+      if (lo > hi) continue;
+      let hasPuzzle = false;
+      const candidates: number[] = [];
+      for (let f = lo; f <= hi; f++) {
+        const rooms = roomsOnFloor(f);
+        if (rooms.some((r) => r.kind === 'puzzle')) hasPuzzle = true;
+        if (rooms.some((r) => r.kind !== 'entrance' && r.kind !== 'boss' && !locked.has(r.id))) {
+          candidates.push(f);
+        }
+      }
+      if (hasPuzzle) {
+        for (let f = lo; f <= hi; f++) {
+          const g = roomsOnFloor(f).find((r) => r.kind === 'puzzle');
+          if (g) {
+            locked.add(g.id);
+            break;
+          }
+        }
+      } else if (candidates.length > 0) {
+        const clear = candidates.filter((f) => !touchesLockedBig(f));
+        ensure(this.rng.choice(clear.length > 0 ? clear : candidates), 'puzzle');
+      }
+    }
+
     // (d) final de-cluster after the per-third guarantees. Only unlocked BIG rooms are demoted,
     // so guaranteed landmarks survive; a guaranteed↔guaranteed adjacency (both locked) is left.
     deCluster();
+
+    // (c5) stamp a variant onto every puzzle room. Order-independent, no `kind` change, and
+    // `pickPuzzleVariant` is pure-seeded (never touches `this.rng`) so determinism holds.
+    for (const room of Object.values(this.rooms)) {
+      if (room.kind === 'puzzle' && !room.variant) {
+        room.variant = pickPuzzleVariant(
+          `${this.seed}:${room.id}:pv`,
+          actOf(room.floor, N),
+        ).id;
+      }
+    }
   }
 }
 

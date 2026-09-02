@@ -13,6 +13,7 @@ export type GamePhase =
   | 'god'
   | 'shrine'
   | 'forge'
+  | 'puzzle'
   | 'game_over'
   | 'victory';
 
@@ -36,7 +37,11 @@ export type GameAction =
   | { type: 'shrineChoose'; choice: 'mend' | 'offering'; pay?: 'hp' | 'gold' }
   | { type: 'leaveShrine' }
   | { type: 'forgeChoose'; op: 'enhance' | 'reforge' | 'temper'; pcName?: string; itemName?: string }
-  | { type: 'leaveForge' };
+  | { type: 'leaveForge' }
+  | { type: 'puzzleAnswer'; index: number } // riddle stage: pick an answer
+  | { type: 'puzzleAssign'; pcName: string } // challenge stage: send a PC at the current obstacle
+  | { type: 'puzzleClaim'; index?: number } // reward stage: take the reward (index for a Vault choice)
+  | { type: 'leavePuzzle' };
 
 export interface ActionResult {
   ok: boolean;

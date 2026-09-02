@@ -1,0 +1,373 @@
+/**
+ * Puzzle Rooms (docs/core-gameplay-design.md §6). A puzzle is an *interactive*
+ * X-successes-before-Y-failures skill challenge: the player assigns a living PC to each obstacle
+ * in turn, sees the roll, and repeats until the challenge resolves. Outcome scales the reward
+ * (full → a magic item a rarity step above treasure parity; partial → gold + a consumable;
+ * zero → gold but every PC takes a bite of damage).
+ *
+ * Mirrors `pantheon.ts`: a static catalog of variants, a seeded picker, and a pure builder that
+ * turns a variant + act into the `Obstacle[]` the challenge runs on. The `PendingPuzzle` struct
+ * is transient GSM state (never serialized — like an in-flight combat), and `puzzleView`
+ * projects it to a functions-free shape for the UI.
+ *
+ * @module game/rooms/puzzles
+ */
+
+import { Seed } from '../rng/seed';
+import { weightedPick } from '../../utils/weightedPick';
+import { TUNING } from '../config/tuning';
+import type { Act } from './events';
+import type { MagicItem } from '../loot/magicItems';
+import type { Party } from '../party/Party';
+import type { Ability, Character } from '../../engine/character';
+import {
+  SKILL_ABILITY,
+  dcFor,
+  displayCheckModifier,
+  isSkillProficient,
+  type CheckResultView,
+  type Obstacle,
+} from './skillCheck';
+
+export type PuzzleVariantId =
+  | 'pressure-floor'
+  | 'sigil-lock'
+  | 'mirror-hall'
+  | 'cursed-tome'
+  | 'collapsing-span'
+  | 'riddle'
+  | 'vault';
+
+/** A per-obstacle rider applied to the *assigned* PC when they fail. */
+export type PuzzleRider = 'damage8' | 'frightened';
+
+export interface PuzzleVariant {
+  id: PuzzleVariantId;
+  title: string;
+  blurb: string;
+  weight: (act: Act) => number;
+  /** Obstacle ability/skill specs; the tier is act-derived and the list is cycled to length. */
+  obstacles: Array<Pick<Obstacle, 'ability' | 'skill'>>;
+  size: 'standard' | 'setpiece';
+  /** Rider applied to the assigned PC on a failed obstacle. */
+  onFail?: PuzzleRider;
+  /** PCs of these classes attempt every obstacle with advantage. */
+  advantageClass?: string[];
+  /** With `advantageClass`, a PC *not* of those classes attempts with disadvantage. */
+  penaltyIfNotClass?: boolean;
+  /** PCs whose trait name matches (exact or prefix) one of these attempt with advantage. */
+  advantageTrait?: string[];
+  /** A held item that turns the set-piece from "keyless" (every DC +VAULT_NO_KEY_DC_DELTA) to
+   * normal, and is consumed on a full success. */
+  requires?: { item: string };
+}
+
+export const PUZZLE_VARIANTS: PuzzleVariant[] = [
+  {
+    id: 'pressure-floor',
+    title: 'The Pressure Floor',
+    blurb:
+      'The flagstones click and sink underfoot. Some path across them is safe; the rest drop onto spikes.',
+    weight: (a) => [0, 3, 6, 6][a],
+    obstacles: [{ skill: 'Acrobatics' }, { skill: 'Athletics' }, { ability: 'dex' }, { skill: 'Perception' }],
+    size: 'standard',
+    onFail: 'damage8',
+  },
+  {
+    id: 'sigil-lock',
+    title: 'The Arcane Sigil Lock',
+    blurb:
+      'A ring of glowing sigils rotates over a sealed door, rearranging itself whenever you look away.',
+    weight: (a) => [0, 2, 5, 5][a],
+    obstacles: [{ skill: 'Arcana' }, { skill: 'Investigation' }, { skill: 'History' }, { ability: 'int' }],
+    size: 'standard',
+    advantageClass: ['Wizard', 'Sorcerer'],
+    penaltyIfNotClass: true,
+  },
+  {
+    id: 'mirror-hall',
+    title: 'The Hall of Mirrors',
+    blurb:
+      'A corridor of silvered glass throws back a dozen of each of you. Only one reflection ever tells the truth.',
+    weight: (a) => [0, 2, 5, 5][a],
+    obstacles: [
+      { skill: 'Perception' },
+      { skill: 'Investigation' },
+      { skill: 'Insight' },
+      { skill: 'Acrobatics' },
+    ],
+    size: 'standard',
+    advantageTrait: ['Keen Senses', 'Darkvision'],
+  },
+  {
+    id: 'cursed-tome',
+    title: 'The Cursed Tome',
+    blurb:
+      'A chained book lies open on a lectern. Its pages turn themselves, and the room grows colder as they do.',
+    weight: (a) => [0, 2, 4, 5][a],
+    obstacles: [
+      { skill: 'Religion' },
+      { skill: 'Insight' },
+      { skill: 'Arcana' },
+      { skill: 'Persuasion' },
+    ],
+    size: 'standard',
+    onFail: 'frightened',
+  },
+  {
+    id: 'collapsing-span',
+    title: 'The Collapsing Span',
+    blurb: 'A stone bridge over a black drop sheds a chunk of itself with every step you take.',
+    weight: (a) => [0, 3, 5, 6][a],
+    obstacles: [{ skill: 'Athletics' }, { skill: 'Acrobatics' }, { ability: 'con' }, { ability: 'str' }],
+    size: 'standard',
+    onFail: 'damage8',
+  },
+  {
+    id: 'riddle',
+    title: 'The Riddle Door',
+    blurb: 'A carved face fills the doorway. "Answer me true," it says, "and I need not test your hands."',
+    weight: (a) => [0, 3, 4, 3][a],
+    obstacles: [
+      { skill: 'History' },
+      { skill: 'Persuasion' },
+      { skill: 'Investigation' },
+      { ability: 'int' },
+    ],
+    size: 'standard',
+    // A correct riddle answer grants advantage on every obstacle (applied in GameStateManager).
+  },
+  {
+    id: 'vault',
+    title: 'The Sealed Vault',
+    blurb:
+      'A blast door of banded adamantine, its lock a nest of tumblers and wards. Something valuable waits behind it.',
+    weight: (a) => [0, 0, 2, 3][a],
+    obstacles: [
+      { skill: 'Sleight of Hand' },
+      { skill: 'Arcana' },
+      { skill: 'Athletics' },
+      { skill: 'Investigation' },
+    ],
+    size: 'setpiece',
+    requires: { item: 'Vault Key' },
+  },
+];
+
+export function puzzleById(id: PuzzleVariantId): PuzzleVariant {
+  const v = PUZZLE_VARIANTS.find((x) => x.id === id);
+  if (!v) throw new Error(`unknown puzzle variant: ${id}`);
+  return v;
+}
+
+/** Seeded variant pick for a room, weighted by act. One draw, pure — never touches run RNG. */
+export function pickPuzzleVariant(seed: string, act: Act): PuzzleVariant {
+  return weightedPick(
+    PUZZLE_VARIANTS.map((v) => [v, Math.max(0, v.weight(act))] as [PuzzleVariant, number]),
+    { nextFloat: () => new Seed(seed).nextFloat() },
+  );
+}
+
+/**
+ * Expand a variant into the obstacle list the challenge runs on: `successesNeeded +
+ * failuresAllowed` entries, cycling `variant.obstacles`, each stamped with the act-derived tier
+ * (or `VAULT_TIER` for a set-piece) and the caller's `dcDelta` (Blessing easing + keyless-vault
+ * penalty).
+ */
+export function buildPuzzleObstacles(variant: PuzzleVariant, act: Act, dcDelta: number): Obstacle[] {
+  const tier = variant.size === 'setpiece' ? TUNING.PUZZLE.VAULT_TIER : TUNING.PUZZLE.TIER_BY_ACT[act];
+  const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
+  const count = need + allowed;
+  const out: Obstacle[] = [];
+  for (let i = 0; i < count; i++) {
+    const spec = variant.obstacles[i % variant.obstacles.length];
+    out.push({ ability: spec.ability, skill: spec.skill, tier, dcDelta });
+  }
+  return out;
+}
+
+export interface Riddle {
+  prompt: string;
+  answers: [string, string, string];
+  correct: 0 | 1 | 2;
+}
+
+export const RIDDLES: Riddle[] = [
+  {
+    prompt: 'The more of them you take, the more you leave behind. What are they?',
+    answers: ['Footsteps', 'Breaths', 'Coins'],
+    correct: 0,
+  },
+  {
+    prompt: 'I have no voice yet I answer you, no body yet I match your every move. What am I?',
+    answers: ['A shadow', 'A reflection', 'An echo'],
+    correct: 1,
+  },
+  {
+    prompt: 'The one who makes it sells it. The one who buys it never uses it. The one who uses it never knows. What is it?',
+    answers: ['A key', 'A coffin', 'A map'],
+    correct: 1,
+  },
+  {
+    prompt: 'Feed me and I live; give me water and I die. What am I?',
+    answers: ['A seed', 'A torch flame', 'A river'],
+    correct: 1,
+  },
+  {
+    prompt: 'I am always in front of you but cannot be seen. What am I?',
+    answers: ['The dark', 'The future', 'The air'],
+    correct: 1,
+  },
+  {
+    prompt: 'You can stand on me but never inside me. Cross me and you have left one place for another. What am I?',
+    answers: ['A threshold', 'A bridge', 'A shadow'],
+    correct: 0,
+  },
+  {
+    prompt: 'The taller I grow, the shorter I stand. What am I?',
+    answers: ['A tree', 'A candle', 'A tower'],
+    correct: 1,
+  },
+];
+
+export function pickRiddle(seed: string): Riddle {
+  return new Seed(seed).choice(RIDDLES);
+}
+
+/* -- transient state + UI projection -- */
+
+/** In-flight puzzle state. Lives on the GameStateManager only; never serialized (an interactive
+ * challenge is mid-resolution like combat — the pre-room autosave is the recovery point). */
+export interface PendingPuzzle {
+  variant: PuzzleVariantId;
+  stage: 'riddle' | 'challenge' | 'reward';
+  riddle?: Riddle;
+  answerCorrect?: boolean;
+  obstacles: Obstacle[];
+  /** Index of the obstacle the next assignment resolves. */
+  cursor: number;
+  successes: number;
+  failures: number;
+  successesNeeded: number;
+  failuresAllowed: number;
+  steps: CheckResultView[];
+  hasKey: boolean;
+  keyConsumed: boolean;
+  reward?: {
+    outcome: 'full' | 'partial' | 'zero';
+    text: string;
+    /** Set-piece full success: the player claims one of these; the rest are discarded. */
+    choices?: MagicItem[];
+  };
+}
+
+export interface PuzzleCandidateView {
+  pcName: string;
+  ability: string;
+  skill?: string;
+  modifier: number;
+  proficient: boolean;
+  down: boolean;
+}
+
+export interface PuzzleStepView {
+  who: string;
+  skill?: string;
+  ability: string;
+  dc: number;
+  total: number;
+  success: boolean;
+}
+
+export interface PuzzleView {
+  variant: PuzzleVariantId;
+  title: string;
+  blurb: string;
+  stage: 'riddle' | 'challenge' | 'reward';
+  progress: {
+    successes: number;
+    successesNeeded: number;
+    failures: number;
+    failuresAllowed: number;
+  };
+  riddle?: { prompt: string; answers: string[] };
+  currentObstacle?: { ability: string; skill?: string; dc: number };
+  candidates: PuzzleCandidateView[];
+  steps: PuzzleStepView[];
+  reward?: {
+    outcome: 'full' | 'partial' | 'zero';
+    text: string;
+    choices?: Array<{ name: string; rarity: string; note: string }>;
+  };
+  hasKey: boolean;
+}
+
+function rewardChoiceView(items: MagicItem[]): Array<{ name: string; rarity: string; note: string }> {
+  return items.map((i) => ({ name: i.name, rarity: i.rarity, note: i.note }));
+}
+
+function abilityOfObstacle(ob: Obstacle): Ability {
+  if (ob.ability) return ob.ability;
+  if (ob.skill && SKILL_ABILITY[ob.skill]) return SKILL_ABILITY[ob.skill];
+  return 'wis';
+}
+
+function candidateFor(m: Character, ob: Obstacle): PuzzleCandidateView {
+  const ability = abilityOfObstacle(ob);
+  const down = m.hp <= 0 || m.isDead();
+  return {
+    pcName: m.name,
+    ability,
+    skill: ob.skill,
+    modifier: displayCheckModifier(m, ability, ob.skill),
+    proficient: isSkillProficient(m, ob.skill),
+    down,
+  };
+}
+
+/** Project a `PendingPuzzle` to a functions-free shape for the UI. `L` is the party level, used
+ * only to surface the current obstacle's DC. */
+export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleView {
+  const variant = puzzleById(p.variant);
+  const ob: Obstacle | undefined = p.stage === 'challenge' ? p.obstacles[p.cursor] : undefined;
+
+  let currentObstacle: PuzzleView['currentObstacle'];
+  let candidates: PuzzleCandidateView[] = [];
+  if (ob) {
+    const dc = Math.max(5, dcFor(ob.tier, L) + (ob.dcDelta ?? 0));
+    currentObstacle = { ability: abilityOfObstacle(ob), skill: ob.skill, dc };
+    candidates = party.members.map((m) => candidateFor(m, ob));
+  }
+
+  return {
+    variant: p.variant,
+    title: variant.title,
+    blurb: variant.blurb,
+    stage: p.stage,
+    progress: {
+      successes: p.successes,
+      successesNeeded: p.successesNeeded,
+      failures: p.failures,
+      failuresAllowed: p.failuresAllowed,
+    },
+    riddle: p.riddle ? { prompt: p.riddle.prompt, answers: [...p.riddle.answers] } : undefined,
+    currentObstacle,
+    candidates,
+    steps: p.steps.map((s) => ({
+      who: s.who,
+      skill: s.skill,
+      ability: s.ability,
+      dc: s.dc,
+      total: s.roll.total,
+      success: s.success,
+    })),
+    reward: p.reward
+      ? {
+          outcome: p.reward.outcome,
+          text: p.reward.text,
+          choices: p.reward.choices ? rewardChoiceView(p.reward.choices) : undefined,
+        }
+      : undefined,
+    hasKey: p.hasKey,
+  };
+}

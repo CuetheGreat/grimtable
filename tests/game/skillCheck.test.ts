@@ -12,6 +12,7 @@ import {
   dcFor,
   SKILL_ABILITY,
   resolveSoloCheck,
+  resolveAssignedCheck,
   resolvePartyCheck,
   resolveSkillChallenge,
   type Tier,
@@ -152,6 +153,37 @@ describe('resolveSoloCheck', () => {
     const party = await makeParty();
     party.members.forEach((m) => (m.hp = 0)); // whole party down
     const res = resolveSoloCheck(party, { ability: 'str', tier: 'easy' }, 'down', 5);
+    expect(res.who).toBe('—');
+    expect(res.success).toBe(false);
+  });
+});
+
+describe('resolveAssignedCheck', () => {
+  test('rolls for the named PC even when another is the better fit', async () => {
+    const party = await makeParty();
+    // Arcana -> int: the Wizard is the natural pick; force the Fighter instead.
+    const res = resolveAssignedCheck(party, { skill: 'Arcana', tier: 'easy' }, 'Bram', 'asg', 5);
+    expect(res.who).toBe('Bram');
+    expect(res.ability).toBe('int');
+  });
+
+  test('is deterministic per seed', async () => {
+    const a = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 's', 5);
+    const b = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 's', 5);
+    expect(a.roll.total).toBe(b.roll.total);
+  });
+
+  test('a downed named PC yields a synthetic auto-fail (no roll)', async () => {
+    const party = await makeParty();
+    party.member('Bram')!.hp = 0;
+    const res = resolveAssignedCheck(party, { ability: 'str', tier: 'easy' }, 'Bram', 'x', 5);
+    expect(res.who).toBe('Bram');
+    expect(res.success).toBe(false);
+    expect(res.roll.total).toBe(0);
+  });
+
+  test('an unknown name yields a placeholder auto-fail', async () => {
+    const res = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'easy' }, 'Nobody', 'x', 5);
     expect(res.who).toBe('—');
     expect(res.success).toBe(false);
   });

@@ -202,6 +202,40 @@ export function resolveSoloCheck(
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
 }
 
+/**
+ * Resolve one check for a *named* PC (the player picked them for this obstacle) rather than the
+ * best-fit member. An absent, downed, or dead PC yields a synthetic auto-fail view — no roll,
+ * `success: false` — because `rollAbilityCheck` throws for an incapacitated actor on an action
+ * check. The caller computes `spec.thematic` for the assignment before calling.
+ */
+export function resolveAssignedCheck(
+  party: Party,
+  spec: CheckSpec,
+  pcName: string,
+  seed: string,
+  partyLevel: number,
+): CheckResultView {
+  const ability = abilityOf(spec);
+  const dc = Math.max(5, dcFor(spec.tier, partyLevel) + (spec.dcDelta ?? 0));
+  const pc = party.members.find((m) => m.name === pcName) ?? null;
+  if (!pc || pc.hp <= 0 || pc.isDead()) return toView(pc, ability, spec.skill, false, dc, null);
+  const prof = isProficient(pc, spec.skill);
+  const result = withSeededDice(new Seed(`${seed}:assigned`), () =>
+    pc.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+  );
+  return toView(pc, ability, spec.skill, prof, dc, result.roll);
+}
+
+/** Approximate ability-check modifier for display (the roll adds gear/trait bonuses on top). */
+export function displayCheckModifier(m: Character, ability: Ability, skill?: string): number {
+  return m.abilityModifier(ability) + (isProficient(m, skill) ? m.proficiencyBonus : 0);
+}
+
+/** Public form of the in-file `isProficient` helper — for a room's candidate list. */
+export function isSkillProficient(m: Character, skill?: string): boolean {
+  return isProficient(m, skill);
+}
+
 /** Every living PC rolls; the party passes with at least half succeeding. */
 export function resolvePartyCheck(
   party: Party,

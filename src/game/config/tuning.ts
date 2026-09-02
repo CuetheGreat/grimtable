@@ -6,6 +6,8 @@
  * @module game/config/tuning
  */
 
+import type { Tier } from '../rooms/skillCheck';
+
 export const TUNING = {
   /** Rolled monster damage is multiplied by this before it lands. <1 takes the edge off. */
   MONSTER_DAMAGE_SCALE: 0.8,
@@ -53,6 +55,26 @@ export const TUNING = {
     REFORGE_EMBER: 2,
     TEMPER_EMBER: 1,
     TEMPER_DAMAGE: 2,
+  },
+
+  /** Puzzle Rooms (docs/core-gameplay-design.md §6). An interactive X-successes-before-Y-failures
+   * challenge; the player assigns a living PC per obstacle. */
+  PUZZLE: {
+    /** Obstacle tier by act (1|2|3). The vault set-piece overrides with VAULT_TIER. */
+    TIER_BY_ACT: { 1: 'easy', 2: 'medium', 3: 'hard' } as Record<number, Tier>,
+    VAULT_TIER: 'brutal' as Tier,
+    /** [successesNeeded, failuresAllowed] by size. */
+    SIZE: { standard: [3, 3], setpiece: [5, 3] } as Record<string, [number, number]>,
+    /** Full success: reward item rolled this many rarity steps above treasure parity. */
+    FULL_RARITY_STEP: 1,
+    /** Zero-success trap: every living PC loses this % of max HP. */
+    CONSOLATION_DAMAGE_PCT: 10,
+    /** Pressure-Floor / Collapsing-Span per-obstacle failure rider: the assigned PC loses this % max HP. */
+    PRESSURE_FAIL_DAMAGE_PCT: 8,
+    /** Vault attempted with no Vault Key: +this to every obstacle DC. */
+    VAULT_NO_KEY_DC_DELTA: 2,
+    /** Partial success banks this fraction of EVENT_XP_ON_SUCCESS (rounded). */
+    PARTIAL_XP_FRACTION: 0.5,
   },
 
   /** Short rests allowed per floor. */

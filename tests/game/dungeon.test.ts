@@ -8,6 +8,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { generateDungeon, validateConnectivity } from '../../src/game/dungeon/generator';
+import { PUZZLE_VARIANTS } from '../../src/game/rooms/puzzles';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { buildEncounter } from '../../src/game/dungeon/encounterBuilder';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
@@ -143,7 +144,7 @@ describe('generateDungeon — pacing guarantees', () => {
     }
   });
 
-  test('every act-third has an event + a god room; acts 2-3 also get a forge', () => {
+  test('every act-third has an event + a god + a puzzle room; acts 2-3 also get a forge', () => {
     const thirds: Array<[number, number]> = [
       [2, Math.ceil(N / 3)],
       [Math.ceil(N / 3) + 1, Math.ceil((2 * N) / 3)],
@@ -156,6 +157,7 @@ describe('generateDungeon — pacing guarantees', () => {
         for (let f = lo; f <= hi; f++) kinds.push(...kindsOn(map, f));
         expect(kinds).toContain('event');
         expect(kinds).toContain('god');
+        expect(kinds).toContain('puzzle');
         if (t >= 1) expect(kinds).toContain('forge'); // acts 2 & 3 only
       });
       // No forge in the act-1 (progress < 0.3) band.
@@ -170,14 +172,30 @@ describe('generateDungeon — pacing guarantees', () => {
     }
   });
 
-  test('generation stays connected and deterministic (kind + hoard) with the forge guarantee', () => {
+  test('generation stays connected and deterministic (kind + hoard + variant) with every guarantee', () => {
     for (const seed of SEEDS) {
       const a = generateDungeon(seed, DEFAULT_DUNGEON);
       const b = generateDungeon(seed, DEFAULT_DUNGEON);
       expect(validateConnectivity(a)).toEqual([]);
       const shape = (m: typeof a) =>
-        Object.keys(m.rooms).map((id) => `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}`);
+        Object.keys(m.rooms).map(
+          (id) =>
+            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}`,
+        );
       expect(shape(a)).toEqual(shape(b));
+    }
+  });
+
+  test('every puzzle room carries a valid PUZZLE_VARIANTS id', () => {
+    const ids = new Set(PUZZLE_VARIANTS.map((v) => v.id));
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const puzzles = Object.values(map.rooms).filter((r) => r.kind === 'puzzle');
+      expect(puzzles.length).toBeGreaterThan(0);
+      for (const p of puzzles) {
+        expect(p.variant).toBeTruthy();
+        expect(ids.has(p.variant as never)).toBe(true);
+      }
     }
   });
 
@@ -185,7 +203,7 @@ describe('generateDungeon — pacing guarantees', () => {
     // The debt bag keeps combat dominant; guarantees add a handful of reward rooms per third.
     // Two guaranteed landmarks can land one hop apart on some seeds (both locked → the
     // de-cluster pass leaves them) — that is acceptable, so adjacency itself isn't asserted.
-    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge']);
+    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge', 'puzzle']);
     for (const seed of SEEDS) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
       const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);

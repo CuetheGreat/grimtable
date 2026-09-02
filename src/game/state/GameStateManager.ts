@@ -15,6 +15,7 @@ import { TUNING } from '../config/tuning';
 import {
   rollShop,
   rollTreasure,
+  rollOneItem,
   awardItem,
   crafterDiscount,
   reforgePool,
@@ -48,7 +49,17 @@ import {
   type BlessingView,
   type RunModifiers,
 } from '../rooms/blessings';
-import { resolveSkillChallenge, type ChallengeResult } from '../rooms/skillCheck';
+import { resolveAssignedCheck, resolveSkillChallenge, type ChallengeResult } from '../rooms/skillCheck';
+import {
+  buildPuzzleObstacles,
+  pickPuzzleVariant,
+  pickRiddle,
+  puzzleById,
+  puzzleView,
+  type PendingPuzzle,
+  type PuzzleVariant,
+  type PuzzleView,
+} from '../rooms/puzzles';
 import { Seed } from '../rng/seed';
 import type { DungeonMap, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
@@ -92,6 +103,8 @@ export interface RunSnapshot {
   emberstone: number;
   /** The active forge's menu (null unless `phase === 'forge'`). */
   forge: ForgeView | null;
+  /** The in-flight puzzle challenge (null unless `phase === 'puzzle'`). */
+  puzzle: PuzzleView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -179,6 +192,10 @@ export class GameStateManager {
   private tempered = false;
   private forgeOps = 0;
 
+  /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
+   * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
+  private pendingPuzzle: PendingPuzzle | null = null;
+
   /** Hybrid leveling: extra levels earned from banked XP, on top of the per-floor milestone. */
   private bonusLevels = 0;
   /** Raw encounter/event XP accumulated toward the next bonus level. */
@@ -215,6 +232,10 @@ export class GameStateManager {
       shrine: this.phase === 'shrine' ? this.shrineView() : null,
       emberstone: this.emberstone,
       forge: this.phase === 'forge' ? this.forgeView() : null,
+      puzzle:
+        this.phase === 'puzzle' && this.pendingPuzzle
+          ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
+          : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -508,6 +529,26 @@ export class GameStateManager {
         acts.push({ type: 'leaveForge' });
         return acts;
       }
+      case 'puzzle': {
+        const p = this.pendingPuzzle;
+        if (!p) return [{ type: 'leavePuzzle' as const }];
+        if (p.stage === 'riddle' && p.riddle) {
+          return p.riddle.answers.map((_, index) => ({ type: 'puzzleAnswer' as const, index }));
+        }
+        if (p.stage === 'reward') {
+          const acts: GameAction[] = p.reward?.choices?.length
+            ? p.reward.choices.map((_, index) => ({ type: 'puzzleClaim' as const, index }))
+            : [{ type: 'puzzleClaim' as const }];
+          acts.push({ type: 'leavePuzzle' as const });
+          return acts;
+        }
+        // challenge stage — one assignment per living PC.
+        const acts: GameAction[] = this.party.members
+          .filter((m) => m.hp > 0 && !m.isDead())
+          .map((m) => ({ type: 'puzzleAssign' as const, pcName: m.name }));
+        acts.push({ type: 'leavePuzzle' as const });
+        return acts;
+      }
       default:
         return [];
     }
@@ -560,6 +601,14 @@ export class GameStateManager {
       case 'leaveForge':
         this.phase = 'exploration';
         return { ok: true, notes: ['You bank the forge-fire and move on.'] };
+      case 'puzzleAnswer':
+        return this.puzzleAnswer(action.index);
+      case 'puzzleAssign':
+        return this.puzzleAssign(action.pcName);
+      case 'puzzleClaim':
+        return this.puzzleClaim(action.index);
+      case 'leavePuzzle':
+        return this.leavePuzzle();
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -702,9 +751,12 @@ export class GameStateManager {
       this.pendingEventId = ev.id;
       this.phase = 'event';
       notes.push(`${ev.title} — ${ev.body}`);
+    } else if (next.kind === 'puzzle') {
+      next.hydrated = true;
+      notes.push(...this.enterPuzzle(next, roomId));
     } else {
       next.hydrated = true;
-      notes.push(`Entered a ${next.kind} room. Nothing of note.`); // puzzle — content later
+      notes.push(`Entered a ${next.kind} room. Nothing of note.`);
     }
 
     return { ok: true, notes };
@@ -926,6 +978,234 @@ export class GameStateManager {
     };
   }
 
+  /* -- Puzzle Rooms (docs/core-gameplay-design.md §6) -- */
+
+  /** Set up the in-flight puzzle for `next` and switch to the `puzzle` phase. */
+  private enterPuzzle(next: RoomNode, roomId: string): string[] {
+    const seed = `${this.seed}:${roomId}:puzzle`;
+    const act = actOf(next.floor, this.map.floors.length);
+    const variant: PuzzleVariant = next.variant
+      ? puzzleById(next.variant as PuzzleVariant['id'])
+      : pickPuzzleVariant(seed, act);
+    const hasKey = this.party.members.some((m) =>
+      m.inventory.some((i) => i.name === (variant.requires?.item ?? 'Vault Key')),
+    );
+    const keyless = !!variant.requires && !hasKey;
+    const dcDelta =
+      this.mods.checkDcDelta + (keyless ? TUNING.PUZZLE.VAULT_NO_KEY_DC_DELTA : 0);
+    const obstacles = buildPuzzleObstacles(variant, act, dcDelta);
+    const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
+    const riddle = variant.id === 'riddle' ? pickRiddle(`${seed}:riddle`) : undefined;
+
+    this.pendingPuzzle = {
+      variant: variant.id,
+      stage: riddle ? 'riddle' : 'challenge',
+      riddle,
+      obstacles,
+      cursor: 0,
+      successes: 0,
+      failures: 0,
+      successesNeeded: need,
+      failuresAllowed: allowed,
+      steps: [],
+      hasKey,
+      keyConsumed: false,
+    };
+    this.phase = 'puzzle';
+    const keyNote = variant.requires
+      ? hasKey
+        ? ` Your ${variant.requires.item} hums in answer.`
+        : ' Without a key, the locks fight you (every DC is higher).'
+      : '';
+    return [`${variant.title} — ${variant.blurb}${keyNote}`];
+  }
+
+  /** How well an assigned PC fits the current obstacle, folding in variant/riddle riders. */
+  private puzzleThematic(
+    variant: PuzzleVariant,
+    pc: Character,
+    p: PendingPuzzle,
+  ): 'perfect' | 'nonsense' | undefined {
+    if (p.riddle && p.answerCorrect) return 'perfect'; // a true answer eases every hand-check
+    if (variant.advantageClass) {
+      if (variant.advantageClass.includes(pc.characterClass ?? '')) return 'perfect';
+      if (variant.penaltyIfNotClass) return 'nonsense';
+    }
+    if (variant.advantageTrait) {
+      const hit = pc.traits.some((t) =>
+        variant.advantageTrait!.some((n) => t.name === n || t.name.startsWith(n)),
+      );
+      if (hit) return 'perfect';
+    }
+    return undefined;
+  }
+
+  private puzzleAnswer(index: number): ActionResult {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'riddle' || !p.riddle) return { ok: false, error: 'no riddle to answer' };
+    p.answerCorrect = index === p.riddle.correct;
+    p.stage = 'challenge';
+    return {
+      ok: true,
+      notes: [
+        p.answerCorrect
+          ? 'The face smiles. "Then your hands need only confirm it." (advantage on every step)'
+          : 'The face frowns. "Prove it the hard way, then."',
+      ],
+    };
+  }
+
+  private async puzzleAssign(pcName: string): Promise<ActionResult> {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'challenge') return { ok: false, error: 'not resolving obstacles' };
+    const pc = this.party.members.find((m) => m.name === pcName);
+    if (!pc || pc.hp <= 0 || pc.isDead()) return { ok: false, error: 'that PC cannot act' };
+    const variant = puzzleById(p.variant);
+    const ob = p.obstacles[p.cursor];
+    const thematic = this.puzzleThematic(variant, pc, p) ?? ob.thematic;
+    const step = resolveAssignedCheck(
+      this.party,
+      { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic, dcDelta: ob.dcDelta },
+      pcName,
+      `${this.seed}:${this.currentRoomId}:puzzle:ob${p.cursor}`,
+      this.partyLevel(),
+    );
+    p.steps.push(step);
+    p.cursor += 1;
+    const notes: string[] = [
+      `${step.who} — ${step.skill ?? step.ability} ${step.roll.total} vs DC ${step.dc}: ${
+        step.success ? 'clear' : 'fail'
+      }.`,
+    ];
+    if (step.success) {
+      p.successes += 1;
+    } else {
+      p.failures += 1;
+      notes.push(...this.applyPuzzleRider(pcName, variant.onFail));
+    }
+
+    const done =
+      p.successes >= p.successesNeeded ||
+      p.failures > p.failuresAllowed ||
+      p.cursor >= p.obstacles.length;
+    if (done) notes.push(...(await this.finalizePuzzle(p, variant)));
+    return { ok: true, notes };
+  }
+
+  /** Per-obstacle failure rider on the assigned PC. Guards a missing / dead PC. */
+  private applyPuzzleRider(pcName: string, rider?: PuzzleVariant['onFail']): string[] {
+    if (!rider) return [];
+    const pc = this.party.members.find((m) => m.name === pcName);
+    if (!pc || pc.isDead()) return [];
+    if (rider === 'damage8') {
+      if (pc.hp <= 0) return [];
+      const hit = Math.ceil((pc.maxHP * TUNING.PUZZLE.PRESSURE_FAIL_DAMAGE_PCT) / 100);
+      pc.hp = Math.max(0, pc.hp - hit);
+      return [`${pc.name} takes ${hit} damage.`];
+    }
+    if (rider === 'frightened' && pc.hp > 0) {
+      if (!pc.hasCondition('Frightened')) pc.addCondition('Frightened');
+      return [`${pc.name} is Frightened.`];
+    }
+    return [];
+  }
+
+  /** Score the challenge, dispense the outcome-scaled reward, and move to the `reward` stage. */
+  private async finalizePuzzle(p: PendingPuzzle, variant: PuzzleVariant): Promise<string[]> {
+    const outcome: 'full' | 'partial' | 'zero' =
+      p.successes >= p.successesNeeded ? 'full' : p.successes > 0 ? 'partial' : 'zero';
+    const notes: string[] = [];
+    const rseed = `${this.seed}:${this.currentRoomId}:puzzle:reward`;
+    const avg = this.avgLevel();
+
+    if (outcome === 'full') {
+      if (variant.size === 'setpiece') {
+        const choices = [0, 1, 2].map((i) =>
+          rollOneItem(`${rseed}:c${i}`, avg, { rarityStep: TUNING.PUZZLE.FULL_RARITY_STEP }),
+        );
+        p.reward = { outcome, text: 'The vault swings open. Take one:', choices };
+        if (p.hasKey) {
+          const holder = this.party.members.find((m) =>
+            m.inventory.some((i) => i.name === (variant.requires?.item ?? 'Vault Key')),
+          );
+          if (holder) {
+            holder.removeItem(variant.requires?.item ?? 'Vault Key');
+            p.keyConsumed = true;
+            notes.push(`The ${variant.requires?.item ?? 'Vault Key'} crumbles to grit.`);
+          }
+        }
+      } else {
+        const item = rollOneItem(rseed, avg, { rarityStep: TUNING.PUZZLE.FULL_RARITY_STEP });
+        const { recipient, equipped } = awardItem(this.party, item);
+        p.reward = {
+          outcome,
+          text: `Solved. ${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`,
+        };
+      }
+      notes.push(...(await this.bankXp(TUNING.EVENT_XP_ON_SUCCESS)));
+    } else if (outcome === 'partial') {
+      const { gold } = rollTreasure(`${rseed}:gold`, avg, {});
+      this.party.addGold(gold);
+      const item = rollOneItem(`${rseed}:consol`, avg, { consumable: true });
+      const { recipient } = awardItem(this.party, item);
+      p.reward = {
+        outcome,
+        text: `You force it half-open. ${gold} gp and ${item.name} → ${recipient}.`,
+      };
+      notes.push(
+        ...(await this.bankXp(
+          Math.round(TUNING.EVENT_XP_ON_SUCCESS * TUNING.PUZZLE.PARTIAL_XP_FRACTION),
+        )),
+      );
+    } else {
+      const { gold } = rollTreasure(`${rseed}:gold`, avg, {});
+      this.party.addGold(gold);
+      for (const m of this.party.members) {
+        if (m.hp <= 0 || m.isDead()) continue;
+        m.hp = Math.max(0, m.hp - Math.ceil((m.maxHP * TUNING.PUZZLE.CONSOLATION_DAMAGE_PCT) / 100));
+      }
+      p.reward = {
+        outcome,
+        text: `The mechanism beats you. You salvage ${gold} gp on the way out — everyone is battered.`,
+      };
+    }
+    p.stage = 'reward';
+    return notes;
+  }
+
+  private puzzleClaim(index?: number): ActionResult {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'reward') return { ok: false, error: 'nothing to claim yet' };
+    const notes: string[] = [];
+    if (p.reward?.choices?.length) {
+      const item = p.reward.choices[index ?? 0] ?? p.reward.choices[0];
+      const { recipient, equipped } = awardItem(this.party, item);
+      notes.push(`${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`);
+    }
+    this.pendingPuzzle = null;
+    this.phase = 'exploration';
+    return { ok: true, notes: notes.length ? notes : ['You move on.'] };
+  }
+
+  private async leavePuzzle(): Promise<ActionResult> {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) {
+      this.phase = 'exploration';
+      return { ok: true };
+    }
+    const notes: string[] = [];
+    if (p.stage !== 'reward') {
+      notes.push('You stop trying — the door grinds open regardless.');
+      notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
+    }
+    this.pendingPuzzle = null;
+    this.phase = 'exploration';
+    return { ok: true, notes };
+  }
+
   private avgLevel(): number {
     return Math.round(
       this.party.members.reduce((a, m) => a + (m.level ?? 1), 0) / this.party.members.length,
@@ -1086,9 +1366,10 @@ export class GameStateManager {
 
   /* -- persistence -- */
 
-  /** True when the run can be saved (not mid-combat, not mid-god-trial, not on a terminal
-   * screen). `'shrine'` is re-derivable so it is safe; `'god'` resolves in one action, like
-   * combat. */
+  /** True when the run can be saved (not mid-combat, not mid-god-trial, not mid-puzzle, not on a
+   * terminal screen). `'shrine'` is re-derivable so it is safe; `'god'` resolves in one action,
+   * like combat; `'puzzle'` is an interactive challenge held only in transient state — both are
+   * absent from the allowlist, so the pre-room autosave is their recovery point. */
   canSave(): boolean {
     return (
       this.phase === 'exploration' ||

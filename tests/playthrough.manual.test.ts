@@ -157,6 +157,19 @@ async function playFullRun(seed: string): Promise<void> {
       const acts = gsm.availableActions();
       const op = acts.find((a) => a.type === 'forgeChoose');
       await gsm.execute(op ?? { type: 'leaveForge' });
+    } else if (snap.phase === 'puzzle') {
+      // Play the puzzle out: answer any riddle, assign a PC per obstacle, claim the reward.
+      const pz = snap.puzzle!;
+      if (pz.stage === 'riddle') {
+        await gsm.execute({ type: 'puzzleAnswer', index: 0 });
+      } else if (pz.stage === 'challenge') {
+        const cand = pz.candidates.find((c) => !c.down);
+        await gsm.execute(
+          cand ? { type: 'puzzleAssign', pcName: cand.pcName } : { type: 'leavePuzzle' },
+        );
+      } else {
+        await gsm.execute({ type: 'puzzleClaim' });
+      }
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

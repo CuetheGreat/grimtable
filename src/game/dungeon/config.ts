@@ -43,6 +43,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['rest', 8],
       ['event', 6],
       ['shop', 4],
+      ['puzzle', 3],
       ['god', 2],
     ];
   }

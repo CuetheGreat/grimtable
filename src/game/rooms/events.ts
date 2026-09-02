@@ -484,7 +484,7 @@ function salvage(party: Party): { name: string; amount: number } | null {
   for (const m of party.members) {
     for (const it of m.inventory) {
       const cat = MAGIC_ITEMS.find((mi) => mi.name === it.name);
-      if (!cat) continue;
+      if (!cat || cat.utility) continue; // quest items (Vault Key) aren't salvage
       const amount = SALVAGE_RANK[cat.rarity] ?? 0;
       if (amount <= 0) continue;
       owned.push({ member: m, name: it.name, value: itemValue(cat), amount });

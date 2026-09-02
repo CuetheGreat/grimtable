@@ -1,7 +1,8 @@
 # Core gameplay design — rooms, rewards, navigation, boons, puzzles, forges
 
-Status: **design proposal** (partly built — Phase A, the run-structure rework, and **Phase B
-(God Rooms & Blessings, §5)** have landed; see `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
+(God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, and **Phase D
+(Puzzle Rooms, §6)** have landed; see `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -14,9 +15,11 @@ Companion to `structured-imagining-feather.md` (the phased build plan),
 
 The run skeleton already works: a 15‑floor seeded graph, hybrid milestone/XP leveling,
 band combat, a rarity‑capped magic‑item table, a shop, an `applyBoons` cross‑run meta layer.
-What's thin is everything *between* the fights — `event` and `puzzle` rooms literally print
-"Nothing of note," `shrine` is a flat heal, and the only non‑combat decision with teeth is the
-shop. This doc designs that middle layer into something varied and balanced.
+What was thin is everything *between* the fights. Phases A–D fill that middle layer: `event`
+rooms are opt‑in gambles, `god` rooms grant Blessings off a skill‑challenge trial, `forge`
+rooms spend Emberstone to Enhance/Reforge/Temper gear, and `puzzle` rooms are interactive
+X‑successes‑before‑Y‑failures challenges where the player assigns a PC per obstacle for an
+outcome‑scaled reward. `shrine` (a flat heal + Favor faucet) and the shop round it out.
 
 ---
 
