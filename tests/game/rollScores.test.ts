@@ -69,4 +69,10 @@ describe('priorityForClass', () => {
     expect(p[1]).toBe('wis');
     expect(new Set(p).size).toBe(6);
   });
+
+  test('throws for an unknown class with no saving throws to derive an order from', () => {
+    expect(() => priorityForClass({ name: 'Homebrew', saving_throws: [] })).toThrow(
+      /not in CLASS_PRIORITY/,
+    );
+  });
 });

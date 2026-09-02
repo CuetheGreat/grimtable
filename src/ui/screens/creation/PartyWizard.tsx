@@ -77,6 +77,8 @@ interface DraftContext {
   skillCount: number;
   skillOptions: string[];
   eligibleAbilities: Ability[];
+  /** The class's saving-throw proficiencies -- feeds the ability-roll priority fallback. */
+  classSavingThrows: Array<{ name: string }>;
   /** Skills the background grants outright -- not choosable, shown as already-yours. */
   backgroundSkills: string[];
   /** SRD species traits, minus the structural Size/Speed rows. */
@@ -170,6 +172,7 @@ async function resolveContext(
     classEquip,
     backgroundEquip,
     eligibleAbilities: eligible,
+    classSavingThrows: classData.saving_throws,
     backgroundSkills,
     speciesTraits,
     lineageName: lin?.name,
@@ -326,7 +329,8 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
     const next = draft.scores ? draft.rerollCount + 1 : 0;
     const rolled = rollAndAssignAbilityScores(runSeed, active, next, {
       name: draft.className,
-      saving_throws: [],
+      // Real saves feed the priority fallback for any class not in the hand-tuned table.
+      saving_throws: ctx?.classSavingThrows ?? [],
     });
     patch(active, { scores: rolled.scores, rerollCount: next });
   };

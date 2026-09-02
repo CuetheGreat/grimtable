@@ -47,6 +47,14 @@ export function priorityForClass(
   const table = CLASS_PRIORITY[classData.name];
   if (table) return table;
   const saves = classData.saving_throws.map((s) => abilityKeyFromName(s.name));
+  if (saves.length === 0) {
+    // No hand-tuned row and nothing to derive an order from -- assigning by a blind default
+    // would silently dump the best roll into CON for every such class. Fail loudly instead.
+    throw new Error(
+      `priorityForClass: "${classData.name}" is not in CLASS_PRIORITY and has no ` +
+        `saving_throws to derive a priority order from.`,
+    );
+  }
   return completePriority([...saves, 'con', 'dex']);
 }
 
