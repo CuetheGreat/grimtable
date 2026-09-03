@@ -58,11 +58,14 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['event', 4],
       ['god', 3],
       ['forge', 3],
-      ['bloodAltar', 3],
+      ['bloodAltar', 2],
+      ['quietRoom', 2],
+      ['stash', 2],
+      ['reliquary', 2],
     ];
   }
   return [
-    ['combat', 46],
+    ['combat', 50],
     ['elite', 22],
     ['treasure', 12],
     ['puzzle', 10],
@@ -70,7 +73,9 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['god', 4],
     ['forge', 4],
     ['shrine', 4],
-    ['bloodAltar', 4],
+    ['bloodAltar', 3],
+    ['quietRoom', 2],
+    ['reliquary', 3],
   ];
 }
 

@@ -10,7 +10,7 @@
  * @module ui/screens/RunScreen
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
 import type { CombatChoice, MonsterIntent } from '../../game/combat/CombatSession';
@@ -169,6 +169,12 @@ export function RunScreen() {
             <GateRoomView />
           ) : snapshot.phase === 'bloodAltar' ? (
             <BloodAltarView />
+          ) : snapshot.phase === 'quietRoom' ? (
+            <QuietRoomView />
+          ) : snapshot.phase === 'stash' ? (
+            <StashRoomView />
+          ) : snapshot.phase === 'reliquary' ? (
+            <ReliquaryView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1658,6 +1664,71 @@ function BloodAltarView() {
       </div>
     </div>
   );
+}
+
+function metaFrame(kind: RoomKind, eyebrow: string, children: ReactNode) {
+  return (
+    <div
+      className="gt-frame"
+      style={{ ...S.restPanel, borderBottom: `3px solid ${roomAccent(kind)}`, position: 'relative', overflow: 'hidden' }}
+    >
+      <SceneBackdrop name={`room-${kind}`} scrim="center" opacity={0.24} />
+      <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(kind) }}>
+          <RoomGlyph kind={kind} size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>{eyebrow}</span>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function QuietRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot) return null;
+  return metaFrame('quietRoom', 'A quiet room', (
+    <>
+      <button style={S.restChoice} onClick={() => execute({ type: 'quietRest' })}>
+        <span style={S.restChoiceName}>Meditate</span>
+        <span style={S.restChoiceDesc}>Restore all spell slots and class resources. No HP, no hit dice.</span>
+      </button>
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveQuiet' })}>Move on</button>
+    </>
+  ));
+}
+
+function StashRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.stash) return null;
+  const s = snapshot.stash;
+  return metaFrame('stash', `The Stash — ${s.banked} gp banked`, (
+    <>
+      <p style={S.shopNote}>Deposited gold is safe from theft and pays out +5% when the boss falls. No withdrawals.</p>
+      {s.buckets.map((amount, i) => (
+        <button key={i} style={S.restChoice} onClick={() => execute({ type: 'stashDeposit', amount })}>
+          <span style={S.restChoiceName}>Bank {amount} gp</span>
+        </button>
+      ))}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveStash' })}>Lock it and move on</button>
+    </>
+  ));
+}
+
+function ReliquaryView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.reliquary) return null;
+  return metaFrame('reliquary', 'The Reliquary', (
+    <>
+      {snapshot.reliquary.offer.map((r, i) => (
+        <button key={r.id} style={S.restChoice} onClick={() => execute({ type: 'reliquaryChoose', index: i })}>
+          <span style={S.restChoiceName}>{r.name}</span>
+          <span style={S.restChoiceDesc}>{r.desc}</span>
+        </button>
+      ))}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveReliquary' })}>Leave them</button>
+    </>
+  ));
 }
 
 const MAP_ROW = 26; // cell (22) + S.map gap (4)

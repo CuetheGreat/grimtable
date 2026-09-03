@@ -25,6 +25,8 @@ const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
   'forge',
   'puzzle',
   'bloodAltar',
+  'stash',
+  'reliquary',
 ]);
 
 class Builder {

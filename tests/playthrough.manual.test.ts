@@ -182,6 +182,14 @@ async function playFullRun(seed: string): Promise<void> {
       const pull = gsm.availableActions().find((a) => a.type === 'altarPull');
       await gsm.execute(pull ?? { type: 'leaveAltar' });
       if (gsm.snapshot().phase === 'bloodAltar') await gsm.execute({ type: 'leaveAltar' });
+    } else if (snap.phase === 'quietRoom') {
+      await gsm.execute({ type: 'quietRest' });
+    } else if (snap.phase === 'stash') {
+      const dep = gsm.availableActions().find((a) => a.type === 'stashDeposit');
+      await gsm.execute(dep ?? { type: 'leaveStash' });
+      if (gsm.snapshot().phase === 'stash') await gsm.execute({ type: 'leaveStash' });
+    } else if (snap.phase === 'reliquary') {
+      await gsm.execute({ type: 'reliquaryChoose', index: 0 });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

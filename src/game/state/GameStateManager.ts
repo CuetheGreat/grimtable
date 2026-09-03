@@ -52,6 +52,7 @@ import {
   type BlessingView,
   type RunModifiers,
 } from '../rooms/blessings';
+import { offerRelics, relicById, relicView, type RelicView } from '../rooms/relics';
 import {
   dcFor,
   resolveAssignedCheck,
@@ -123,6 +124,12 @@ export interface RunSnapshot {
   gate: GateView | null;
   /** The Blood Altar's state (null unless `phase === 'bloodAltar'`). */
   bloodAltar: BloodAltarView | null;
+  /** Relics held this run. */
+  relics: RelicView[];
+  /** The Stash's menu (null unless `phase === 'stash'`). */
+  stash: StashView | null;
+  /** The Reliquary's 3-relic offer (null unless `phase === 'reliquary'`). */
+  reliquary: ReliquaryView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -159,6 +166,18 @@ export interface BloodAltarView {
   hpCostPct: number;
   /** Every living PC would keep ≥ 1 HP after the next pull. */
   canAfford: boolean;
+}
+
+export interface StashView {
+  /** Gold already banked this run (pays out +5% at the boss). */
+  banked: number;
+  gold: number;
+  /** Deposit buckets the party can currently afford. */
+  buckets: number[];
+}
+
+export interface ReliquaryView {
+  offer: RelicView[];
 }
 
 export interface ForgeUpgradeCandidate {
@@ -242,6 +261,12 @@ export class GameStateManager {
   /** Shrine of the Fallen: banked "the next PC to drop auto-stabilizes" charges. */
   private autoStabilizeCharges = 0;
 
+  /** Meta rooms (§12.6). `relicIds` feed `mods` like blessings (rebuilt on restore); `stashedGold`
+   * pays out at the boss; `pendingReliquary` is the current room's 3-relic offer. */
+  private relicIds: string[] = [];
+  private stashedGold = 0;
+  private pendingReliquary: string[] = [];
+
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
   private pendingPuzzle: PendingPuzzle | null = null;
@@ -295,6 +320,20 @@ export class GameStateManager {
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
       bloodAltar: this.phase === 'bloodAltar' ? this.bloodAltarView() : null,
+      relics: this.relicIds
+        .map((id) => relicById(id))
+        .filter((r): r is NonNullable<typeof r> => !!r)
+        .map(relicView),
+      stash: this.phase === 'stash' ? this.stashView() : null,
+      reliquary:
+        this.phase === 'reliquary'
+          ? {
+              offer: this.pendingReliquary
+                .map((id) => relicById(id))
+                .filter((r): r is NonNullable<typeof r> => !!r)
+                .map(relicView),
+            }
+          : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -387,6 +426,20 @@ export class GameStateManager {
       living.length > 0 &&
       living.every((m) => m.hp - Math.ceil((m.maxHP * hpCostPct) / 100) >= 1);
     return { pulls, hpCostPct, canAfford };
+  }
+
+  private stashView(): StashView {
+    const gold = this.party.gold;
+    const buckets = [50, 100, 250].filter((b) => b <= gold);
+    if (gold > 0 && !buckets.includes(gold)) buckets.push(gold); // "all"
+    return { banked: this.stashedGold, gold, buckets };
+  }
+
+  /** Replay every held Relic's `apply` into `mods` (called after `rebuildModifiers` on restore). */
+  private rebuildRelics(): void {
+    for (const id of this.relicIds) {
+      relicById(id)?.apply({ party: this.party, mods: this.mods });
+    }
   }
 
   /** ✦ regex for an enhanceable "+1 …" / "+2 …" line. */
@@ -685,6 +738,24 @@ export class GameStateManager {
         acts.push({ type: 'leaveAltar' });
         return acts;
       }
+      case 'quietRoom':
+        return [{ type: 'quietRest' }, { type: 'leaveQuiet' }];
+      case 'stash': {
+        const acts: GameAction[] = this.stashView().buckets.map((amount) => ({
+          type: 'stashDeposit' as const,
+          amount,
+        }));
+        acts.push({ type: 'leaveStash' });
+        return acts;
+      }
+      case 'reliquary': {
+        const acts: GameAction[] = this.pendingReliquary.map((_, index) => ({
+          type: 'reliquaryChoose' as const,
+          index,
+        }));
+        acts.push({ type: 'leaveReliquary' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -761,6 +832,22 @@ export class GameStateManager {
         this.phase = 'exploration';
         this.pendingBloodAltar = null;
         return { ok: true, notes: ['You step away from the altar.'] };
+      case 'quietRest':
+        return this.quietRest();
+      case 'leaveQuiet':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You move on.'] };
+      case 'stashDeposit':
+        return this.stashDeposit(action.amount);
+      case 'leaveStash':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You lock the strongbox and move on.'] };
+      case 'reliquaryChoose':
+        return this.reliquaryChoose(action.index);
+      case 'leaveReliquary':
+        this.phase = 'exploration';
+        this.pendingReliquary = [];
+        return { ok: true, notes: ['You leave the relics to their dust.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -926,6 +1013,22 @@ export class GameStateManager {
       this.pendingBloodAltar = { pulls: 0 };
       this.phase = 'bloodAltar';
       notes.push('An altar slick with old blood. It trades power for pain — again and again.');
+    } else if (next.kind === 'quietRoom') {
+      next.hydrated = true;
+      this.phase = 'quietRoom';
+      notes.push('A hushed vault. Rest here and your magic returns — but not your wounds.');
+    } else if (next.kind === 'stash') {
+      next.hydrated = true;
+      this.phase = 'stash';
+      notes.push('A strongbox bolted to the bedrock. Bank gold now — it comes back with interest at the end.');
+    } else if (next.kind === 'reliquary') {
+      next.hydrated = true;
+      this.pendingReliquary = offerRelics(
+        `${this.seed}:${roomId}:reliquary`,
+        this.relicIds,
+      ).map((r) => r.id);
+      this.phase = 'reliquary';
+      notes.push('A shelf of strange relics under dust. Take one — no god will weigh you for it.');
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
@@ -1602,6 +1705,53 @@ export class GameStateManager {
     };
   }
 
+  /* -- Meta rooms (docs/core-gameplay-design.md §12.6) -- */
+
+  private quietRest(): ActionResult {
+    if (this.phase !== 'quietRoom') return { ok: false, error: 'not in a quiet room' };
+    for (const m of this.party.members) {
+      if (m.isDead()) continue;
+      m.restoreAllSlots();
+      for (const r of m.resources) r.current = r.max;
+    }
+    this.phase = 'exploration';
+    return {
+      ok: true,
+      notes: ['The quiet settles into you — spell slots and class resources restored (no HP).'],
+    };
+  }
+
+  private stashDeposit(amount: number): ActionResult {
+    if (this.phase !== 'stash') return { ok: false, error: 'not at a stash' };
+    if (amount <= 0 || !this.party.spendGold(amount)) {
+      return { ok: false, error: 'not enough gold' };
+    }
+    this.stashedGold += amount;
+    return {
+      ok: true,
+      notes: [`Banked ${amount} gp (${this.stashedGold} gp stashed — pays out +5% at the boss).`],
+    };
+  }
+
+  private grantRelic(id: string): string | null {
+    if (this.relicIds.includes(id)) return null;
+    const r = relicById(id);
+    if (!r) return null;
+    r.apply({ party: this.party, mods: this.mods });
+    this.relicIds.push(id);
+    return r.name;
+  }
+
+  private reliquaryChoose(index: number): ActionResult {
+    if (this.phase !== 'reliquary') return { ok: false, error: 'not at a reliquary' };
+    const id = this.pendingReliquary[index];
+    if (!id) return { ok: false, error: 'no such relic' };
+    const name = this.grantRelic(id);
+    this.pendingReliquary = [];
+    this.phase = 'exploration';
+    return { ok: true, notes: [name ? `Relic taken: ${name}.` : 'The relic crumbles at your touch.'] };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -1676,6 +1826,12 @@ export class GameStateManager {
 
     this.currentRoom().state = 'cleared';
     if (this.currentRoomId === this.map.bossId) {
+      if (this.stashedGold > 0) {
+        const payout = Math.round(this.stashedGold * 1.05);
+        this.party.addGold(payout);
+        levelNotes.push(`The Stash pays out: ${payout} gp (${this.stashedGold} banked + 5%).`);
+        this.stashedGold = 0;
+      }
       this.phase = 'victory';
       return { ok: true, notes: [`The dungeon is cleared. ${xp} XP.`, ...levelNotes] };
     }
@@ -1782,7 +1938,10 @@ export class GameStateManager {
       this.phase === 'shrine' ||
       this.phase === 'forge' ||
       this.phase === 'gate' ||
-      this.phase === 'bloodAltar'
+      this.phase === 'bloodAltar' ||
+      this.phase === 'quietRoom' ||
+      this.phase === 'stash' ||
+      this.phase === 'reliquary'
     );
   }
 
@@ -1811,6 +1970,9 @@ export class GameStateManager {
         pendingGateRoomId: this.pendingGateRoomId,
         bloodAltarPulls: this.pendingBloodAltar?.pulls ?? 0,
         autoStabilizeCharges: this.autoStabilizeCharges,
+        relicIds: this.relicIds,
+        stashedGold: this.stashedGold,
+        pendingReliquary: this.pendingReliquary,
       },
     };
   }
@@ -1837,9 +1999,13 @@ export class GameStateManager {
     gsm.pendingBloodAltar =
       save.run.phase === 'bloodAltar' ? { pulls: save.run.bloodAltarPulls ?? 0 } : null;
     gsm.autoStabilizeCharges = save.run.autoStabilizeCharges ?? 0;
+    gsm.relicIds = save.run.relicIds ?? [];
+    gsm.stashedGold = save.run.stashedGold ?? 0;
+    gsm.pendingReliquary = save.run.pendingReliquary ?? [];
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
+    gsm.rebuildRelics();
     return gsm;
   }
 }
@@ -1869,6 +2035,9 @@ export interface RunSave {
     pendingGateRoomId?: string | null;
     bloodAltarPulls?: number;
     autoStabilizeCharges?: number;
+    relicIds?: string[];
+    stashedGold?: number;
+    pendingReliquary?: string[];
   };
 }
 

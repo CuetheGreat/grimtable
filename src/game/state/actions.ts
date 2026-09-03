@@ -16,6 +16,9 @@ export type GamePhase =
   | 'puzzle'
   | 'gate'
   | 'bloodAltar'
+  | 'quietRoom'
+  | 'stash'
+  | 'reliquary'
   | 'game_over'
   | 'victory';
 
@@ -49,7 +52,13 @@ export type GameAction =
   | { type: 'gateUnlock'; method: 'force' | 'pick' | 'key' } // try a locked door
   | { type: 'gateLeave' } // walk away from a locked door
   | { type: 'altarPull' } // Blood Altar: pay HP for a loot pull
-  | { type: 'leaveAltar' }; // step away from the Blood Altar
+  | { type: 'leaveAltar' } // step away from the Blood Altar
+  | { type: 'quietRest' } // Quiet Room: restore slots + class resources, not HP
+  | { type: 'leaveQuiet' }
+  | { type: 'stashDeposit'; amount: number } // Stash: bank gold for a boss-time payout
+  | { type: 'leaveStash' }
+  | { type: 'reliquaryChoose'; index: number } // Reliquary: take one of three Relics
+  | { type: 'leaveReliquary' };
 
 export interface ActionResult {
   ok: boolean;

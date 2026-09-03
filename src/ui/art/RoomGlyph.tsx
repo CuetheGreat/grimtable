@@ -85,6 +85,24 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M16 12V4M13 6l3-3 3 3" />
     </>
   ),
+  quietRoom: (
+    <>
+      <path d="M7 6h13a5 5 0 0 1 5 5v15H12a5 5 0 0 1-5-5z" />
+      <path d="M12 12h9M12 17h9" />
+    </>
+  ),
+  stash: (
+    <>
+      <path d="M5 11h22v14a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z" />
+      <path d="M5 11 9 5h14l4 6M13 17h6" />
+    </>
+  ),
+  reliquary: (
+    <>
+      <path d="M12 6h8l2 8-6 14-6-14z" />
+      <path d="M10 14h12M16 6v22" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -123,16 +141,19 @@ export function roomAccent(kind: RoomKind): string {
     case 'bloodAltar':
       return 'var(--oxblood)';
     case 'rest':
+    case 'quietRoom':
       return 'var(--verd-lit)';
     case 'treasure':
     case 'shop':
     case 'god':
     case 'forge':
+    case 'stash':
       return 'var(--brass-lit)';
     case 'shrine':
       return 'var(--verd-lit)';
     case 'event':
     case 'puzzle':
+    case 'reliquary':
       return 'var(--violet)';
     case 'entrance':
       return 'var(--bone-dim)';

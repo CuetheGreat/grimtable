@@ -229,19 +229,24 @@ describe('generateDungeon — pacing guarantees', () => {
     }
   });
 
-  test('combat stays the dominant room kind despite the guaranteed landmarks', () => {
-    // The debt bag keeps combat dominant; guarantees add a handful of reward rooms per third.
-    // Two guaranteed landmarks can land one hop apart on some seeds (both locked → the
-    // de-cluster pass leaves them) — that is acceptable, so adjacency itself isn't asserted.
-    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge', 'puzzle', 'bloodAltar']);
+  test('combat stays the most common room kind despite the guaranteed landmarks', () => {
+    // The debt bag keeps combat dominant; the §12 room catalog has grown, so this asserts
+    // "combat is the modal kind + a healthy share", not a fixed fraction.
+    const BIG = new Set([
+      'shop', 'treasure', 'event', 'god', 'forge', 'puzzle', 'bloodAltar', 'stash', 'reliquary',
+    ]);
     for (const seed of SEEDS) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
       const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);
       const bigFrac = interior.filter((r) => BIG.has(r.kind)).length / interior.length;
-      expect(bigFrac).toBeLessThan(0.55);
-      const combatFrac =
-        interior.filter((r) => r.kind === 'combat' || r.kind === 'elite').length / interior.length;
-      expect(combatFrac).toBeGreaterThan(0.3);
+      expect(bigFrac).toBeLessThan(0.6);
+      const counts = new Map<string, number>();
+      for (const r of interior) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+      const combat = counts.get('combat') ?? 0;
+      const maxOther = Math.max(0, ...[...counts].filter(([k]) => k !== 'combat').map(([, n]) => n));
+      expect(combat).toBeGreaterThanOrEqual(maxOther); // combat is (tied for) the most common kind
+      const combatFrac = (combat + (counts.get('elite') ?? 0)) / interior.length;
+      expect(combatFrac).toBeGreaterThan(0.25);
     }
   });
 });
