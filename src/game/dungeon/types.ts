@@ -22,7 +22,10 @@ export type RoomKind =
   | 'stash'
   | 'reliquary'
   | 'boundAlly'
-  | 'mercCamp';
+  | 'mercCamp'
+  | 'gauntlet'
+  | 'trappedCorridor'
+  | 'arenaEchoes';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 

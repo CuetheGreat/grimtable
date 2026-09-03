@@ -114,6 +114,23 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M6 26 16 6l10 20zM16 6v20M11 20h10" />
     </>
   ),
+  gauntlet: (
+    <>
+      <path d="M8 6h10v8a6 6 0 0 1-6 6H8zM18 10h4a4 4 0 0 1 0 8h-4M12 20v6" />
+    </>
+  ),
+  trappedCorridor: (
+    <>
+      <path d="M5 11h22v14a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z" />
+      <path d="M5 11 9 5h14l4 6M12 18l4 4 4-4M16 22v-6" />
+    </>
+  ),
+  arenaEchoes: (
+    <>
+      <circle cx="16" cy="16" r="11" />
+      <path d="M16 6a10 10 0 0 1 0 20M11 12l-3 4 3 4" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -169,6 +186,11 @@ export function roomAccent(kind: RoomKind): string {
     case 'boundAlly':
     case 'mercCamp':
       return 'var(--accent-blue)';
+    case 'gauntlet':
+    case 'arenaEchoes':
+      return 'var(--oxblood)';
+    case 'trappedCorridor':
+      return 'var(--brass-lit)';
     case 'entrance':
       return 'var(--bone-dim)';
     default:

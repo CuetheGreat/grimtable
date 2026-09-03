@@ -29,6 +29,9 @@ const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
   'reliquary',
   'boundAlly',
   'mercCamp',
+  'gauntlet',
+  'trappedCorridor',
+  'arenaEchoes',
 ]);
 
 class Builder {

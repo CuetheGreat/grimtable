@@ -179,6 +179,12 @@ export function RunScreen() {
             <BoundAllyRoomView />
           ) : snapshot.phase === 'mercCamp' ? (
             <MercCampRoomView />
+          ) : snapshot.phase === 'gauntlet' ? (
+            <GauntletView />
+          ) : snapshot.phase === 'trapped' ? (
+            <TrappedView />
+          ) : snapshot.phase === 'arena' ? (
+            <ArenaView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1755,6 +1761,55 @@ function BoundAllyRoomView() {
         </button>
       )}
       <button style={S.restLeave} onClick={() => execute({ type: 'leaveBoundAlly' })}>Leave them</button>
+    </>
+  ));
+}
+
+function GauntletView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.gauntlet) return null;
+  const g = snapshot.gauntlet;
+  return metaFrame('gauntlet', `The Gauntlet — wave ${g.wave + 1} of ${g.totalWaves}`, (
+    <>
+      <p style={S.shopNote}>Three waves, escalating, no rest between. Clear all three for an Emberstone cache and a rare-plus item.</p>
+      <button style={S.restChoice} onClick={() => execute({ type: 'gauntletFight' })}>
+        <span style={S.restChoiceName}>{g.wave === 0 ? 'Begin' : 'Face the next wave'}</span>
+      </button>
+      {g.wave === 0 && (
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGauntlet' })}>Back out</button>
+      )}
+    </>
+  ));
+}
+
+function TrappedView() {
+  const { execute } = useGame();
+  return metaFrame('trappedCorridor', 'A trapped corridor', (
+    <>
+      <button style={S.restChoice} onClick={() => execute({ type: 'trappedProbe' })}>
+        <span style={S.restChoiceName}>Probe for the trap (Perception)</span>
+        <span style={S.restChoiceDesc}>Spot it and you get the surprise round. Miss and they do.</span>
+      </button>
+      <button style={S.restChoice} onClick={() => execute({ type: 'trappedRush' })}>
+        <span style={S.restChoiceName}>Rush in</span>
+        <span style={S.restChoiceDesc}>Skip the check — the ambush strikes first.</span>
+      </button>
+    </>
+  ));
+}
+
+function ArenaView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.arena) return null;
+  return metaFrame('arenaEchoes', 'The Arena of Echoes', (
+    <>
+      <p style={S.shopNote}>Pick a champion to fight a shade of themselves. Win and they keep a small permanent edge.</p>
+      {snapshot.arena.pcNames.map((name) => (
+        <button key={name} style={S.restChoice} onClick={() => execute({ type: 'arenaChoose', pcName: name })}>
+          <span style={S.restChoiceName}>Send {name} against their shade</span>
+        </button>
+      ))}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveArena' })}>Turn away</button>
     </>
   ));
 }

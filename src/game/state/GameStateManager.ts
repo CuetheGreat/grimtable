@@ -77,6 +77,7 @@ import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder
 import { BandEncounter } from '../combat/BandEncounter';
 import { Monster } from '../combat/Monster';
 import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';
+import { characterToStatBlock } from '../combat/characterToStatBlock';
 import type { CombatEvent } from '../combat/events';
 import {
   CombatSession,
@@ -138,6 +139,10 @@ export interface RunSnapshot {
   boundAlly: BoundAllyView | null;
   /** The Mercenary Camp's menu (null unless `phase === 'mercCamp'`). */
   mercCamp: MercCampView | null;
+  /** The Gauntlet's wave count (null unless `phase === 'gauntlet'`). */
+  gauntlet: { wave: number; totalWaves: number } | null;
+  /** Living PC names to pick a shade of (null unless `phase === 'arena'`). */
+  arena: { pcNames: string[] } | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -332,6 +337,12 @@ export class GameStateManager {
   /** The interactive Bound Ally room's captive offer, if the room is active. */
   private pendingCaptive: { block: SrdStatBlock; label: string; tier: 'easy' | 'medium' | 'hard'; forceTried: boolean; pickTried: boolean } | null = null;
 
+  /** Combat-variant rooms (§12.5). All transient — the run isn't savable mid-sequence. */
+  private pendingGauntlet: { wave: number } | null = null;
+  private gauntletActive = false;
+  private trappedTreasurePending = false;
+  private arenaPc: string | null = null;
+
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
   private pendingPuzzle: PendingPuzzle | null = null;
@@ -404,6 +415,14 @@ export class GameStateManager {
         : null,
       boundAlly: this.phase === 'boundAlly' ? this.boundAllyView() : null,
       mercCamp: this.phase === 'mercCamp' ? this.mercCampView() : null,
+      gauntlet:
+        this.phase === 'gauntlet' && this.pendingGauntlet
+          ? { wave: this.pendingGauntlet.wave, totalWaves: 3 }
+          : null,
+      arena:
+        this.phase === 'arena'
+          ? { pcNames: this.party.members.filter((m) => m.hp > 0 && !m.isDead()).map((m) => m.name) }
+          : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -882,6 +901,20 @@ export class GameStateManager {
         acts.push({ type: 'leaveMerc' });
         return acts;
       }
+      case 'gauntlet': {
+        const acts: GameAction[] = [{ type: 'gauntletFight' }];
+        if ((this.pendingGauntlet?.wave ?? 0) === 0) acts.push({ type: 'leaveGauntlet' });
+        return acts;
+      }
+      case 'trapped':
+        return [{ type: 'trappedProbe' }, { type: 'trappedRush' }];
+      case 'arena': {
+        const acts: GameAction[] = this.party.members
+          .filter((m) => m.hp > 0 && !m.isDead())
+          .map((m) => ({ type: 'arenaChoose' as const, pcName: m.name }));
+        acts.push({ type: 'leaveArena' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -987,6 +1020,21 @@ export class GameStateManager {
       case 'leaveMerc':
         this.phase = 'exploration';
         return { ok: true, notes: ['You move past the campfire.'] };
+      case 'gauntletFight':
+        return this.gauntletFight();
+      case 'leaveGauntlet':
+        this.phase = 'exploration';
+        this.pendingGauntlet = null;
+        return { ok: true, notes: ['You back out before the gate drops.'] };
+      case 'trappedProbe':
+        return this.trappedEnter(true);
+      case 'trappedRush':
+        return this.trappedEnter(false);
+      case 'arenaChoose':
+        return this.arenaChoose(action.pcName);
+      case 'leaveArena':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You turn from the glass ring.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -1198,6 +1246,19 @@ export class GameStateManager {
       next.hydrated = true;
       this.phase = 'mercCamp';
       notes.push('A campfire ring of sellswords. Coin buys a blade for a few floors.');
+    } else if (next.kind === 'gauntlet') {
+      next.hydrated = true;
+      this.pendingGauntlet = { wave: 0 };
+      this.phase = 'gauntlet';
+      notes.push('A blocked arena. Three waves, no rest between — a reward if you last.');
+    } else if (next.kind === 'trappedCorridor') {
+      next.hydrated = true;
+      this.phase = 'trapped';
+      notes.push('A promising corridor lined with old chests — and, most likely, a trap.');
+    } else if (next.kind === 'arenaEchoes') {
+      next.hydrated = true;
+      this.phase = 'arena';
+      notes.push('A ring of black glass. Choose a champion and face their own shade.');
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
@@ -1995,6 +2056,97 @@ export class GameStateManager {
     };
   }
 
+  /* -- Combat-variant rooms (docs/core-gameplay-design.md §12.5) -- */
+
+  /** Spin up a `CombatSession` for `monsters` (already built), threading the run's combat mods
+   * and any temp ally. Sets `phase = 'combat'` and settles a one-sided open. */
+  private async startCombat(
+    enc: BuiltEncounter,
+    opts?: { initiativeBonus?: number },
+  ): Promise<ActionResult | null> {
+    this.pendingEncounter = enc;
+    const band = new BandEncounter({
+      party: this.party,
+      monsters: enc.monsters,
+      initiativeBonus: (this.mods.partyInitiativeBonus ?? 0) + (opts?.initiativeBonus ?? 0),
+      allies: this.pendingAlly
+        ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
+        : undefined,
+    });
+    const spellbook = await loadSpellbook(this.party);
+    this.combat = new CombatSession(band, {
+      spellbook,
+      startOfCombat: {
+        tempHpPerLevel: this.mods.startOfCombatTempHpPerLevel,
+        freeRerolls: this.mods.freeRerollPerCombat,
+      },
+      aura: this.combatAura(),
+      autoStabilizeCharges: this.autoStabilizeCharges,
+    });
+    this.phase = 'combat';
+    return this.settleCombatIfOver();
+  }
+
+  private async gauntletFight(): Promise<ActionResult> {
+    if (this.phase !== 'gauntlet' || !this.pendingGauntlet) {
+      return { ok: false, error: 'not in a gauntlet' };
+    }
+    const wave = this.pendingGauntlet.wave;
+    const diff = (['medium', 'hard', 'deadly'] as const)[wave] ?? 'deadly';
+    this.gauntletActive = true;
+    const enc = await buildEncounter(
+      this.party.members.map((m) => m.level ?? 1),
+      diff,
+      { seed: `${this.seed}:${this.currentRoomId}:gauntlet:${wave}`, kind: wave >= 2 ? 'elite' : 'combat' },
+    );
+    const settled = await this.startCombat(enc);
+    return settled ?? { ok: true, notes: [`Gauntlet — wave ${wave + 1} of 3 (${diff}).`] };
+  }
+
+  private async trappedEnter(probe: boolean): Promise<ActionResult> {
+    if (this.phase !== 'trapped') return { ok: false, error: 'not in a trapped corridor' };
+    const notes: string[] = [];
+    let initiativeBonus = -6; // the ambush gets the jump by default
+    if (probe) {
+      const r = resolveSoloCheck(
+        this.party,
+        { skill: 'Perception', ability: 'wis', tier: 'medium', tags: ['perception'] },
+        `${this.seed}:${this.currentRoomId}:trap`,
+        this.partyLevel(),
+      );
+      notes.push(
+        `${r.who} scans the corridor (DC ${r.dc}) — rolled ${r.roll.total}: ${r.success ? 'the trap is spotted' : 'nothing seen'}.`,
+      );
+      initiativeBonus = r.success ? 10 : -6;
+    } else {
+      notes.push('You barrel straight in.');
+    }
+    this.trappedTreasurePending = true;
+    const enc = await buildEncounter(
+      this.party.members.map((m) => m.level ?? 1),
+      floorDifficulty(this.partyLevel(), 'combat'),
+      { seed: `${this.seed}:${this.currentRoomId}:trapfight`, kind: 'combat' },
+    );
+    const settled = await this.startCombat(enc, { initiativeBonus });
+    return { ok: true, notes: [...notes, ...(settled?.notes ?? [])] };
+  }
+
+  private async arenaChoose(pcName: string): Promise<ActionResult> {
+    if (this.phase !== 'arena') return { ok: false, error: 'not at the arena' };
+    const pc = this.party.members.find((m) => m.name === pcName);
+    if (!pc || pc.hp <= 0 || pc.isDead()) return { ok: false, error: 'that champion cannot fight' };
+    const shade = new Monster(characterToStatBlock(pc), { instanceLabel: `Shade of ${pc.name}` });
+    this.arenaPc = pcName;
+    const enc: BuiltEncounter = {
+      monsters: [shade],
+      targetDifficulty: 'hard',
+      achievedDifficulty: 'hard',
+      totalXP: shade.xp,
+    };
+    const settled = await this.startCombat(enc);
+    return settled ?? { ok: true, notes: [`${pc.name} steps into the ring against their own shade.`] };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -2051,11 +2203,20 @@ export class GameStateManager {
     }
 
     if (outcome === 'party-defeat') {
+      this.gauntletActive = false;
+      this.pendingGauntlet = null;
+      this.trappedTreasurePending = false;
+      this.arenaPc = null;
       this.phase = 'game_over';
       return { ok: true, notes: ['The party has fallen.'] };
     }
 
     const levelNotes = await this.bankXp(rawXp);
+
+    // Combat-variant rooms take over the post-fight flow (Gauntlet waves, Trapped payout,
+    // Arena buff) instead of returning straight to exploration.
+    const variant = this.settleCombatVariant(levelNotes);
+    if (variant) return variant;
 
     // Emberstone faucet: elites and the boss drop it (a wipe grants nothing — handled above).
     const rk = this.currentRoom().kind;
@@ -2080,6 +2241,77 @@ export class GameStateManager {
     }
     this.phase = 'exploration';
     return { ok: true, notes: [`Victory. +${xp} XP over ${rounds} rounds.`, ...levelNotes] };
+  }
+
+  /** Post-fight flow for the §12.5 combat-variant rooms. Returns a result (and owns the phase)
+   * when a variant is active, else null so `settleCombatIfOver` continues normally. */
+  private settleCombatVariant(levelNotes: string[]): ActionResult | null {
+    if (this.gauntletActive && this.pendingGauntlet) {
+      this.pendingGauntlet.wave += 1;
+      if (this.pendingGauntlet.wave < 3) {
+        this.phase = 'gauntlet';
+        return {
+          ok: true,
+          notes: [`Wave ${this.pendingGauntlet.wave} down. No rest — the next gate is rising.`, ...levelNotes],
+        };
+      }
+      // Cleared all three.
+      this.gauntletActive = false;
+      this.pendingGauntlet = null;
+      this.emberstone += 3;
+      const prize = rollOneItem(
+        `${this.seed}:${this.currentRoomId}:gauntlet:prize`,
+        this.avgLevel(),
+        { rarityStep: 2 },
+      );
+      const { recipient } = awardItem(this.party, prize);
+      this.currentRoom().state = 'cleared';
+      this.phase = 'exploration';
+      return {
+        ok: true,
+        notes: [
+          `The gauntlet is run. +3 Emberstone, and ${prize.name} (${prize.rarity}) → ${recipient}.`,
+          ...levelNotes,
+        ],
+      };
+    }
+
+    if (this.trappedTreasurePending) {
+      this.trappedTreasurePending = false;
+      const haul = rollTreasure(`${this.seed}:${this.currentRoomId}:trapchest`, this.avgLevel(), {
+        rarityStep: this.mods.treasureRarityStep,
+      });
+      const gold = Math.round(haul.gold * this.mods.goldMult);
+      this.party.addGold(gold);
+      const itemNotes = haul.items.map((it) => {
+        const { recipient } = awardItem(this.party, it);
+        return `${it.name} (${it.rarity}) → ${recipient}.`;
+      });
+      this.currentRoom().state = 'cleared';
+      this.phase = 'exploration';
+      return {
+        ok: true,
+        notes: [`Past the trap, the chests are real — ${gold} gp.`, ...itemNotes, ...levelNotes],
+      };
+    }
+
+    if (this.arenaPc) {
+      const pc = this.party.members.find((m) => m.name === this.arenaPc);
+      this.arenaPc = null;
+      const notes = [...levelNotes];
+      if (pc && !pc.isDead()) {
+        if (pc.traits.some((t) => t.name === 'Echo-Tempered')) pc.removeTrait('Echo-Tempered');
+        pc.addTrait({ name: 'Echo-Tempered', source: 'feat', attackBonus: 1 });
+        notes.unshift(`${pc.name} beats their shade — Echo-Tempered (+1 to hit) for the rest of the run.`);
+      } else {
+        notes.unshift('The shade fades, unavenged.');
+      }
+      this.currentRoom().state = 'cleared';
+      this.phase = 'exploration';
+      return { ok: true, notes };
+    }
+
+    return null;
   }
 
   /** Add raw XP to the bank and grant bonus levels while it covers `bonusLevelCost`. */

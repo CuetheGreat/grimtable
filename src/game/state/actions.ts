@@ -21,6 +21,9 @@ export type GamePhase =
   | 'reliquary'
   | 'boundAlly'
   | 'mercCamp'
+  | 'gauntlet'
+  | 'trapped'
+  | 'arena'
   | 'game_over'
   | 'victory';
 
@@ -65,7 +68,13 @@ export type GameAction =
   | { type: 'leaveBoundAlly' }
   | { type: 'mercHire'; tier: 'guard' | 'veteran' } // Mercenary Camp: hire for gold
   | { type: 'mercRecruit' } // recruit a replacement when a PC is dead
-  | { type: 'leaveMerc' };
+  | { type: 'leaveMerc' }
+  | { type: 'gauntletFight' } // Gauntlet: start / continue to the next wave
+  | { type: 'leaveGauntlet' }
+  | { type: 'trappedProbe' } // Trapped Corridor: check for the ambush before it triggers
+  | { type: 'trappedRush' } // barrel in and let the enemies get the drop
+  | { type: 'arenaChoose'; pcName: string } // Arena of Echoes: fight a shade of this PC
+  | { type: 'leaveArena' };
 
 export interface ActionResult {
   ok: boolean;

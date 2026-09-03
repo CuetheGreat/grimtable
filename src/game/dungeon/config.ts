@@ -64,6 +64,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['reliquary', 2],
       ['boundAlly', 2],
       ['mercCamp', 2],
+      ['trappedCorridor', 3],
     ];
   }
   return [
@@ -79,6 +80,9 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['quietRoom', 2],
     ['reliquary', 3],
     ['mercCamp', 2],
+    ['gauntlet', 3],
+    ['trappedCorridor', 3],
+    ['arenaEchoes', 2],
   ];
 }
 

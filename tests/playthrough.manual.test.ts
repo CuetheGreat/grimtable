@@ -198,6 +198,14 @@ async function playFullRun(seed: string): Promise<void> {
       const hire = gsm.availableActions().find((a) => a.type === 'mercHire');
       await gsm.execute(hire ?? { type: 'leaveMerc' });
       if (gsm.snapshot().phase === 'mercCamp') await gsm.execute({ type: 'leaveMerc' });
+    } else if (snap.phase === 'gauntlet') {
+      const leave = gsm.availableActions().find((a) => a.type === 'leaveGauntlet');
+      await gsm.execute(leave ?? { type: 'gauntletFight' });
+    } else if (snap.phase === 'trapped') {
+      await gsm.execute({ type: 'trappedProbe' });
+    } else if (snap.phase === 'arena') {
+      const champ = gsm.availableActions().find((a) => a.type === 'arenaChoose');
+      await gsm.execute(champ ?? { type: 'leaveArena' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (
