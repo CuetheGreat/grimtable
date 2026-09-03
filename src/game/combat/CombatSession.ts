@@ -558,6 +558,13 @@ export class CombatSession {
   /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
   endTurn(): void {
     this.dodgers.delete(this.turn.actorId);
+    // A PC knocked out during their own turn (e.g. by an opportunity attack while moving) still
+    // owes this turn's death save — `advanceThroughNonPlayers` below starts from the *next*
+    // slot, so it would otherwise skip them until next round.
+    const leaving = this.enc.slot(this.turn.actorId)?.ref;
+    if (leaving instanceof Character && leaving.isUnconscious()) {
+      resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+    }
     this.advanceOne();
     this.advanceThroughNonPlayers();
   }

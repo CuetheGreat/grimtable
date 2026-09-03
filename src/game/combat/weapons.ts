@@ -26,9 +26,14 @@ export interface WeaponStats {
   martial?: boolean;
 }
 
-/** A weapon's `[normal, long]` reach in feet, defaulting to a 5-ft melee strike. */
+/**
+ * The `[normal, long]` reach in feet for a *normal attack* with `stats`. A true ranged weapon
+ * (bow / crossbow / sling) uses its range; every melee weapon strikes at 5 ft — a thrown melee
+ * weapon's `range` describes a throw action, which isn't modelled as its default attack, so it
+ * must not let a dagger or spear hit across range bands.
+ */
 export function weaponRange(stats: WeaponStats): [number, number] {
-  return stats.range ?? [5, 5];
+  return stats.ranged ? (stats.range ?? [5, 5]) : [5, 5];
 }
 
 const W = (

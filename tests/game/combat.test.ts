@@ -184,6 +184,34 @@ describe('BandEncounter', () => {
 });
 
 describe('resolveAttack', () => {
+  test('a thrown melee weapon (dagger) strikes at melee reach only — not across bands', async () => {
+    initializeRNG('dagger-reach');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const sable = party.member('Sable')!;
+    sable.inventory.length = 0;
+    sable.addItem({ name: 'Dagger' });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Sable: 'melee', Bram: 'near', Wren: 'far', Piety: 'near' },
+      monsterBands: { [mons[0].name]: 'near' },
+    });
+    const log = new CombatLog();
+
+    // The goblin is one band away; a dagger is a melee strike, so this can't land.
+    const out = resolvePcAttack(enc, 'Sable', mons[0].name, log);
+    expect(out.kind === 'attack' && out.outcome).toBe('miss');
+    expect(mons[0].hp).toBe(mons[0].maxHp);
+
+    // Same band: now it connects (hit or miss on the roll, but it's a real attack).
+    enc.setBand(mons[0].name, 'melee');
+    let guard = 0;
+    while (!mons[0].isDown() && guard++ < 30) resolvePcAttack(enc, 'Sable', mons[0].name, log);
+    expect(mons[0].isDown()).toBe(true);
+  });
+
   test('a PC melee attack needs the melee band; hits reduce monster HP; a kill logs "defeated"', async () => {
     initializeRNG('atk');
     wireDiceToSeededRng();

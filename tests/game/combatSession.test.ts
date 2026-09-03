@@ -405,6 +405,23 @@ describe('CombatSession — Shrine of the Fallen auto-stabilize', () => {
   });
 });
 
+describe('CombatSession — death save on the turn a PC drops', () => {
+  test('a PC knocked out during their own turn still rolls this turn', async () => {
+    const { session, p } = await newSession('down-own-turn');
+    const who = session.turnState().actorId;
+    const pc = p.member(who)!;
+    // Simulate an opportunity attack landing mid-turn: the acting PC drops to 0.
+    pc.takeDamage(999);
+    expect(pc.isUnconscious()).toBe(true);
+
+    session.endTurn();
+    expect(
+      session.log.ofKind('death-save').some((e) => e.who === who),
+      'a death-save event fires for the PC who went down on their turn',
+    ).toBe(true);
+  });
+});
+
 describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () => {
   test('false before any action, true once the auto-player casts or fires ranged', async () => {
     const { session } = await newSession('melee-flag');
