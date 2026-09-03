@@ -181,7 +181,7 @@ describe('generateDungeon — pacing guarantees', () => {
       const shape = (m: typeof a) =>
         Object.keys(m.rooms).map(
           (id) =>
-            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}:${m.rooms[id].lock?.tier ?? ''}`,
+            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}:${m.rooms[id].lock?.tier ?? ''}:${(m.rooms[id].guardedExits ?? []).join('|')}`,
         );
       expect(shape(a)).toEqual(shape(b));
     }
@@ -214,6 +214,48 @@ describe('generateDungeon — pacing guarantees', () => {
       }
     }
     expect(sawALock).toBe(true);
+  });
+
+  test('§9.2 elite toll: guarded edges lead to landmarks, keep a bypass, and never block the boss', () => {
+    let sawAToll = false;
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const from of Object.values(map.rooms)) {
+        for (const to of from.guardedExits ?? []) {
+          sawAToll = true;
+          expect(from.exits).toContain(to); // a guarded edge is a real edge
+          const dst = map.rooms[to];
+          const isLandmark =
+            dst.kind === 'forge' ||
+            dst.kind === 'god' ||
+            (dst.kind === 'treasure' && !!dst.hoard) ||
+            (dst.kind === 'puzzle' && dst.variant === 'vault');
+          expect(isLandmark).toBe(true);
+          expect(dst.lock).toBeUndefined(); // never double-gated
+          // `from` keeps another exit that is neither guarded nor locked
+          expect(
+            from.exits.some(
+              (o) => o !== to && !(from.guardedExits ?? []).includes(o) && !map.rooms[o].lock,
+            ),
+          ).toBe(true);
+        }
+      }
+      // BFS from entrance that never crosses a guarded (or locked) edge still reaches the boss.
+      const seen = new Set([map.entranceId]);
+      const q = [map.entranceId];
+      while (q.length) {
+        const id = q.shift()!;
+        const r = map.rooms[id];
+        if (r.lock && id !== map.entranceId) continue;
+        for (const e of r.exits) {
+          if ((r.guardedExits ?? []).includes(e) || seen.has(e)) continue;
+          seen.add(e);
+          q.push(e);
+        }
+      }
+      expect(seen.has(map.bossId)).toBe(true);
+    }
+    expect(sawAToll).toBe(true);
   });
 
   test('every puzzle room carries a valid PUZZLE_VARIANTS id', () => {

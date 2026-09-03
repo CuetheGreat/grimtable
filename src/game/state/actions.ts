@@ -15,6 +15,7 @@ export type GamePhase =
   | 'forge'
   | 'puzzle'
   | 'gate'
+  | 'toll'
   | 'bloodAltar'
   | 'quietRoom'
   | 'stash'
@@ -58,6 +59,9 @@ export type GameAction =
   | { type: 'useConsumable'; itemName: string; pcName?: string } // drink/apply a consumable in exploration
   | { type: 'gateUnlock'; method: 'force' | 'pick' | 'key' } // try a locked door
   | { type: 'gateLeave' } // walk away from a locked door
+  | { type: 'guardedMove'; roomId: string } // elite toll: fight the guard, then enter
+  | { type: 'tollLeave' } // back off from an elite-guarded edge
+  | { type: 'shortcutDrop'; roomId: string } // one-way shortcut: drop into this next-floor room
   | { type: 'altarPull' } // Blood Altar: pay HP for a loot pull
   | { type: 'leaveAltar' } // step away from the Blood Altar
   | { type: 'quietRest' } // Quiet Room: restore slots + class resources, not HP

@@ -202,6 +202,9 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       const force = acts.find((a) => a.type === 'gateUnlock' && a.method === 'force');
       const pick = acts.find((a) => a.type === 'gateUnlock' && a.method === 'pick');
       await gsm.execute(key ?? force ?? pick ?? { type: 'gateLeave' });
+    } else if (snap.phase === 'toll') {
+      // Naive policy: never pay an optional elite toll — take the safe sibling route.
+      await gsm.execute({ type: 'tollLeave' });
     } else if (snap.phase === 'bloodAltar') {
       const pull = gsm.availableActions().find((a) => a.type === 'altarPull');
       await gsm.execute(pull ?? { type: 'leaveAltar' });
@@ -239,10 +242,13 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
         await gsm.execute({ type: 'shortRest' });
         continue;
       }
-      const moves = gsm.availableActions().filter((a) => a.type === 'move') as Array<{
-        type: 'move';
-        roomId: string;
-      }>;
+      const guarded = new Set(map.rooms[snap.currentRoomId].guardedExits ?? []);
+      const moves = (
+        gsm.availableActions().filter((a) => a.type === 'move') as Array<{
+          type: 'move';
+          roomId: string;
+        }>
+      ).filter((m) => !guarded.has(m.roomId)); // naive player never pays a toll
       const forward = moves.find((m) => map.rooms[m.roomId].floor > snap.floor) ?? moves[0];
       if (!forward) break;
       await gsm.execute(forward);

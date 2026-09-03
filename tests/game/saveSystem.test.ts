@@ -202,6 +202,7 @@ describe('saveSystem', () => {
         'leaveForge',
         'leavePuzzle',
         'gateLeave',
+        'tollLeave',
         'leaveAltar',
       ];
       // eslint-disable-next-line no-await-in-loop

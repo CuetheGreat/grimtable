@@ -51,6 +51,9 @@ export interface RoomNode {
   state: RoomState;
   /** Room ids reachable by moving forward from this room. */
   exits: string[];
+  /** Elite toll (§9.2): destination ids among `exits` that are barred by an elite fight — the
+   * per-edge risk/reward fork. The other exits are the safe route. */
+  guardedExits?: string[];
   /** Set true once its content (encounter, loot, ...) has been generated. */
   hydrated: boolean;
   /** Treasure rooms only: a hoard — 4x gold + more items + Emberstone. Set by the generator. */
@@ -62,6 +65,9 @@ export interface RoomNode {
   /** Foresight (§9.2): the UI shows a room's kind when its floor ≤ current+1, or when a
    * Cartographer / Map Fragment has flipped this. Rooms further out render as a silhouette. */
   revealed?: boolean;
+  /** One-way shortcut (§9.2): candidate landing room ids on the next floor. Set with a seeded
+   * ~15% chance when this room is cleared; the player picks one to drop into. */
+  shortcut?: string[];
 }
 
 export interface DungeonFloor {

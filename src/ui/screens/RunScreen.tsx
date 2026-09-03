@@ -167,6 +167,8 @@ export function RunScreen() {
             <PuzzleRoomView />
           ) : snapshot.phase === 'gate' ? (
             <GateRoomView />
+          ) : snapshot.phase === 'toll' ? (
+            <TollRoomView />
           ) : snapshot.phase === 'bloodAltar' ? (
             <BloodAltarView />
           ) : snapshot.phase === 'quietRoom' ? (
@@ -1635,6 +1637,48 @@ function GateRoomView() {
   );
 }
 
+function TollRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.toll) return null;
+  const t = snapshot.toll;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid var(--oxblood-lit)`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name={`room-${t.kind}`} scrim="center" opacity={0.22} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--oxblood-lit)' }}>
+          <RoomGlyph kind={t.kind} size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            An elite warband guards the {t.kind}
+          </span>
+        </div>
+        <p style={S.shopNote}>
+          The rich way forward is barred. Fight through, or fall back and take the safer route.
+        </p>
+        <button
+          style={S.restChoice}
+          onClick={() => execute({ type: 'guardedMove', roomId: t.roomId })}
+        >
+          <span style={S.restChoiceName}>Fight through the warband</span>
+          <span style={S.restChoiceDesc}>An elite battle. Win and the branch is yours.</span>
+        </button>
+        <button style={S.restLeave} onClick={() => execute({ type: 'tollLeave' })}>
+          Pull back
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function BloodAltarView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.bloodAltar) return null;
@@ -1930,10 +1974,12 @@ function MapView() {
   const cy = (id: string) => rowOf.get(id)! * MAP_ROW + 11; // 11 = half the 22px cell
   const vbH = map.floors.length * MAP_ROW;
 
-  const edges: Array<{ from: string; to: string }> = [];
+  const edges: Array<{ from: string; to: string; guarded: boolean }> = [];
   for (const f of map.floors)
     for (const id of f.roomIds)
-      for (const exit of map.rooms[id].exits) if (map.rooms[exit]) edges.push({ from: id, to: exit });
+      for (const exit of map.rooms[id].exits)
+        if (map.rooms[exit])
+          edges.push({ from: id, to: exit, guarded: !!map.rooms[id].guardedExits?.includes(exit) });
 
   const edgeTone = (from: string) => {
     if (from === snapshot.currentRoomId) return { stroke: 'var(--brass-lit)', width: 1.6, op: 1 };
@@ -1964,6 +2010,7 @@ function MapView() {
         >
           {edges.map((e, i) => {
             const t = edgeTone(e.from);
+            const stroke = e.guarded ? 'var(--oxblood-lit)' : t.stroke;
             return (
               <line
                 key={i}
@@ -1971,13 +2018,28 @@ function MapView() {
                 y1={cy(e.from)}
                 x2={cx(e.to)}
                 y2={cy(e.to)}
-                stroke={t.stroke}
-                strokeWidth={t.width}
-                strokeOpacity={t.op}
+                stroke={stroke}
+                strokeWidth={e.guarded ? 1.6 : t.width}
+                strokeOpacity={e.guarded ? 0.95 : t.op}
+                strokeDasharray={e.guarded ? '2 2' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
             );
           })}
+          {edges
+            .filter((e) => e.guarded)
+            .map((e, i) => (
+              <text
+                key={`g${i}`}
+                x={(cx(e.from) + cx(e.to)) / 2}
+                y={(cy(e.from) + cy(e.to)) / 2}
+                fontSize={5}
+                textAnchor="middle"
+                dominantBaseline="central"
+              >
+                ⚔️
+              </text>
+            ))}
         </svg>
       </div>
 
@@ -2200,14 +2262,26 @@ function explorationActions(
       { action: { type: 'leaveRest' }, label: 'Move on' },
     ];
   }
-  return room.exits.map((id) => {
+  const moves = room.exits.map((id) => {
     const lk = rooms[id].lock;
-    const suffix = lk && !lk.opened ? (lk.forceTried && lk.pickTried ? ' — sealed' : ' — locked') : '';
+    const guarded = room.guardedExits?.includes(id);
+    const suffix = lk && !lk.opened
+      ? lk.forceTried && lk.pickTried
+        ? ' — sealed'
+        : ' — locked'
+      : guarded
+        ? ' — elite toll'
+        : '';
     return {
       action: { type: 'move', roomId: id } as GameAction,
       label: `Go to ${rooms[id].kind} (floor ${rooms[id].floor})${suffix}`,
     };
   });
+  const shortcuts = (room.shortcut ?? []).map((id) => ({
+    action: { type: 'shortcutDrop', roomId: id } as GameAction,
+    label: `Drop to ${rooms[id].kind} (floor ${rooms[id].floor}) — one-way`,
+  }));
+  return [...moves, ...shortcuts];
 }
 
 function formatEvent(e: CombatEvent): string {

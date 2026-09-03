@@ -131,6 +131,8 @@ export interface RunSnapshot {
   puzzle: PuzzleView | null;
   /** The locked door the party is standing at (null unless `phase === 'gate'`). */
   gate: GateView | null;
+  /** The elite-guarded room the party is deciding on (null unless `phase === 'toll'`). */
+  toll: { kind: RoomKind; floor: number; roomId: string } | null;
   /** The Blood Altar's state (null unless `phase === 'bloodAltar'`). */
   bloodAltar: BloodAltarView | null;
   /** Relics held this run. */
@@ -390,6 +392,13 @@ export class GameStateManager {
    * itself lives on `map.rooms[id].lock` and serializes with the map. */
   private pendingGateRoomId: string | null = null;
 
+  /** Elite toll (§9.2). `pendingTollRoomId`: the guarded room the party is deciding on
+   * (`phase === 'toll'`). `tollTarget`: transient — set once the toll fight is won so the
+   * re-entering `move()` walks through instead of re-prompting. Neither is serialized (`'toll'`
+   * is not a saveable phase). */
+  private pendingTollRoomId: string | null = null;
+  private tollTarget: string | null = null;
+
   /** Blood Altar visit state — just the escalating pull count. */
   private pendingBloodAltar: { pulls: number } | null = null;
 
@@ -434,6 +443,7 @@ export class GameStateManager {
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
+      toll: this.phase === 'toll' ? this.tollView() : null,
       bloodAltar: this.phase === 'bloodAltar' ? this.bloodAltarView() : null,
       relics: this.relicIds
         .map((id) => relicById(id))
@@ -556,6 +566,13 @@ export class GameStateManager {
       pickDc: dcFor(lock.tier, L),
       freeOpen: this.mods.freeLockOpen,
     };
+  }
+
+  /** The elite-toll prompt (`phase === 'toll'`). Fully re-derivable, but `'toll'` isn't saveable
+   * anyway. */
+  private tollView(): { kind: RoomKind; floor: number; roomId: string } | null {
+    const room = this.pendingTollRoomId ? this.map.rooms[this.pendingTollRoomId] : null;
+    return room ? { kind: room.kind, floor: room.floor, roomId: room.id } : null;
   }
 
   private bloodAltarView(): BloodAltarView {
@@ -778,6 +795,10 @@ export class GameStateManager {
               return !(lk && !lk.opened && lk.forceTried && lk.pickTried && !hasKey);
             })
             .map((roomId) => ({ type: 'move' as const, roomId })),
+          ...(this.currentRoom().shortcut ?? []).map((roomId) => ({
+            type: 'shortcutDrop' as const,
+            roomId,
+          })),
           ...this.heldConsumables()
             .filter((c) => c.kind !== 'bypass')
             .map((c) => ({ type: 'useConsumable' as const, itemName: c.name })),
@@ -910,6 +931,13 @@ export class GameStateManager {
         acts.push({ type: 'gateLeave' });
         return acts;
       }
+      case 'toll':
+        return this.pendingTollRoomId
+          ? [
+              { type: 'guardedMove' as const, roomId: this.pendingTollRoomId },
+              { type: 'tollLeave' as const },
+            ]
+          : [{ type: 'tollLeave' as const }];
       case 'bloodAltar': {
         const acts: GameAction[] = [];
         if (this.bloodAltarView().canAfford) acts.push({ type: 'altarPull' });
@@ -1048,6 +1076,14 @@ export class GameStateManager {
         this.phase = 'exploration';
         this.pendingGateRoomId = null;
         return { ok: true, notes: ['You leave the door and move on.'] };
+      case 'guardedMove':
+        return this.payToll();
+      case 'tollLeave':
+        this.phase = 'exploration';
+        this.pendingTollRoomId = null;
+        return { ok: true, notes: ['You pull back from the elite and take the safer way.'] };
+      case 'shortcutDrop':
+        return this.shortcutDrop(action.roomId);
       case 'altarPull':
         return this.altarPull();
       case 'leaveAltar':
@@ -1136,6 +1172,15 @@ export class GameStateManager {
         return { ok: true, notes: [`The way to the ${target.kind} is locked.`] };
       }
     }
+
+    // An elite toll (§9.2): the edge into this branch is guarded. Stop and offer the fight
+    // unless we're re-entering after already winning it (`tollTarget`).
+    if (room.guardedExits?.includes(roomId) && this.tollTarget !== roomId) {
+      this.pendingTollRoomId = roomId;
+      this.phase = 'toll';
+      return { ok: true, notes: [`An elite warband holds the way to the ${target.kind}.`] };
+    }
+    this.tollTarget = null;
 
     room.state = 'cleared';
     this.stats.roomsCleared += 1;
@@ -1369,6 +1414,7 @@ export class GameStateManager {
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
     }
 
+    if (this.phase === 'exploration') notes.push(...this.maybeRevealShortcut(roomId));
     return { ok: true, notes };
   }
 
@@ -2073,6 +2119,49 @@ export class GameStateManager {
     return { ...res, notes: [unlockNote, ...(res.notes ?? [])] };
   }
 
+  /* -- Elite toll (docs/core-gameplay-design.md §9.2) -- */
+
+  private async payToll(): Promise<ActionResult> {
+    if (this.phase !== 'toll' || !this.pendingTollRoomId) {
+      return { ok: false, error: 'not at an elite toll' };
+    }
+    const gid = this.pendingTollRoomId;
+    this.pendingTollRoomId = null;
+    this.tollTarget = gid; // so the post-fight re-entry into move() walks straight through
+    const enc = await buildEncounter(
+      this.party.members.map((m) => m.level ?? 1),
+      'hard',
+      { seed: `${this.seed}:${gid}:toll`, kind: 'elite' },
+    );
+    return (
+      (await this.startCombat(enc)) ?? { ok: true, notes: ['The warband bars the way.'] }
+    );
+  }
+
+  /** One-way shortcut (§9.2): a cleared room has a seeded ~15% chance to reveal candidate
+   * landing rooms on the next floor. Idempotent; no shortcut on the floor before the boss. */
+  private maybeRevealShortcut(fromRoomId: string): string[] {
+    const room = this.map.rooms[fromRoomId];
+    const N = this.map.floors.length;
+    if (room.shortcut || room.floor >= N - 1) return [];
+    if (!new Seed(`${this.seed}:${fromRoomId}:shortcut`).chance(0.15)) return [];
+    const cands = (this.map.floors[room.floor]?.roomIds ?? []).filter(
+      (id) => this.map.rooms[id].kind !== 'boss',
+    );
+    if (cands.length === 0) return [];
+    room.shortcut = cands;
+    for (const id of cands) this.map.rooms[id].revealed = true;
+    return ['A collapsed stair opens below — a one-way drop to the next floor, if you want it.'];
+  }
+
+  private async shortcutDrop(roomId: string): Promise<ActionResult> {
+    if (this.phase !== 'exploration') return { ok: false, error: 'cannot take a shortcut now' };
+    if (!this.currentRoom().shortcut?.includes(roomId)) {
+      return { ok: false, error: 'no shortcut to that room' };
+    }
+    return { ok: true, notes: await this.dropToNextFloor(roomId) };
+  }
+
   /* -- Blood Altar (docs/core-gameplay-design.md §12.2) -- */
 
   private altarPull(): ActionResult {
@@ -2391,23 +2480,28 @@ export class GameStateManager {
 
   /** One-way drop: shove the party down to a random room on the next floor, skipping the rest of
    * this floor's content. */
-  private async dropToNextFloor(): Promise<string[]> {
+  /** Force the party down to the next floor: a Collapsing-Cavern failure (random landing) or a
+   * voluntary one-way shortcut (`landId` picked by the player). Marks this whole floor cleared. */
+  private async dropToNextFloor(landId?: string): Promise<string[]> {
     const notes: string[] = [];
     const nextFloor = this.floor + 1;
     const nextIds = (this.map.floors[nextFloor - 1]?.roomIds ?? []).filter(
       (id) => this.map.rooms[id].kind !== 'boss',
     );
-    const landId = nextIds.length
-      ? new Seed(`${this.seed}:${this.currentRoomId}:drop`).choice(nextIds)
-      : this.map.bossId;
+    const target =
+      landId && nextIds.includes(landId)
+        ? landId
+        : nextIds.length
+          ? new Seed(`${this.seed}:${this.currentRoomId}:drop`).choice(nextIds)
+          : this.map.bossId;
     // Everything on this floor is now behind you.
     for (const id of this.map.floors[this.floor - 1]?.roomIds ?? []) {
       if (this.map.rooms[id].state !== 'cleared') this.map.rooms[id].state = 'cleared';
     }
     this.currentRoom().state = 'cleared';
-    this.currentRoomId = landId;
-    this.map.rooms[landId].state = 'active';
-    this.unlockExits(this.map.rooms[landId]);
+    this.currentRoomId = target;
+    this.map.rooms[target].state = 'active';
+    this.unlockExits(this.map.rooms[target]);
     if (nextFloor > this.floor) {
       this.floor = nextFloor;
       this.stats.floorsCleared = nextFloor - 1;
@@ -2416,7 +2510,7 @@ export class GameStateManager {
     }
     this.phase = 'exploration';
     notes.push(
-      `— and you land, battered, in a ${this.map.rooms[landId].kind} on floor ${this.floor}.`,
+      `— and you drop into a ${this.map.rooms[target].kind} on floor ${this.floor}.`,
     );
     return notes;
   }
@@ -2509,8 +2603,8 @@ export class GameStateManager {
     }
 
     // Combat-variant rooms take over the post-fight flow (Gauntlet waves, Trapped payout,
-    // Arena buff) instead of returning straight to exploration.
-    const variant = this.settleCombatVariant(levelNotes);
+    // Arena buff, elite toll) instead of returning straight to exploration.
+    const variant = await this.settleCombatVariant(levelNotes);
     if (variant) return variant;
 
     // Emberstone faucet: elites and the boss drop it (a wipe grants nothing — handled above).
@@ -2535,12 +2629,34 @@ export class GameStateManager {
       return { ok: true, notes: [`The dungeon is cleared. ${xp} XP.`, ...levelNotes] };
     }
     this.phase = 'exploration';
-    return { ok: true, notes: [`Victory. +${xp} XP over ${rounds} rounds.`, ...levelNotes] };
+    const shortcutNote = this.maybeRevealShortcut(this.currentRoomId);
+    return {
+      ok: true,
+      notes: [`Victory. +${xp} XP over ${rounds} rounds.`, ...levelNotes, ...shortcutNote],
+    };
   }
 
-  /** Post-fight flow for the §12.5 combat-variant rooms. Returns a result (and owns the phase)
-   * when a variant is active, else null so `settleCombatIfOver` continues normally. */
-  private settleCombatVariant(levelNotes: string[]): ActionResult | null {
+  /** Post-fight flow for the §12.5 combat-variant rooms + the §9.2 elite toll. Returns a result
+   * (and owns the phase) when a variant is active, else null so `settleCombatIfOver` continues. */
+  private async settleCombatVariant(levelNotes: string[]): Promise<ActionResult | null> {
+    // Elite toll (§9.2): the guard is down — award the elite Emberstone and walk into the
+    // branch it was blocking. `move()` sees `tollTarget` and skips the guard prompt.
+    if (this.tollTarget) {
+      const gid = this.tollTarget;
+      this.emberstone += TUNING.FORGE.EMBER_PER_ELITE;
+      this.phase = 'exploration';
+      const res = await this.move(gid);
+      return {
+        ...res,
+        notes: [
+          'The warband breaks. The way is open.',
+          `+${TUNING.FORGE.EMBER_PER_ELITE} Emberstone.`,
+          ...levelNotes,
+          ...(res.notes ?? []),
+        ],
+      };
+    }
+
     if (this.gauntletActive && this.pendingGauntlet) {
       this.pendingGauntlet.wave += 1;
       if (this.pendingGauntlet.wave < 3) {

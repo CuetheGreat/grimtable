@@ -6,10 +6,10 @@ Status: **design proposal** (partly built — Phase A, the run-structure rework,
 map telegraph, §9)**, and **Phase F clusters 1–8 (the whole of §12 — chance/hazard/risk events,
 the Blood Altar, Quiet Room, Stash, a Relics tier, temp party combatants, the Gauntlet, Trapped
 Corridor, Arena of Echoes, Hall of Darkness, Collapsing Cavern, and the Cartographer + minimal
-foresight)**, **Phase Z (the balance/tuning pass, §11)**, and **Phase G (the deferred §12 items —
-the Oath Stone, §12.1 conditional spawns, and the §12.7 specials cap)** have landed. Elite-toll
-edges and one-way *shortcuts* (§9.2) remain deferred; the core-gameplay layer is otherwise
-complete.
+foresight)**, **Phase Z (the balance/tuning pass, §11)**, **Phase G (the deferred §12 items —
+the Oath Stone, §12.1 conditional spawns, and the §12.7 specials cap)**, and **Phase H (the
+§9.2 nav additions — elite toll + one-way shortcuts)** have landed. The core-gameplay layer is
+now complete.
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -440,9 +440,28 @@ descent map. **Movement is forward‑only and every step is a commit.**
 > run unless the party carries a **Skeleton Key** (a rollable bypass consumable). The
 > `Insight of the Threshold` Keeper blessing now also flags `mods.freeLockOpen`, opening any
 > lock on entry. `MapView` shows a 🔒 badge (red when sealed); move labels read "— locked" /
-> "— sealed". Foresight/fog, elite‑toll, and one‑way shortcuts below are still deferred.
+> "— sealed". (Foresight/fog shipped in F8; elite‑toll + one‑way shortcuts in H — see §9.2.)
 
 ### 9.2 Additions
+
+> **Shipped in Phase H** — the last two rows (Foresight/fog landed in F8, locked doors in E2):
+> - **Elite toll.** A generator sub-pass `(f)` (`generator.ts` `guarantee()`, gated `N >= 8`,
+>   appended after the lock pass so no existing seed's layout shifts) gates one edge per
+>   act-third into a forge / god / hoard-treasure / vault-puzzle behind an elite fight, keeping
+>   an unguarded sibling edge as the bypass; `everyRoomEscapesTollFree()` guarantees a
+>   lock-free, toll-free path to the boss always exists. Implemented **per-edge** as
+>   `RoomNode.guardedExits?: string[]` (destination ids) rather than the §9.3 `exits`-object
+>   union — same semantics, none of the ~16-consumer churn. A new `'toll'` phase +
+>   `pendingTollRoomId` mirrors the `gate` flow; `move()` early-returns on a guarded edge,
+>   `payToll()` runs a `hard`/`elite` `buildEncounter` via `startCombat`, and
+>   `settleCombatVariant` re-enters `move()` on victory (edge dropped via a transient
+>   `tollTarget`, `+1` Emberstone). `'toll'` is not a saveable phase. UI: a dashed oxblood
+>   `⚔️` edge in `MapView`, a `— elite toll` move-label suffix, and a `TollRoomView`.
+> - **One-way shortcut.** `maybeRevealShortcut()` — a seeded 15% roll when a room is cleared
+>   (skipped on the pre-boss floor) sets `RoomNode.shortcut?: string[]` to the next floor's
+>   non-boss rooms and `revealed`-flags them; the player picks one via a `shortcutDrop` action
+>   that calls `dropToNextFloor(landId)` (the Collapsing-Cavern helper, now taking an optional
+>   explicit landing). No new phase.
 
 | Feature | Design |
 |---|---|

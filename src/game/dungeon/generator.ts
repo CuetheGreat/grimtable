@@ -465,6 +465,60 @@ class Builder {
         delete pick.lock; // would strand the party somewhere — undo and try the next candidate
       }
     }
+
+    // (f) elite toll (docs/core-gameplay-design.md §9.2): gate one edge per act-third into a
+    // high-value branch behind an elite fight, leaving an unguarded sibling edge as the safe
+    // route. Sets `guardedExits` only. Runs strictly after (e) — the last RNG consumer — so no
+    // existing seed's kind/lock layout shifts. Skipped on the short slice config (N < 8).
+    if (N >= 8) {
+      /** Like `everyRoomEscapesUnlocked`, but a guarded edge is also untraversable — so every
+       * room keeps a path to the boss that needs neither a lock nor an elite fight. */
+      const everyRoomEscapesTollFree = (): boolean => {
+        const preds = new Map<string, string[]>();
+        for (const r of Object.values(this.rooms)) {
+          for (const e of r.exits) {
+            if (r.guardedExits?.includes(e)) continue;
+            (preds.get(e) ?? preds.set(e, []).get(e)!).push(r.id);
+          }
+        }
+        const seen = new Set<string>([bossId]);
+        const queue = [bossId];
+        while (queue.length) {
+          const id = queue.shift()!;
+          for (const p of preds.get(id) ?? []) {
+            if (seen.has(p) || this.rooms[p].lock) continue;
+            seen.add(p);
+            queue.push(p);
+          }
+        }
+        return Object.values(this.rooms).every((r) => r.lock || seen.has(r.id));
+      };
+      for (const [lo, hi] of thirds) {
+        if (lo > hi) continue;
+        const cands: Array<{ from: RoomNode; to: string }> = [];
+        for (let f = lo; f <= hi; f++) {
+          for (const from of roomsOnFloor(f)) {
+            if (from.exits.length < 2) continue;
+            for (const to of from.exits) {
+              const dst = this.rooms[to];
+              // Guard a high-value branch that isn't already locked, and only when `from` keeps
+              // another forward edge to an unlocked, un-guarded room as the bypass.
+              if (!lockable(dst) || dst.lock) continue;
+              const hasBypass = from.exits.some(
+                (o) => o !== to && !this.rooms[o].lock && !(from.guardedExits ?? []).includes(o),
+              );
+              if (hasBypass) cands.push({ from, to });
+            }
+          }
+        }
+        for (const pick of this.rng.shuffle([...cands])) {
+          pick.from.guardedExits = [...(pick.from.guardedExits ?? []), pick.to];
+          if (everyRoomEscapesTollFree()) break;
+          pick.from.guardedExits = pick.from.guardedExits.filter((x) => x !== pick.to);
+          if (pick.from.guardedExits.length === 0) delete pick.from.guardedExits;
+        }
+      }
+    }
   }
 }
 
