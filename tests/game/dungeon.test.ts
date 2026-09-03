@@ -249,6 +249,20 @@ describe('generateDungeon — pacing guarantees', () => {
       expect(combatFrac).toBeGreaterThan(0.25);
     }
   });
+
+  test('§12.7: at most 6 special rooms per run, and no special kind repeats', () => {
+    const SPECIALS = new Set([
+      'bloodAltar', 'quietRoom', 'stash', 'reliquary', 'boundAlly', 'mercCamp', 'gauntlet',
+      'trappedCorridor', 'arenaEchoes', 'collapsingCavern', 'cartographer',
+    ]);
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const specials = Object.values(map.rooms).filter((r) => SPECIALS.has(r.kind));
+      expect(specials.length).toBeLessThanOrEqual(6);
+      const byKind = specials.map((r) => r.kind);
+      expect(new Set(byKind).size).toBe(byKind.length); // each kind at most once
+    }
+  });
 });
 
 describe('buildEncounter', () => {

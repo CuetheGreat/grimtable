@@ -33,6 +33,7 @@ import {
   pickEvent,
   resolveEventOption,
   type DungeonEventView,
+  type OathKind,
 } from '../rooms/events';
 import {
   angeredBy,
@@ -48,6 +49,7 @@ import {
   blessingView,
   defaultRunModifiers,
   greaterBlessings,
+  lesserBlessings,
   offerBlessings,
   type BlessingView,
   type RunModifiers,
@@ -74,6 +76,7 @@ import {
 import { Seed } from '../rng/seed';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
+import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
 import { Monster } from '../combat/Monster';
@@ -118,6 +121,8 @@ export interface RunSnapshot {
   blessings: BlessingView[];
   /** Curse names currently afflicting the party. */
   curses: string[];
+  /** The active Oath Stone oath, or null. */
+  oath: { kind: OathKind; label: string } | null;
   /** Run-scoped Emberstone currency (Forge Rooms). */
   emberstone: number;
   /** The active forge's menu (null unless `phase === 'forge'`). */
@@ -257,6 +262,22 @@ const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
 /** Non-god curse ids (from events) → display label. God curses are `curse:<godId>`. */
 const GENERIC_CURSE_LABELS: Record<string, string> = {
   reliquary: "the Reliquary's Hunger",
+  oathbreaker: "the Oathbreaker's Shame",
+};
+
+/** An oath sworn at an Oath Stone (docs/core-gameplay-design.md §12.2). One active at a time. */
+export interface OathState {
+  kind: OathKind;
+  /** Floor the oath was sworn on (for the "no long rest for 2 floors" window). */
+  floorSworn: number;
+  /** Act the oath was sworn in (for the "no shop this act" window). */
+  actSworn: number;
+}
+
+const OATH_LABELS: Record<OathKind, string> = {
+  'no-long-rest': 'no long rest for two floors',
+  'no-shop': 'buy nothing this act',
+  'melee-only': 'melee only, next battle',
 };
 
 /** A synthetic fallback ally when an SRD slug isn't in the vendored cache. */
@@ -332,6 +353,9 @@ export class GameStateManager {
 
   /** Shrine of the Fallen: banked "the next PC to drop auto-stabilizes" charges. */
   private autoStabilizeCharges = 0;
+
+  /** Oath Stone (§12.2): the party's one active self-restriction, or null. */
+  private oath: OathState | null = null;
 
   /** Meta rooms (§12.6). `relicIds` feed `mods` like blessings (rebuilt on restore); `stashedGold`
    * pays out at the boss; `pendingReliquary` is the current room's 3-relic offer. */
@@ -456,6 +480,7 @@ export class GameStateManager {
         .filter((b): b is NonNullable<typeof b> => !!b)
         .map(blessingView),
       curses: this.curseIds.map((id) => this.curseName(id)),
+      oath: this.oath ? { kind: this.oath.kind, label: OATH_LABELS[this.oath.kind] } : null,
       partyLevel: this.partyLevel(),
       xpToNextLevel:
         this.partyLevel() >= 20 ? 0 : Math.max(0, bonusLevelCost(this.partyLevel()) - this.xpBanked),
@@ -1139,6 +1164,14 @@ export class GameStateManager {
           this.pendingAlly = null;
         }
       }
+      notes.push(...this.expireOathIfFulfilled());
+    }
+
+    // §12.1 conditional spawns: a special whose precondition the live party doesn't meet
+    // collapses to a normal fight (the map glyph updates on the next snapshot).
+    if (isConditionalSpecial(next.kind) && !specialPreconditionMet(next.kind, this.party)) {
+      next.kind = 'combat';
+      next.variant = undefined;
     }
 
     // Room content.
@@ -1374,7 +1407,26 @@ export class GameStateManager {
       } else if (re.kind === 'grantAutoStabilize') {
         this.autoStabilizeCharges += 1;
         notes.push('The dead mark one of you — the next to fall this run will not stay down.');
-      } else {
+      } else if (re.kind === 'swearOath') {
+        if (this.oath) {
+          notes.push('The stone stays cold — you are already bound by an oath.');
+        } else {
+          this.oath = {
+            kind: re.oath,
+            floorSworn: this.floor,
+            actSworn: actOf(this.floor, this.map.floors.length),
+          };
+          const pool = lesserBlessings().filter((b) => !this.blessingIds.includes(b.id));
+          const pick = pool.length
+            ? new Seed(`${this.seed}:${this.currentRoomId}:oath`).choice(pool)
+            : null;
+          const name = pick ? this.grantBlessing(pick.id) : null;
+          notes.push(
+            `You swear: ${OATH_LABELS[re.oath]}.` +
+              (name ? ` The stone answers — a blessing takes hold: ${name}.` : ' The stone is silent.'),
+          );
+        }
+      } else if (re.kind === 'trophyBuff') {
         // trophyBuff — scaled off lifetime kills.
         const n = Math.min(
           TUNING.ROOMS.TROPHY_MAX_TIER,
@@ -1459,6 +1511,30 @@ export class GameStateManager {
       if (m.traits.some((t) => t.name === name)) m.removeTrait(name);
     }
     return name;
+  }
+
+  /** Called when an active oath's terms are violated: clear it and lay the Oathbreaker curse. */
+  private breakOath(): string[] {
+    if (!this.oath) return [];
+    const label = OATH_LABELS[this.oath.kind];
+    this.oath = null;
+    this.applyRunCurse('oathbreaker');
+    return [
+      `You break your oath — ${label}. ${this.curseName('curse:oathbreaker')} settles over the party.`,
+    ];
+  }
+
+  /** Drop an oath whose window has elapsed without a break. Called on floor advance. */
+  private expireOathIfFulfilled(): string[] {
+    if (!this.oath) return [];
+    const N = this.map.floors.length;
+    const done =
+      (this.oath.kind === 'no-long-rest' && this.floor - this.oath.floorSworn >= 2) ||
+      (this.oath.kind === 'no-shop' && actOf(this.floor, N) !== this.oath.actSworn);
+    if (!done) return [];
+    const label = OATH_LABELS[this.oath.kind];
+    this.oath = null;
+    return [`Your oath is kept — ${label}.`];
   }
 
   private async godChoose(index: number): Promise<ActionResult> {
@@ -2352,9 +2428,15 @@ export class GameStateManager {
     if (!this.party.spendGold(entry.price)) return { ok: false, error: 'not enough gold' };
     this.shopStock = this.shopStock.filter((_, i) => i !== index);
     const { recipient, equipped } = awardItem(this.party, entry.item);
+    const oathNotes =
+      this.oath?.kind === 'no-shop' &&
+      actOf(this.floor, this.map.floors.length) === this.oath.actSworn
+        ? this.breakOath()
+        : [];
     return {
       ok: true,
       notes: [
+        ...oathNotes,
         `Bought ${entry.item.name} for ${entry.price} gp → ${recipient}${equipped ? ' [equipped]' : ''}.`,
       ],
     };
@@ -2393,6 +2475,9 @@ export class GameStateManager {
       0,
       this.autoStabilizeCharges - this.combat.autoStabilizeUsed(),
     );
+    // Oath Stone "melee only" — a one-fight oath resolved here, before `this.combat` is dropped.
+    const hadMeleeOath = this.oath?.kind === 'melee-only';
+    const meleeOathBroke = hadMeleeOath && this.combat.pcUsedRangedOrSpell();
     this.combat = null;
     this.pendingEncounter = null;
     // The round-1 aura buff is combat-scoped — make sure it never rides past the fight.
@@ -2414,6 +2499,14 @@ export class GameStateManager {
     // number. Banking `rawXp` here made a single deadly fight worth 1-3 bonus levels and the
     // party hit L20 by floor ~10. See tests/playthrough.sim.test.ts.
     const levelNotes = await this.bankXp(xp);
+
+    if (hadMeleeOath) {
+      const oathNotes = meleeOathBroke
+        ? this.breakOath()
+        : ['Your oath holds — you fought that battle in melee alone.'];
+      this.oath = null;
+      levelNotes.unshift(...oathNotes);
+    }
 
     // Combat-variant rooms take over the post-fight flow (Gauntlet waves, Trapped payout,
     // Arena buff) instead of returning straight to exploration.
@@ -2571,9 +2664,19 @@ export class GameStateManager {
     for (const m of this.party.members) {
       if (m.traits.some((t) => t.name === 'Blood Rite')) m.removeTrait('Blood Rite');
     }
+    const oathNotes =
+      this.oath?.kind === 'no-long-rest' && this.floor - this.oath.floorSworn < 2
+        ? this.breakOath()
+        : [];
     this.party.longRestAll();
     this.phase = 'exploration';
-    return { ok: true, notes: ['The party takes a long rest. HP, slots, and resources restored.'] };
+    return {
+      ok: true,
+      notes: [
+        ...oathNotes,
+        'The party takes a long rest. HP, slots, and resources restored.',
+      ],
+    };
   }
 
   private doShortRest(pcNames?: string[]): ActionResult {
@@ -2653,6 +2756,7 @@ export class GameStateManager {
         stashedGold: this.stashedGold,
         pendingReliquary: this.pendingReliquary,
         pendingAlly: this.pendingAlly,
+        oath: this.oath,
       },
     };
   }
@@ -2683,6 +2787,7 @@ export class GameStateManager {
     gsm.stashedGold = save.run.stashedGold ?? 0;
     gsm.pendingReliquary = save.run.pendingReliquary ?? [];
     gsm.pendingAlly = save.run.pendingAlly ?? null;
+    gsm.oath = save.run.oath ?? null;
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -2720,6 +2825,7 @@ export interface RunSave {
     stashedGold?: number;
     pendingReliquary?: string[];
     pendingAlly?: { block: SrdStatBlock; label: string; floorsLeft: number } | null;
+    oath?: OathState | null;
   };
 }
 

@@ -41,13 +41,18 @@ export type EventEffect =
   | { kind: 'applyCurse'; id: string; label: string } // → runEffects (the GSM owns curseIds)
   | { kind: 'grantGreaterBlessing' } // → runEffects (the GSM owns blessingIds / mods)
   | { kind: 'grantAutoStabilize' } // → runEffects (the GSM owns the charge counter)
+  | { kind: 'swearOath'; oath: OathKind } // → runEffects (the GSM owns the active oath)
   | { kind: 'trophyBuff' }; // → runEffects (the GSM scales it off RunStats.monstersDefeated)
+
+/** The Oath Stone's three self-restrictions (docs/core-gameplay-design.md §12.2). */
+export type OathKind = 'no-long-rest' | 'no-shop' | 'melee-only';
 
 /** Run-scoped effects an event asks the GameStateManager to apply (it owns curse/blessing state). */
 export type RunEffect =
   | { kind: 'curse'; id: string; label: string }
   | { kind: 'grantGreaterBlessing' }
   | { kind: 'grantAutoStabilize' }
+  | { kind: 'swearOath'; oath: OathKind }
   | { kind: 'trophyBuff' };
 
 export interface EventRequirement {
@@ -575,6 +580,29 @@ export const EVENT_TABLE: DungeonEvent[] = [
       LEAVE,
     ],
   },
+  {
+    id: 'oath-stone',
+    title: 'The Oath Stone',
+    body:
+      'A worn menhir carved with vows in a dozen hands. Lay your palm to it and swear a hardship ' +
+      "aloud — the stone answers with a boon. Break the oath and something in you gives.",
+    weight: (a) => [0, 2, 2, 2][a],
+    options: [
+      {
+        label: 'Swear to take no long rest for two floors',
+        outcomes: { onPass: [{ kind: 'swearOath', oath: 'no-long-rest' }] },
+      },
+      {
+        label: 'Swear to buy nothing from a merchant this act',
+        outcomes: { onPass: [{ kind: 'swearOath', oath: 'no-shop' }] },
+      },
+      {
+        label: 'Swear to fight your next battle in melee only',
+        outcomes: { onPass: [{ kind: 'swearOath', oath: 'melee-only' }] },
+      },
+      LEAVE,
+    ],
+  },
 ];
 
 /* -- resolution -- */
@@ -749,6 +777,7 @@ export function applyEventEffect(party: Party, effect: EventEffect, seed: string
     case 'applyCurse':
     case 'grantGreaterBlessing':
     case 'grantAutoStabilize':
+    case 'swearOath':
     case 'trophyBuff':
       break; // routed to runEffects by resolveEventOption (the GSM owns that state)
     case 'wheelSpin': {
@@ -884,6 +913,10 @@ export function resolveEventOption(
     }
     if (fx.kind === 'trophyBuff') {
       runEffects.push({ kind: 'trophyBuff' });
+      continue;
+    }
+    if (fx.kind === 'swearOath') {
+      runEffects.push({ kind: 'swearOath', oath: fx.oath });
       continue;
     }
     notes.push(...applyEventEffect(party, fx, `${seed}:opt${index}:fx`));

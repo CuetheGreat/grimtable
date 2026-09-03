@@ -405,6 +405,45 @@ describe('CombatSession — Shrine of the Fallen auto-stabilize', () => {
   });
 });
 
+describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () => {
+  test('false before any action, true once the auto-player casts or fires ranged', async () => {
+    const { session } = await newSession('melee-flag');
+    expect(session.pcUsedRangedOrSpell()).toBe(false);
+    session.runToEnd();
+    // The standard party has a Wizard and a Cleric — an auto-run fight always involves a spell
+    // or a cross-band shot.
+    expect(session.pcUsedRangedOrSpell()).toBe(true);
+  });
+
+  test('stays false for an all-melee, in-band fight', async () => {
+    initializeRNG('all-melee');
+    wireDiceToSeededRng();
+    const p = await party('all-melee');
+    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    // Drive only in-band weapon attacks / endTurns by hand.
+    let guard = 0;
+    while (!session.isOver() && guard++ < 60) {
+      if (!session.turnState().isPC) {
+        session.endTurn();
+        continue;
+      }
+      const inBandAtk = session
+        .choices()
+        .find(
+          (c) =>
+            c.kind === 'attack' &&
+            enc.bandOf(session.turnState().actorId) === enc.slot(c.targetId)?.band,
+        );
+      const moveIn = session.choices().find((c) => c.kind === 'move' && c.direction === 'in');
+      if (inBandAtk) session.act(inBandAtk);
+      else if (moveIn) session.act(moveIn);
+      else session.endTurn();
+    }
+    expect(session.pcUsedRangedOrSpell()).toBe(false);
+  });
+});
+
 describe('BandEncounter — temp allies (§12.4)', () => {
   test('an ally Monster joins the party side without affecting win/lose or XP', async () => {
     initializeRNG('ally-band');

@@ -36,6 +36,24 @@ const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
   'cartographer',
 ]);
 
+/** The §12 "special" room kinds. Rare by weight, and further thinned by `capSpecials()`:
+ * each kind appears at most once per run and no more than `SPECIALS_BUDGET` in total
+ * (docs/core-gameplay-design.md §12.7). */
+const SPECIAL_KINDS: ReadonlySet<RoomKind> = new Set([
+  'bloodAltar',
+  'quietRoom',
+  'stash',
+  'reliquary',
+  'boundAlly',
+  'mercCamp',
+  'gauntlet',
+  'trappedCorridor',
+  'arenaEchoes',
+  'collapsingCavern',
+  'cartographer',
+]);
+const SPECIALS_BUDGET = 6;
+
 class Builder {
   private rng: Seed;
   private rooms: Record<string, RoomNode> = {};
@@ -353,6 +371,25 @@ class Builder {
       } else if (candidates.length > 0) {
         const clear = candidates.filter((f) => !touchesLockedBig(f));
         ensure(this.rng.choice(clear.length > 0 ? clear : candidates), 'puzzle');
+      }
+    }
+
+    // (c6) §12.7 specials cap: walk rooms in floor order and demote to `combat` any §12 special
+    // that repeats a kind already seen, or that exceeds SPECIALS_BUDGET for the run. Pure `kind`
+    // mutation, no `this.rng` draw — determinism + connectivity hold.
+    const seenSpecials = new Set<RoomKind>();
+    let specialCount = 0;
+    for (const floorIds of this.floors) {
+      for (const id of floorIds) {
+        const room = this.rooms[id];
+        if (!SPECIAL_KINDS.has(room.kind)) continue;
+        if (seenSpecials.has(room.kind) || specialCount >= SPECIALS_BUDGET) {
+          room.kind = 'combat';
+          delete room.variant;
+          continue;
+        }
+        seenSpecials.add(room.kind);
+        specialCount += 1;
       }
     }
 

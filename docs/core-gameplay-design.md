@@ -6,8 +6,10 @@ Status: **design proposal** (partly built — Phase A, the run-structure rework,
 map telegraph, §9)**, and **Phase F clusters 1–8 (the whole of §12 — chance/hazard/risk events,
 the Blood Altar, Quiet Room, Stash, a Relics tier, temp party combatants, the Gauntlet, Trapped
 Corridor, Arena of Echoes, Hall of Darkness, Collapsing Cavern, and the Cartographer + minimal
-foresight)** and **Phase Z (the balance/tuning pass, §11)** have landed. Elite-toll edges and
-one-way *shortcuts* (§9.2) remain deferred; the core-gameplay layer is otherwise complete.
+foresight)**, **Phase Z (the balance/tuning pass, §11)**, and **Phase G (the deferred §12 items —
+the Oath Stone, §12.1 conditional spawns, and the §12.7 specials cap)** have landed. Elite-toll
+edges and one-way *shortcuts* (§9.2) remain deferred; the core-gameplay layer is otherwise
+complete.
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -602,6 +604,15 @@ post-process pass checks a predicate before placing conditional kinds:
 This alone multiplies *perceived* variety — the same 30 kinds produce different floors for
 different parties.
 
+> **Shipped in Phase G** as **lazy suppression on approach**, not a generator pass — the
+> generator has no `Party`, and the interesting predicates only mean anything against *live*
+> mid-run state. `src/game/dungeon/spawnConditions.ts` (`isConditionalSpecial` +
+> `specialPreconditionMet`); `GameStateManager.move()` rewrites a gated special to `combat`
+> when its precondition fails (the map glyph updates on the next snapshot). Wired: HP ≥ 80% →
+> Gauntlet / Blood Altar; gold ≥ 300 → Stash / Cartographer; a dead PC → Mercenary Camp. The
+> "0 Blessings by Act 2 → weight bump" row is a *gen-time* nudge and stays deferred (it can't
+> be evaluated lazily); the Keys / caster rows were never blocking.
+
 ### 12.2 Risk / sacrifice rooms
 
 > **Shipped in Phase F cluster 2:** a narrow **run-effect channel** — `resolveEventOption` now
@@ -611,8 +622,15 @@ different parties.
 > PC to half HP → a party `Blood Rite` +damage trait, stripped at the next long rest), **The
 > Tithe** (`burnMaxHp` 10% + a random `greater` blessing, no trial). Plus the **Blood Altar** —
 > a full `bloodAltar` `RoomKind` / `GamePhase`: repeatable HP-for-loot pulls, each pull
-> `BASE + pulls*STEP` % of max HP (floored at 1) for a `rarityStep:1` item. The §12.7 specials
-> cap is still deferred.
+> `BASE + pulls*STEP` % of max HP (floored at 1) for a `rarityStep:1` item.
+>
+> **Shipped in Phase G:** the **Oath Stone** (`oath-stone` event row + a `swearOath` RunEffect).
+> One oath at a time, stored on the GSM (`OathState { kind, floorSworn, actSworn }`,
+> serialized). Swearing grants a random unowned *lesser* blessing (`lesserBlessings()`).
+> Break-hooks: `no-long-rest` → `doLongRest` within 2 floors; `no-shop` → the `buy` handler in
+> the sworn act; `melee-only` → `settleCombatIfOver` reads a new
+> `CombatSession.pcUsedRangedOrSpell()`. A break lays the generic `curse:oathbreaker`
+> (−1 saves, party-wide); a kept oath expires quietly on floor advance.
 
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|
@@ -701,6 +719,13 @@ different parties.
 | **Whispering Library** | uncommon | full room | Isaac's library. Trade a magic item → a spell scroll of equal rarity, or read a tome (INT check) → permanent +1 to one ability check type. Low combat value, high build value. |
 
 ### 12.7 Keeping 30 room kinds balanced
+
+> **Shipped in Phase G:** a `capSpecials` sub-pass in `generator.ts` `guarantee()` — walks
+> rooms in floor order and demotes to `combat` any §12 special that repeats a kind already seen
+> or that exceeds `SPECIALS_BUDGET` (6) for the run. Pure `kind` mutation (no RNG draw), so
+> determinism + connectivity hold. `tests/game/dungeon.test.ts` asserts ≤6 specials and no
+> repeated special kind across the seed set. Blood Altar's "repeatable" is intra-room pulls, so
+> it too is one *room* per run.
 
 - **Rarity budget per run** (on top of §2.3's core mix): at most ~6 "special" rooms across a
   20-floor run — roughly 2 per act — drawn from 12.2–12.6 via the debt bag, each capped at

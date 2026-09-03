@@ -122,10 +122,17 @@ export class CombatSession {
   private aura?: CombatOptions['aura'];
   private autoStabilizeLeft = 0;
   private autoStabilizeSpent = 0;
+  private pcRangedOrSpell = false;
 
   /** How many Shrine-of-the-Fallen charges this fight consumed. */
   autoStabilizeUsed(): number {
     return this.autoStabilizeSpent;
+  }
+
+  /** True if any PC cast a spell, used a breath weapon, or made a cross-band (ranged) attack —
+   * i.e. the party did not fight in melee only. Read by an Oath Stone "melee only" oath. */
+  pcUsedRangedOrSpell(): boolean {
+    return this.pcRangedOrSpell;
   }
 
   constructor(enc: BandEncounter, opts: CombatOptions = {}) {
@@ -420,6 +427,9 @@ export class CombatSession {
     switch (choice.kind) {
       case 'attack': {
         const sneakDice = this.sneakAttackDice(actorId, choice.targetId);
+        if (this.enc.bandOf(actorId) !== this.enc.slot(choice.targetId)?.band) {
+          this.pcRangedOrSpell = true; // a cross-band swing is a ranged attack
+        }
         resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
           ...this.dodgeMod(choice.targetId),
           sneakDice,
@@ -430,6 +440,7 @@ export class CombatSession {
         break;
       }
       case 'cast': {
+        this.pcRangedOrSpell = true;
         const eff = this.book?.get(choice.spellSlug);
         if (eff) {
           resolveSpell(
@@ -488,6 +499,7 @@ export class CombatSession {
         break;
       }
       case 'breathWeapon':
+        this.pcRangedOrSpell = true;
         resolveBreathWeapon(this.enc, actorId, this.log);
         this.turn.hasActed = true;
         break;

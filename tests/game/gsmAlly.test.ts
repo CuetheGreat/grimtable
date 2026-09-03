@@ -42,6 +42,12 @@ async function fixture(seed: string, kind: string, buff?: number) {
   const map = generateDungeon(seed, SLICE_DUNGEON);
   const targetId = map.rooms[map.entranceId].exits[0];
   map.rooms[targetId].kind = kind as never;
+  // §12.1: a Mercenary Camp only keeps its identity when a PC is down — otherwise `move()`
+  // collapses it to a combat. Every merc-camp test needs a casualty to enter the room.
+  if (kind === 'mercCamp') {
+    party.members[party.members.length - 1].takeDamage(999);
+    party.members[party.members.length - 1].deathSaveFailures = 3;
+  }
   const gsm = new GameStateManager(party, map, seed);
   return { gsm, party, map, targetId };
 }

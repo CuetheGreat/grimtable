@@ -183,6 +183,11 @@ export function greaterBlessings(): Blessing[] {
   return LIST.filter((b) => b.rarity === 'greater');
 }
 
+/** All `lesser` blessings — the pool the Oath Stone grants from when an oath is sworn. */
+export function lesserBlessings(): Blessing[] {
+  return LIST.filter((b) => b.rarity === 'lesser');
+}
+
 export function blessingView(b: Blessing): BlessingView {
   return { id: b.id, name: b.name, rarity: b.rarity, desc: b.desc };
 }

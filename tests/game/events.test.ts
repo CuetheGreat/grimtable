@@ -506,3 +506,26 @@ describe('Phase F cluster 3 — roleplay & support events', () => {
     expect(trophy.runEffects).toContainEqual({ kind: 'trophyBuff' });
   });
 });
+
+describe('Phase G — the Oath Stone (§12.2)', () => {
+  test('has three swear options plus a safe Leave', () => {
+    const ev = eventById('oath-stone');
+    expect(ev).toBeDefined();
+    expect(ev!.options.filter((o) => o.safe)).toHaveLength(1);
+    expect(ev!.options.filter((o) => !o.safe)).toHaveLength(3);
+    expect(ev!.weight(1) + ev!.weight(2) + ev!.weight(3)).toBeGreaterThan(0);
+  });
+
+  test('each swear option routes a distinct swearOath run-effect', async () => {
+    const kinds = new Set<string>();
+    for (let i = 0; i < 3; i++) {
+      const r = resolveEventOption(await makeParty(`oath-${i}`), eventById('oath-stone')!, i, 's', 5);
+      const fx = r.runEffects.find((e) => e.kind === 'swearOath') as
+        | { kind: 'swearOath'; oath: string }
+        | undefined;
+      expect(fx).toBeDefined();
+      kinds.add(fx!.oath);
+    }
+    expect(kinds).toEqual(new Set(['no-long-rest', 'no-shop', 'melee-only']));
+  });
+});
