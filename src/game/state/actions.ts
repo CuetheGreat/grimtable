@@ -14,6 +14,7 @@ export type GamePhase =
   | 'shrine'
   | 'forge'
   | 'puzzle'
+  | 'gate'
   | 'game_over'
   | 'victory';
 
@@ -43,7 +44,9 @@ export type GameAction =
   | { type: 'puzzleClaim'; index?: number } // reward stage: take the reward (index for a Vault choice)
   | { type: 'puzzleBypass'; itemName: string } // challenge stage: spend a consumable to skip the obstacle
   | { type: 'leavePuzzle' }
-  | { type: 'useConsumable'; itemName: string; pcName?: string }; // drink/apply a consumable in exploration
+  | { type: 'useConsumable'; itemName: string; pcName?: string } // drink/apply a consumable in exploration
+  | { type: 'gateUnlock'; method: 'force' | 'pick' | 'key' } // try a locked door
+  | { type: 'gateLeave' }; // walk away from a locked door
 
 export interface ActionResult {
   ok: boolean;

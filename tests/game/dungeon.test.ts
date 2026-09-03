@@ -9,6 +9,7 @@ import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScore
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { generateDungeon, validateConnectivity } from '../../src/game/dungeon/generator';
 import { PUZZLE_VARIANTS } from '../../src/game/rooms/puzzles';
+import { actOf } from '../../src/game/rooms/events';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { buildEncounter } from '../../src/game/dungeon/encounterBuilder';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
@@ -172,7 +173,7 @@ describe('generateDungeon — pacing guarantees', () => {
     }
   });
 
-  test('generation stays connected and deterministic (kind + hoard + variant) with every guarantee', () => {
+  test('generation stays connected and deterministic (kind + hoard + variant + lock) with every guarantee', () => {
     for (const seed of SEEDS) {
       const a = generateDungeon(seed, DEFAULT_DUNGEON);
       const b = generateDungeon(seed, DEFAULT_DUNGEON);
@@ -180,10 +181,39 @@ describe('generateDungeon — pacing guarantees', () => {
       const shape = (m: typeof a) =>
         Object.keys(m.rooms).map(
           (id) =>
-            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}`,
+            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}:${m.rooms[id].lock?.tier ?? ''}`,
         );
       expect(shape(a)).toEqual(shape(b));
     }
+  });
+
+  test('locked rooms are branch landmarks with an unlocked bypass sibling', () => {
+    let sawALock = false;
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const r of Object.values(map.rooms)) {
+        if (!r.lock) continue;
+        sawALock = true;
+        // only forge / god / hoard-treasure / vault-puzzle are ever locked
+        const ok =
+          r.kind === 'forge' ||
+          r.kind === 'god' ||
+          (r.kind === 'treasure' && !!r.hoard) ||
+          (r.kind === 'puzzle' && r.variant === 'vault');
+        expect(ok).toBe(true);
+        // tier tracks the act
+        expect(r.lock.tier).toBe(['easy', 'medium', 'hard'][actOf(r.floor, N) - 1]);
+        // the floor keeps an unlocked, non-terminal room as the bypass
+        const floorRooms = map.floors[r.floor - 1].roomIds.map((id) => map.rooms[id]);
+        expect(floorRooms.length).toBeGreaterThanOrEqual(2);
+        expect(
+          floorRooms.some(
+            (s) => s.id !== r.id && !s.lock && s.kind !== 'entrance' && s.kind !== 'boss',
+          ),
+        ).toBe(true);
+      }
+    }
+    expect(sawALock).toBe(true);
   });
 
   test('every puzzle room carries a valid PUZZLE_VARIANTS id', () => {

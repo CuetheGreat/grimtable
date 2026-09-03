@@ -104,6 +104,17 @@ describe('mod blessings set the right field', () => {
       expect(mods[field]).toBe(value);
     }
   });
+
+  test("keeper-threshold also opens locked doors, idempotently", async () => {
+    const party = await makeParty();
+    const mods = defaultRunModifiers();
+    expect(mods.freeLockOpen).toBe(false);
+    const b = blessingById('keeper-threshold')!;
+    b.apply({ party, mods });
+    b.apply({ party, mods });
+    expect(mods.freeLockOpen).toBe(true);
+    expect(mods.checkDcDelta).toBe(-2);
+  });
 });
 
 describe('deep-vigor', () => {

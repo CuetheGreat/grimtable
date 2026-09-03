@@ -17,7 +17,7 @@ export type ConsumableKind = 'heal' | 'cure' | 'antitoxin' | 'bypass';
  * Canonical ability-check tag vocabulary shared by skill-check gear (`checkTags`) and puzzle
  * obstacles (`Obstacle.tags`). Kept small on purpose so a handful of items cover the space.
  *   perception · lore · arcana · social · agility · might · lockpick · survival
- * plus the bypass-only tags used by consumables: `light`, `climb-aid`.
+ * plus the bypass-only tags used by consumables: `light`, `climb-aid`, `agility`, `lock`.
  */
 
 export interface MagicItem {
@@ -74,6 +74,7 @@ export const MAGIC_ITEMS: MagicItem[] = [
   { name: 'Torch', rarity: 'common', consumable: 'bypass', bypassTags: ['light'], note: 'A guttering brand — skip one obstacle that hinges on seeing in the dark.' },
   { name: 'Grappling Hook', rarity: 'common', consumable: 'bypass', bypassTags: ['climb-aid'], note: 'Iron and rope — skip one climb or spanning obstacle.' },
   { name: 'Dust of Disappearing', rarity: 'uncommon', consumable: 'bypass', bypassTags: ['agility'], note: 'A pinch of grey powder — slip past one obstacle that needs nimble feet.' },
+  { name: 'Skeleton Key', rarity: 'uncommon', consumable: 'bypass', bypassTags: ['lock'], note: 'A blank iron key that reshapes itself in the lock. Opens one locked door, then snaps.' },
   { name: 'Elixir of Health', rarity: 'rare', consumable: 'cure', note: 'Ends Poisoned, Blinded, Frightened, or Paralyzed on one ally.' },
 
   // --- uncommon ---

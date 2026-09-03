@@ -5,7 +5,7 @@ import { srdFinders } from '../../src/data/srdFinders';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { rollTreasure, rollShop, awardItem, crafterDiscount } from '../../src/game/loot/generate';
-import { itemsForLevel } from '../../src/game/loot/magicItems';
+import { itemsForLevel, MAGIC_ITEMS } from '../../src/game/loot/magicItems';
 
 beforeAll(() => __setSrdFetch(srdFsFetch));
 afterAll(() => __setSrdFetch(null));
@@ -113,6 +113,14 @@ describe('awardItem', () => {
     const r = awardItem(p, torch);
     expect(r.equipped).toBe(false);
     expect(p.members[0].inventory.some((i) => i.name === 'Torch')).toBe(true);
+  });
+
+  test('Skeleton Key is a rollable bypass consumable tagged for locks', () => {
+    const key = MAGIC_ITEMS.find((i) => i.name === 'Skeleton Key')!;
+    expect(key.consumable).toBe('bypass');
+    expect(key.bypassTags).toContain('lock');
+    expect(key.utility).toBeFalsy(); // rollable, not quest-only
+    expect(itemsForLevel(8).some((i) => i.name === 'Skeleton Key')).toBe(true);
   });
 });
 

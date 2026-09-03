@@ -20,6 +20,18 @@ export type RoomKind =
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 
+/** A landmark room gated behind a Force/Pick check (docs/core-gameplay-design.md §9). */
+export interface RoomLock {
+  /** Force/Pick DC tier, act-scaled by the generator. */
+  tier: 'easy' | 'medium' | 'hard';
+  /** An Athletics attempt has been spent. */
+  forceTried?: boolean;
+  /** A Sleight of Hand attempt has been spent. */
+  pickTried?: boolean;
+  /** Unlocked — via a key, a passed check, or the Keeper's Passkey. */
+  opened?: boolean;
+}
+
 export interface RoomNode {
   id: string;
   kind: RoomKind;
@@ -34,6 +46,8 @@ export interface RoomNode {
   hoard?: boolean;
   /** Puzzle rooms only: which `PUZZLE_VARIANTS` id runs here. Stamped by the generator. */
   variant?: string;
+  /** Branch landmarks the generator gates behind a Force/Pick check (see §9). */
+  lock?: RoomLock;
 }
 
 export interface DungeonFloor {

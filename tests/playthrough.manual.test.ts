@@ -170,6 +170,13 @@ async function playFullRun(seed: string): Promise<void> {
       } else {
         await gsm.execute({ type: 'puzzleClaim' });
       }
+    } else if (snap.phase === 'gate') {
+      // Try the lock: key, then force, then pick, then give up and route around.
+      const acts = gsm.availableActions();
+      const key = acts.find((a) => a.type === 'gateUnlock' && a.method === 'key');
+      const force = acts.find((a) => a.type === 'gateUnlock' && a.method === 'force');
+      const pick = acts.find((a) => a.type === 'gateUnlock' && a.method === 'pick');
+      await gsm.execute(key ?? force ?? pick ?? { type: 'gateLeave' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

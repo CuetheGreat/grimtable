@@ -165,6 +165,8 @@ export function RunScreen() {
             <ForgeView />
           ) : snapshot.phase === 'puzzle' ? (
             <PuzzleRoomView />
+          ) : snapshot.phase === 'gate' ? (
+            <GateRoomView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1549,6 +1551,68 @@ function PuzzleRoomView() {
   );
 }
 
+function GateRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.gate) return null;
+  const g = snapshot.gate;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent(g.kind)}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name={`room-${g.kind}`} scrim="center" opacity={0.22} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(g.kind) }}>
+          <RoomGlyph kind={g.kind} size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            A locked {g.kind} — {g.tier} lock
+          </span>
+        </div>
+        {g.sealed && !g.hasKey && (
+          <p style={S.shopNote}>The lock is jammed for good — only a key opens it now.</p>
+        )}
+        {g.hasKey && (
+          <button
+            style={S.restChoice}
+            onClick={() => execute({ type: 'gateUnlock', method: 'key' })}
+          >
+            <span style={S.restChoiceName}>Use a Skeleton Key</span>
+            <span style={S.restChoiceDesc}>Opens it outright — the key is spent.</span>
+          </button>
+        )}
+        {!g.forceTried && (
+          <button
+            style={S.restChoice}
+            onClick={() => execute({ type: 'gateUnlock', method: 'force' })}
+          >
+            <span style={S.restChoiceName}>Force it — Athletics, DC {g.forceDc}</span>
+            <span style={S.restChoiceDesc}>One try. Miss and this method is spent.</span>
+          </button>
+        )}
+        {!g.pickTried && (
+          <button
+            style={S.restChoice}
+            onClick={() => execute({ type: 'gateUnlock', method: 'pick' })}
+          >
+            <span style={S.restChoiceName}>Pick it — Sleight of Hand, DC {g.pickDc}</span>
+            <span style={S.restChoiceDesc}>One try. Miss and this method is spent.</span>
+          </button>
+        )}
+        <button style={S.restLeave} onClick={() => execute({ type: 'gateLeave' })}>
+          Leave it
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const MAP_ROW = 26; // cell (22) + S.map gap (4)
 const MAP_INSET = { left: 30, right: 8, top: 8 }; // map pad(8) + floor gutter(18) + row gap(4)
 
@@ -1630,12 +1694,15 @@ function MapView() {
               const r = map.rooms[id];
               const here = id === snapshot.currentRoomId;
               const cleared = r.state === 'cleared';
+              const locked = !!r.lock && !r.lock.opened;
+              const sealed = locked && !!r.lock!.forceTried && !!r.lock!.pickTried;
               return (
                 <Tip
                   key={id}
-                  content={`${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : ''}`}
+                  content={`${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : locked ? (sealed ? ' — sealed' : ' — locked') : ''}`}
                   style={{
                     ...S.mapCell,
+                    position: 'relative',
                     color: here ? 'var(--brass-lit)' : cleared ? 'var(--ash)' : roomAccent(r.kind),
                     background: here ? 'rgba(224,180,92,0.12)' : 'var(--pitch)',
                     outline: here ? '1px solid var(--brass-lit)' : 'none',
@@ -1643,6 +1710,21 @@ function MapView() {
                   }}
                 >
                   <RoomGlyph kind={r.kind} size={16} weight={2.1} />
+                  {locked && (
+                    <span
+                      aria-hidden
+                      style={{
+                        position: 'absolute',
+                        top: -3,
+                        right: -2,
+                        fontSize: 8,
+                        lineHeight: 1,
+                        color: sealed ? 'var(--oxblood-lit)' : 'var(--bone-dim)',
+                      }}
+                    >
+                      🔒
+                    </span>
+                  )}
                 </Tip>
               );
             })}
@@ -1806,10 +1888,14 @@ function explorationActions(
       { action: { type: 'leaveRest' }, label: 'Move on' },
     ];
   }
-  return room.exits.map((id) => ({
-    action: { type: 'move', roomId: id } as GameAction,
-    label: `Go to ${rooms[id].kind} (floor ${rooms[id].floor})`,
-  }));
+  return room.exits.map((id) => {
+    const lk = rooms[id].lock;
+    const suffix = lk && !lk.opened ? (lk.forceTried && lk.pickTried ? ' — sealed' : ' — locked') : '';
+    return {
+      action: { type: 'move', roomId: id } as GameAction,
+      label: `Go to ${rooms[id].kind} (floor ${rooms[id].floor})${suffix}`,
+    };
+  });
 }
 
 function formatEvent(e: CombatEvent): string {

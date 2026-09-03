@@ -51,7 +51,13 @@ import {
   type BlessingView,
   type RunModifiers,
 } from '../rooms/blessings';
-import { resolveAssignedCheck, resolveSkillChallenge, type ChallengeResult } from '../rooms/skillCheck';
+import {
+  dcFor,
+  resolveAssignedCheck,
+  resolveSkillChallenge,
+  resolveSoloCheck,
+  type ChallengeResult,
+} from '../rooms/skillCheck';
 import {
   buildPuzzleObstacles,
   pickPuzzleVariant,
@@ -63,7 +69,7 @@ import {
   type PuzzleView,
 } from '../rooms/puzzles';
 import { Seed } from '../rng/seed';
-import type { DungeonMap, RoomNode } from '../dungeon/types';
+import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
@@ -112,6 +118,8 @@ export interface RunSnapshot {
   forge: ForgeView | null;
   /** The in-flight puzzle challenge (null unless `phase === 'puzzle'`). */
   puzzle: PuzzleView | null;
+  /** The locked door the party is standing at (null unless `phase === 'gate'`). */
+  gate: GateView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -124,6 +132,21 @@ export interface ShrineView {
   offeringHpCost: number;
   offeringGoldCost: number;
   canPayGold: boolean;
+}
+
+export interface GateView {
+  kind: RoomKind;
+  tier: 'easy' | 'medium' | 'hard';
+  forceTried: boolean;
+  pickTried: boolean;
+  /** Both attempts spent and still shut — only a Skeleton Key opens it now. */
+  sealed: boolean;
+  /** The party carries a Skeleton Key. */
+  hasKey: boolean;
+  forceDc: number;
+  pickDc: number;
+  /** The Keeper's Passkey is active (locks auto-open on entry — informational here). */
+  freeOpen: boolean;
 }
 
 export interface ForgeUpgradeCandidate {
@@ -203,6 +226,10 @@ export class GameStateManager {
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
   private pendingPuzzle: PendingPuzzle | null = null;
 
+  /** The locked room the party is standing at the door of (`phase === 'gate'`). The lock state
+   * itself lives on `map.rooms[id].lock` and serializes with the map. */
+  private pendingGateRoomId: string | null = null;
+
   /** Hybrid leveling: extra levels earned from banked XP, on top of the per-floor milestone. */
   private bonusLevels = 0;
   /** Raw encounter/event XP accumulated toward the next bonus level. */
@@ -243,6 +270,7 @@ export class GameStateManager {
         this.phase === 'puzzle' && this.pendingPuzzle
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
+      gate: this.phase === 'gate' ? this.gateView() : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -300,6 +328,29 @@ export class GameStateManager {
   private curseName(curseId: string): string {
     const godId = curseId.replace(/^curse:/, '') as GodId;
     return `Curse: ${godById(godId).name}'s Displeasure`;
+  }
+
+  /** True if any member is carrying a Skeleton Key. */
+  private partyHasKey(): boolean {
+    return this.party.members.some((m) => m.inventory.some((i) => i.name === 'Skeleton Key'));
+  }
+
+  private gateView(): GateView | null {
+    const room = this.pendingGateRoomId ? this.map.rooms[this.pendingGateRoomId] : null;
+    const lock = room?.lock;
+    if (!room || !lock) return null;
+    const L = this.partyLevel();
+    return {
+      kind: room.kind,
+      tier: lock.tier,
+      forceTried: !!lock.forceTried,
+      pickTried: !!lock.pickTried,
+      sealed: !!lock.forceTried && !!lock.pickTried && !lock.opened,
+      hasKey: this.partyHasKey(),
+      forceDc: dcFor(lock.tier, L),
+      pickDc: dcFor(lock.tier, L),
+      freeOpen: this.mods.freeLockOpen,
+    };
   }
 
   /** ✦ regex for an enhanceable "+1 …" / "+2 …" line. */
@@ -450,13 +501,21 @@ export class GameStateManager {
 
   availableActions(): GameAction[] {
     switch (this.phase) {
-      case 'exploration':
+      case 'exploration': {
+        const hasKey = this.partyHasKey();
         return [
-          ...this.currentRoom().exits.map((roomId) => ({ type: 'move' as const, roomId })),
+          ...this.currentRoom()
+            .exits.filter((id) => {
+              const lk = this.map.rooms[id].lock;
+              // A sealed door (both attempts spent, still shut) is only enterable with a key.
+              return !(lk && !lk.opened && lk.forceTried && lk.pickTried && !hasKey);
+            })
+            .map((roomId) => ({ type: 'move' as const, roomId })),
           ...this.heldConsumables()
             .filter((c) => c.kind !== 'bypass')
             .map((c) => ({ type: 'useConsumable' as const, itemName: c.name })),
         ];
+      }
       case 'combat': {
         const choices = this.combat?.choices() ?? [];
         return [
@@ -571,6 +630,16 @@ export class GameStateManager {
         acts.push({ type: 'leavePuzzle' as const });
         return acts;
       }
+      case 'gate': {
+        const g = this.gateView();
+        if (!g) return [{ type: 'gateLeave' as const }];
+        const acts: GameAction[] = [];
+        if (g.hasKey) acts.push({ type: 'gateUnlock', method: 'key' });
+        if (!g.forceTried) acts.push({ type: 'gateUnlock', method: 'force' });
+        if (!g.pickTried) acts.push({ type: 'gateUnlock', method: 'pick' });
+        acts.push({ type: 'gateLeave' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -635,6 +704,12 @@ export class GameStateManager {
         return this.leavePuzzle();
       case 'useConsumable':
         return this.doUseConsumable(action.itemName, action.pcName);
+      case 'gateUnlock':
+        return this.gateUnlock(action.method);
+      case 'gateLeave':
+        this.phase = 'exploration';
+        this.pendingGateRoomId = null;
+        return { ok: true, notes: ['You leave the door and move on.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -653,6 +728,19 @@ export class GameStateManager {
     const room = this.currentRoom();
     if (!room.exits.includes(roomId))
       return { ok: false, error: 'not an exit of the current room' };
+
+    // A locked landmark: stop at the door (nothing cleared / levelled yet) unless the Keeper's
+    // Passkey is active, in which case it just opens.
+    const target = this.map.rooms[roomId];
+    if (target.lock && !target.lock.opened) {
+      if (this.mods.freeLockOpen) {
+        target.lock.opened = true;
+      } else {
+        this.pendingGateRoomId = roomId;
+        this.phase = 'gate';
+        return { ok: true, notes: [`The way to the ${target.kind} is locked.`] };
+      }
+    }
 
     room.state = 'cleared';
     this.stats.roomsCleared += 1;
@@ -1322,6 +1410,60 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
+  /* -- Locked doors (docs/core-gameplay-design.md §9) -- */
+
+  private async gateUnlock(method: 'force' | 'pick' | 'key'): Promise<ActionResult> {
+    if (this.phase !== 'gate' || !this.pendingGateRoomId) {
+      return { ok: false, error: 'not at a locked door' };
+    }
+    const gid = this.pendingGateRoomId;
+    const lock = this.map.rooms[gid].lock;
+    if (!lock) return { ok: false, error: 'that door is not locked' };
+
+    let unlockNote = '';
+    if (method === 'key') {
+      if (!consumeFromParty(this.party, 'Skeleton Key')) {
+        return { ok: false, error: 'no Skeleton Key' };
+      }
+      lock.opened = true;
+      unlockNote = 'The Skeleton Key reshapes itself and turns; the door swings wide.';
+    } else {
+      const isForce = method === 'force';
+      if (isForce && lock.forceTried) return { ok: false, error: 'already forced' };
+      if (!isForce && lock.pickTried) return { ok: false, error: 'already picked' };
+      if (isForce) lock.forceTried = true;
+      else lock.pickTried = true;
+      const spec = isForce
+        ? ({ skill: 'Athletics', ability: 'str', tier: lock.tier } as const)
+        : ({ skill: 'Sleight of Hand', ability: 'dex', tier: lock.tier } as const);
+      const r = resolveSoloCheck(
+        this.party,
+        spec,
+        `${this.seed}:${gid}:${method}`,
+        this.partyLevel(),
+      );
+      if (r.success) {
+        lock.opened = true;
+        unlockNote = `${r.who} ${isForce ? 'shoulders the door open' : 'trips the last tumbler'}. (${r.roll.total} vs DC ${r.dc})`;
+      } else {
+        const sealed = !!lock.forceTried && !!lock.pickTried;
+        return {
+          ok: true,
+          notes: [
+            `${r.who} can't crack it. (${r.roll.total} vs DC ${r.dc})` +
+              (sealed ? ' — the mechanism jams for good. Sealed.' : ''),
+          ],
+        };
+      }
+    }
+
+    // Opened — enter the room via the normal content path.
+    this.phase = 'exploration';
+    this.pendingGateRoomId = null;
+    const res = await this.move(gid);
+    return { ...res, notes: [unlockNote, ...(res.notes ?? [])] };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -1483,7 +1625,8 @@ export class GameStateManager {
   /** True when the run can be saved (not mid-combat, not mid-god-trial, not mid-puzzle, not on a
    * terminal screen). `'shrine'` is re-derivable so it is safe; `'god'` resolves in one action,
    * like combat; `'puzzle'` is an interactive challenge held only in transient state — both are
-   * absent from the allowlist, so the pre-room autosave is their recovery point. */
+   * absent from the allowlist, so the pre-room autosave is their recovery point. `'gate'` is
+   * fully re-derivable (`pendingGateRoomId` + the serialized `map.rooms[*].lock`), so it saves. */
   canSave(): boolean {
     return (
       this.phase === 'exploration' ||
@@ -1491,7 +1634,8 @@ export class GameStateManager {
       this.phase === 'shop' ||
       this.phase === 'event' ||
       this.phase === 'shrine' ||
-      this.phase === 'forge'
+      this.phase === 'forge' ||
+      this.phase === 'gate'
     );
   }
 
@@ -1517,6 +1661,7 @@ export class GameStateManager {
         emberstone: this.emberstone,
         tempered: this.tempered,
         forgeOps: this.forgeOps,
+        pendingGateRoomId: this.pendingGateRoomId,
       },
     };
   }
@@ -1539,6 +1684,7 @@ export class GameStateManager {
     gsm.emberstone = save.run.emberstone ?? 0;
     gsm.tempered = save.run.tempered ?? false;
     gsm.forgeOps = save.run.forgeOps ?? 0;
+    gsm.pendingGateRoomId = save.run.pendingGateRoomId ?? null;
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -1568,6 +1714,7 @@ export interface RunSave {
     emberstone?: number;
     tempered?: boolean;
     forgeOps?: number;
+    pendingGateRoomId?: string | null;
   };
 }
 

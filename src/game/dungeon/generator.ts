@@ -360,6 +360,41 @@ class Builder {
         ).id;
       }
     }
+
+    // (e) lock one branch landmark per act-third (docs/core-gameplay-design.md §9). Only a room
+    // on a ≥2-room floor that keeps an unlocked, non-terminal sibling as the bypass — so the run
+    // can always route around it. Sets `lock` only (no kind/exit change); `this.rng.choice`
+    // shifts the stream like (c2)–(c4). Skipped on the short vertical-slice config.
+    const lockable = (r: RoomNode): boolean =>
+      N >= 8 &&
+      (r.kind === 'forge' ||
+        r.kind === 'god' ||
+        (r.kind === 'treasure' && !!r.hoard) ||
+        (r.kind === 'puzzle' && r.variant === 'vault'));
+    const TIER_BY_ACT = ['easy', 'medium', 'hard'] as const;
+    for (const [lo, hi] of thirds) {
+      if (lo > hi) continue;
+      const cands: RoomNode[] = [];
+      for (let f = lo; f <= hi; f++) {
+        const rooms = roomsOnFloor(f);
+        if (rooms.length < 2) continue;
+        for (const r of rooms) {
+          if (
+            lockable(r) &&
+            !r.lock &&
+            rooms.some(
+              (s) => s.id !== r.id && !s.lock && s.kind !== 'entrance' && s.kind !== 'boss',
+            )
+          ) {
+            cands.push(r);
+          }
+        }
+      }
+      if (cands.length > 0) {
+        const pick = this.rng.choice(cands);
+        pick.lock = { tier: TIER_BY_ACT[actOf(pick.floor, N) - 1] };
+      }
+    }
   }
 }
 

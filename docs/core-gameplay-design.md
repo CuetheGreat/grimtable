@@ -2,8 +2,9 @@
 
 Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
 (God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, **Phase D
-(Puzzle Rooms, §6)**, and **Phase E1 (magic-item expansion, §8)** have landed; navigation
-polish (§9) is the deferred **Phase E2**. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+(Puzzle Rooms, §6)**, **Phase E1 (magic-item expansion, §8)**, and **Phase E2 (locked doors +
+map telegraph, §9)** have landed. Foresight/fog-of-war, elite-toll edges, and one-way shortcuts
+(§9.2) remain deferred. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -425,6 +426,16 @@ single room type is the answer to everything.
 `DungeonMap` is a layered graph; `RoomNode.exits` point forward; `state` is
 `locked → available → active → cleared`; `unlockExits` opens neighbors on entry. The UI has a
 descent map. **Movement is forward‑only and every step is a commit.**
+
+> **Shipped in Phase E2:** `RoomNode.lock?: { tier; forceTried?; pickTried?; opened? }`
+> (per‑node, not per‑edge — no `exits` change, no save migration). The generator's `(e)` pass
+> gates one branch landmark per act‑third (forge / god / hoard‑treasure / Sealed Vault) on a
+> ≥2‑room floor that keeps an unlocked bypass sibling. A new `'gate'` phase: **one** Force
+> (Athletics) + **one** Pick (Sleight of Hand) attempt; miss both and the room seals for the
+> run unless the party carries a **Skeleton Key** (a rollable bypass consumable). The
+> `Insight of the Threshold` Keeper blessing now also flags `mods.freeLockOpen`, opening any
+> lock on entry. `MapView` shows a 🔒 badge (red when sealed); move labels read "— locked" /
+> "— sealed". Foresight/fog, elite‑toll, and one‑way shortcuts below are still deferred.
 
 ### 9.2 Additions
 

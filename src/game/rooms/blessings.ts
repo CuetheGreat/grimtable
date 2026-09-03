@@ -28,6 +28,8 @@ export interface RunModifiers {
   freeRerollPerCombat: number;
   bonusMaxHpPerLevel: number;
   shortRestClearsExhaustion: boolean;
+  /** The Keeper's Passkey: locked doors open on entry with no check. */
+  freeLockOpen: boolean;
 }
 
 export const defaultRunModifiers = (): RunModifiers => ({
@@ -39,6 +41,7 @@ export const defaultRunModifiers = (): RunModifiers => ({
   freeRerollPerCombat: 0,
   bonusMaxHpPerLevel: 0,
   shortRestClearsExhaustion: false,
+  freeLockOpen: false,
 });
 
 export type BlessingRarity = 'lesser' | 'greater';
@@ -160,7 +163,7 @@ const LIST: Blessing[] = [
   traitBlessing('storm-reflex', 'stormcaller', 'Tempest Reflexes', 'lesser', 'Advantage on Dexterity saving throws, party-wide.', { saveAdvantageAbilities: ['dex'] }),
 
   // The Keeper of Doors
-  modBlessing('keeper-threshold', 'keeper-of-doors', 'Insight of the Threshold', 'lesser', 'Future god trials roll at −2 DC.', (m) => { m.checkDcDelta = -2; }),
+  modBlessing('keeper-threshold', 'keeper-of-doors', 'Insight of the Threshold', 'lesser', 'Future god trials roll at −2 DC, and locked doors open at your touch.', (m) => { m.checkDcDelta = -2; m.freeLockOpen = true; }),
   traitBlessing('keeper-lore', 'keeper-of-doors', 'Borrowed Lore', 'lesser', '+1 to all ability checks, party-wide.', { abilityCheckBonus: 1 }),
   traitBlessing('keeper-wards', 'keeper-of-doors', 'Unseen Wards', 'greater', '+1 AC and +1 to all saving throws, party-wide.', { acBonus: 1, savingThrowBonus: 1 }),
 ];
