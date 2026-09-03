@@ -20,10 +20,11 @@ const IDS: PuzzleVariantId[] = [
   'collapsing-span',
   'riddle',
   'vault',
+  'hall-of-darkness',
 ];
 
 describe('PUZZLE_VARIANTS catalog', () => {
-  test('has exactly the seven expected variants', () => {
+  test('has exactly the expected variants', () => {
     expect(PUZZLE_VARIANTS.map((v) => v.id).sort()).toEqual([...IDS].sort());
   });
 
@@ -103,5 +104,26 @@ describe('RIDDLES', () => {
 
   test('pickRiddle is deterministic per seed', () => {
     expect(pickRiddle('r1').prompt).toBe(pickRiddle('r1').prompt);
+  });
+});
+
+describe('hall-of-darkness variant', () => {
+  test('carries the light-bypass on obstacle 0 and a nonsenseWithoutTrait list', () => {
+    const v = puzzleById('hall-of-darkness');
+    expect(v.nonsenseWithoutTrait).toContain('Darkvision');
+    const obs = buildPuzzleObstacles(v, 2, 0);
+    expect(obs[0].bypassTags).toContain('light');
+    expect(obs.every((o) => o.tags?.includes('perception'))).toBe(true);
+  });
+
+  test('act 1 never rolls it; acts 2-3 can', () => {
+    const a1 = new Set<string>();
+    const later = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      a1.add(pickPuzzleVariant(`hd-a1-${i}`, 1).id);
+      later.add(pickPuzzleVariant(`hd-a3-${i}`, 3).id);
+    }
+    expect(a1.has('hall-of-darkness')).toBe(false);
+    expect(later.has('hall-of-darkness')).toBe(true);
   });
 });

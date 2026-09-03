@@ -131,6 +131,12 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M16 6a10 10 0 0 1 0 20M11 12l-3 4 3 4" />
     </>
   ),
+  collapsingCavern: (
+    <>
+      <path d="M4 22 10 8l5 8 4-6 8 12z" />
+      <path d="M13 22l3-4 3 4" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -188,6 +194,7 @@ export function roomAccent(kind: RoomKind): string {
       return 'var(--accent-blue)';
     case 'gauntlet':
     case 'arenaEchoes':
+    case 'collapsingCavern':
       return 'var(--oxblood)';
     case 'trappedCorridor':
       return 'var(--brass-lit)';

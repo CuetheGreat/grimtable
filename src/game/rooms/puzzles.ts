@@ -36,7 +36,8 @@ export type PuzzleVariantId =
   | 'cursed-tome'
   | 'collapsing-span'
   | 'riddle'
-  | 'vault';
+  | 'vault'
+  | 'hall-of-darkness';
 
 /** A per-obstacle rider applied to the *assigned* PC when they fail. */
 export type PuzzleRider = 'damage8' | 'frightened';
@@ -58,6 +59,9 @@ export interface PuzzleVariant {
   penaltyIfNotClass?: boolean;
   /** PCs whose trait name matches (exact or prefix) one of these attempt with advantage. */
   advantageTrait?: string[];
+  /** A PC with NONE of these traits attempts every obstacle at disadvantage (Hall of Darkness:
+   * no Darkvision → you're groping in the black). */
+  nonsenseWithoutTrait?: string[];
   /** A held item that turns the set-piece from "keyless" (every DC +VAULT_NO_KEY_DC_DELTA) to
    * normal, and is consumed on a full success. */
   requires?: { item: string };
@@ -167,6 +171,22 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     ],
     size: 'setpiece',
     requires: { item: 'Vault Key' },
+  },
+  {
+    id: 'hall-of-darkness',
+    title: 'The Hall of Darkness',
+    blurb:
+      'The torchlight dies at the threshold. Beyond is a black so complete it swallows sound. ' +
+      'Anyone without darksight is groping blind.',
+    weight: (a) => [0, 0, 4, 4][a],
+    obstacles: [
+      { skill: 'Perception', tags: ['perception'], bypassTags: ['light'] },
+      { skill: 'Investigation', tags: ['perception'] },
+      { skill: 'Survival', tags: ['survival', 'perception'] },
+      { ability: 'wis', tags: ['perception'] },
+    ],
+    size: 'standard',
+    nonsenseWithoutTrait: ['Darkvision', 'Superior Darkvision', 'Keen Senses'],
   },
 ];
 

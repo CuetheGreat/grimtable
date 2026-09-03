@@ -185,6 +185,8 @@ export function RunScreen() {
             <TrappedView />
           ) : snapshot.phase === 'arena' ? (
             <ArenaView />
+          ) : snapshot.phase === 'collapsing' ? (
+            <CollapseView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1810,6 +1812,27 @@ function ArenaView() {
         </button>
       ))}
       <button style={S.restLeave} onClick={() => execute({ type: 'leaveArena' })}>Turn away</button>
+    </>
+  ));
+}
+
+function CollapseView() {
+  const { snapshot, execute, actionsNow } = useGame();
+  if (!snapshot || !snapshot.collapse) return null;
+  const c = snapshot.collapse;
+  const assigns = actionsNow().filter(
+    (a): a is Extract<GameAction, { type: 'collapseAssign' }> => a.type === 'collapseAssign',
+  );
+  return metaFrame('collapsingCavern', 'The Collapsing Cavern', (
+    <>
+      <p style={S.shopNote}>
+        {c.successes}/{c.needed} stretches held · {c.roundsLeft} round{c.roundsLeft === 1 ? '' : 's'} before it buries you.
+      </p>
+      {assigns.map((a, i) => (
+        <button key={i} style={S.restChoice} onClick={() => execute(a)}>
+          <span style={S.restChoiceName}>Send {a.pcName} to brace the next stretch</span>
+        </button>
+      ))}
     </>
   ));
 }

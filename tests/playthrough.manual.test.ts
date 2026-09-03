@@ -206,6 +206,10 @@ async function playFullRun(seed: string): Promise<void> {
     } else if (snap.phase === 'arena') {
       const champ = gsm.availableActions().find((a) => a.type === 'arenaChoose');
       await gsm.execute(champ ?? { type: 'leaveArena' });
+    } else if (snap.phase === 'collapsing') {
+      const a = gsm.availableActions().find((x) => x.type === 'collapseAssign');
+      if (!a) break;
+      await gsm.execute(a);
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

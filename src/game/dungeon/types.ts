@@ -25,7 +25,8 @@ export type RoomKind =
   | 'mercCamp'
   | 'gauntlet'
   | 'trappedCorridor'
-  | 'arenaEchoes';
+  | 'arenaEchoes'
+  | 'collapsingCavern';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 

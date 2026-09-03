@@ -59,6 +59,7 @@ import {
   resolveSkillChallenge,
   resolveSoloCheck,
   type ChallengeResult,
+  type Obstacle,
 } from '../rooms/skillCheck';
 import {
   buildPuzzleObstacles,
@@ -143,6 +144,8 @@ export interface RunSnapshot {
   gauntlet: { wave: number; totalWaves: number } | null;
   /** Living PC names to pick a shade of (null unless `phase === 'arena'`). */
   arena: { pcNames: string[] } | null;
+  /** The Collapsing Cavern's live tally (null unless `phase === 'collapsing'`). */
+  collapse: { successes: number; needed: number; roundsLeft: number } | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -342,6 +345,14 @@ export class GameStateManager {
   private gauntletActive = false;
   private trappedTreasurePending = false;
   private arenaPc: string | null = null;
+  /** Collapsing Cavern: a timed X-successes-in-Y-rounds challenge. Transient. */
+  private pendingCollapse: {
+    obstacles: Obstacle[];
+    cursor: number;
+    successes: number;
+    needed: number;
+    roundsLeft: number;
+  } | null = null;
 
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
@@ -422,6 +433,14 @@ export class GameStateManager {
       arena:
         this.phase === 'arena'
           ? { pcNames: this.party.members.filter((m) => m.hp > 0 && !m.isDead()).map((m) => m.name) }
+          : null,
+      collapse:
+        this.phase === 'collapsing' && this.pendingCollapse
+          ? {
+              successes: this.pendingCollapse.successes,
+              needed: this.pendingCollapse.needed,
+              roundsLeft: this.pendingCollapse.roundsLeft,
+            }
           : null,
       favor: this.favor,
       blessings: this.blessingIds
@@ -915,6 +934,10 @@ export class GameStateManager {
         acts.push({ type: 'leaveArena' });
         return acts;
       }
+      case 'collapsing':
+        return this.party.members
+          .filter((m) => m.hp > 0 && !m.isDead())
+          .map((m) => ({ type: 'collapseAssign' as const, pcName: m.name }));
       default:
         return [];
     }
@@ -1035,6 +1058,8 @@ export class GameStateManager {
       case 'leaveArena':
         this.phase = 'exploration';
         return { ok: true, notes: ['You turn from the glass ring.'] };
+      case 'collapseAssign':
+        return this.collapseAssign(action.pcName);
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -1259,6 +1284,29 @@ export class GameStateManager {
       next.hydrated = true;
       this.phase = 'arena';
       notes.push('A ring of black glass. Choose a champion and face their own shade.');
+    } else if (next.kind === 'collapsingCavern') {
+      next.hydrated = true;
+      const tier = (['easy', 'medium', 'hard'] as const)[
+        actOf(next.floor, this.map.floors.length) - 1
+      ];
+      const specs: Array<Pick<Obstacle, 'ability' | 'skill'>> = [
+        { skill: 'Athletics' },
+        { skill: 'Acrobatics' },
+        { skill: 'Survival' },
+        { ability: 'con' },
+      ];
+      this.pendingCollapse = {
+        obstacles: Array.from({ length: 6 }, (_, i) => ({
+          ...specs[i % specs.length],
+          tier,
+        })),
+        cursor: 0,
+        successes: 0,
+        needed: 4,
+        roundsLeft: 5,
+      };
+      this.phase = 'collapsing';
+      notes.push('The roof is coming down. Brace and clear a path — fast — or be buried and dropped.');
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
@@ -1591,6 +1639,12 @@ export class GameStateManager {
         variant.advantageTrait!.some((n) => t.name === n || t.name.startsWith(n)),
       );
       if (hit) return 'perfect';
+    }
+    if (variant.nonsenseWithoutTrait) {
+      const canSee = pc.traits.some((t) =>
+        variant.nonsenseWithoutTrait!.some((n) => t.name === n || t.name.startsWith(n)),
+      );
+      if (!canSee) return 'nonsense'; // groping in the black
     }
     return undefined;
   }
@@ -2145,6 +2199,84 @@ export class GameStateManager {
     };
     const settled = await this.startCombat(enc);
     return settled ?? { ok: true, notes: [`${pc.name} steps into the ring against their own shade.`] };
+  }
+
+  private async collapseAssign(pcName: string): Promise<ActionResult> {
+    const c = this.pendingCollapse;
+    if (this.phase !== 'collapsing' || !c) return { ok: false, error: 'not in a collapse' };
+    const ob = c.obstacles[c.cursor % c.obstacles.length];
+    const step = resolveAssignedCheck(
+      this.party,
+      { ability: ob.ability, skill: ob.skill, tier: ob.tier },
+      pcName,
+      `${this.seed}:${this.currentRoomId}:collapse:${c.cursor}`,
+      this.partyLevel(),
+    );
+    c.cursor += 1;
+    c.roundsLeft -= 1;
+    const notes = [
+      `${step.who} — ${step.skill ?? step.ability} ${step.roll.total} vs DC ${step.dc}: ${step.success ? 'a stretch of roof holds' : 'more comes down'}.`,
+    ];
+    if (step.success) c.successes += 1;
+
+    if (c.successes >= c.needed) {
+      this.pendingCollapse = null;
+      const item = rollOneItem(
+        `${this.seed}:${this.currentRoomId}:collapse:prize`,
+        this.avgLevel(),
+        { rarityStep: 1 },
+      );
+      const { recipient } = awardItem(this.party, item);
+      this.currentRoom().state = 'cleared';
+      this.phase = 'exploration';
+      notes.push(`You claw through into open air. ${item.name} (${item.rarity}) → ${recipient}.`);
+      return { ok: true, notes };
+    }
+
+    if (c.roundsLeft <= 0) {
+      this.pendingCollapse = null;
+      for (const m of this.party.members) {
+        if (m.hp <= 0 || m.isDead()) continue;
+        m.hp = Math.max(1, m.hp - Math.ceil(m.maxHP * 0.12));
+      }
+      notes.push('The roof gives. You are half-buried, then the floor goes too —');
+      notes.push(...(await this.dropToNextFloor()));
+      return { ok: true, notes };
+    }
+
+    return { ok: true, notes };
+  }
+
+  /** One-way drop: shove the party down to a random room on the next floor, skipping the rest of
+   * this floor's content. */
+  private async dropToNextFloor(): Promise<string[]> {
+    const notes: string[] = [];
+    const nextFloor = this.floor + 1;
+    const nextIds = (this.map.floors[nextFloor - 1]?.roomIds ?? []).filter(
+      (id) => this.map.rooms[id].kind !== 'boss',
+    );
+    const landId = nextIds.length
+      ? new Seed(`${this.seed}:${this.currentRoomId}:drop`).choice(nextIds)
+      : this.map.bossId;
+    // Everything on this floor is now behind you.
+    for (const id of this.map.floors[this.floor - 1]?.roomIds ?? []) {
+      if (this.map.rooms[id].state !== 'cleared') this.map.rooms[id].state = 'cleared';
+    }
+    this.currentRoom().state = 'cleared';
+    this.currentRoomId = landId;
+    this.map.rooms[landId].state = 'active';
+    this.unlockExits(this.map.rooms[landId]);
+    if (nextFloor > this.floor) {
+      this.floor = nextFloor;
+      this.stats.floorsCleared = nextFloor - 1;
+      this.shortRestsUsed = 0;
+      await this.levelPartyTo(Math.min(20, nextFloor + this.bonusLevels));
+    }
+    this.phase = 'exploration';
+    notes.push(
+      `— and you land, battered, in a ${this.map.rooms[landId].kind} on floor ${this.floor}.`,
+    );
+    return notes;
   }
 
   private buy(index: number): ActionResult {

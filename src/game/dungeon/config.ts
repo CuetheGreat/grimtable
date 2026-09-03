@@ -83,6 +83,7 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['gauntlet', 3],
     ['trappedCorridor', 3],
     ['arenaEchoes', 2],
+    ['collapsingCavern', 3],
   ];
 }
 
