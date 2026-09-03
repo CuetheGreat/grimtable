@@ -1,0 +1,104 @@
+/**
+ * The balance regression guard: 24 full 15-floor runs under the naive auto-player policy, with
+ * every system live (Blessings, the Forge, Puzzles, per-node locks, the §12 catalog). Prints an
+ * aggregate table and asserts the win rate + progression + currency income stay in the bands the
+ * `TUNING` knobs were fitted against. Re-run this after any change to `src/game/config/tuning.ts`.
+ *
+ *   npx vitest run tests/playthrough.sim.test.ts
+ */
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { installSrdShims, removeSrdShims, playFullRun, type RunResult } from './helpers/simRun';
+
+beforeAll(installSrdShims);
+afterAll(removeSrdShims);
+
+const SEEDS = Array.from({ length: 24 }, (_, i) => `sim-${String(i).padStart(2, '0')}`);
+
+function median(xs: number[]): number {
+  if (xs.length === 0) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+
+/* eslint-disable no-console */
+
+describe('balance sim — 24-seed aggregate', () => {
+  test(
+    'naive play wins ~65% with sane progression and currency income',
+    async () => {
+      const results: RunResult[] = [];
+      for (const seed of SEEDS) results.push(await playFullRun(seed));
+
+      const wins = results.filter((r) => r.outcome === 'victory');
+      const losses = results.filter((r) => r.outcome === 'game_over');
+      const winRate = wins.length / results.length;
+
+      const tpkFloors: Record<number, number> = {};
+      for (const r of losses) tpkFloors[r.floor] = (tpkFloors[r.floor] ?? 0) + 1;
+
+      console.log(`\n=== BALANCE SIM  (${results.length} seeds) ===`);
+      console.log(
+        `win rate      ${(winRate * 100).toFixed(0)}%   (${wins.length}W / ${losses.length}L)`,
+      );
+      console.log(
+        `TPK floors    ${
+          Object.entries(tpkFloors)
+            .sort((a, b) => Number(a[0]) - Number(b[0]))
+            .map(([f, n]) => `f${f}×${n}`)
+            .join('  ') || '(none)'
+        }`,
+      );
+      console.log(
+        `level @ win   median ${median(wins.map((r) => r.maxLevel))}   ` +
+          `range ${Math.min(...wins.map((r) => r.maxLevel))}-${Math.max(...wins.map((r) => r.maxLevel))}`,
+      );
+      console.log(
+        `fullHP survivors @ win   median ${median(wins.map((r) => r.fullHpSurvivors))} / 4   ` +
+          `mean ${mean(wins.map((r) => r.fullHpSurvivors)).toFixed(1)}`,
+      );
+      console.log(
+        `fights/run    mean ${mean(results.map((r) => r.fights)).toFixed(1)}   ` +
+          `rooms/run mean ${mean(results.map((r) => r.roomsCleared)).toFixed(1)}`,
+      );
+      console.log(
+        `blessings     mean ${mean(results.map((r) => r.blessings)).toFixed(1)}   ` +
+          `favor left mean ${mean(results.map((r) => r.favor)).toFixed(1)}`,
+      );
+      console.log(`emberstone    mean ${mean(results.map((r) => r.emberstone)).toFixed(1)}`);
+      console.log(
+        `xp (scaled)   mean ${Math.round(mean(results.map((r) => r.xpEarned)))}   ` +
+          `median ${median(results.map((r) => r.xpEarned))}`,
+      );
+      console.table(
+        results.map((r) => ({
+          seed: r.seed,
+          out: r.outcome === 'victory' ? 'WIN' : 'tpk',
+          floor: r.floor,
+          lvl: r.maxLevel,
+          fights: r.fights,
+          alive: `${r.fullHpSurvivors}/${r.survivors}`,
+          bless: r.blessings,
+          ember: r.emberstone,
+        })),
+      );
+
+      // --- Balance bands (see docs/core-gameplay-design.md §10-11) ---------------------------
+      // Naive play should win ~65%: enough headroom for a thinking player, TPK still real.
+      expect(winRate).toBeGreaterThanOrEqual(0.55);
+      expect(winRate).toBeLessThanOrEqual(0.78);
+      // No run should wipe in the first act — a floor-1..3 TPK means the opening is mistuned.
+      expect(losses.every((r) => r.floor >= 4)).toBe(true);
+      // The party still meaningfully levels, but doesn't cap absurdly early.
+      expect(median(wins.map((r) => r.maxLevel))).toBeGreaterThanOrEqual(15);
+      expect(median(wins.map((r) => r.maxLevel))).toBeLessThanOrEqual(20);
+      // Currency income under *naive* play (a real player banks more): the design §10 targets
+      // (~6 Blessings, Emberstone for a +3 and a +2 line) assume deliberate spending. These
+      // floors just catch a knob change that zeroes out a faucet.
+      expect(mean(results.map((r) => r.blessings))).toBeGreaterThanOrEqual(1);
+      expect(mean(results.map((r) => r.emberstone))).toBeGreaterThanOrEqual(2);
+    },
+    120_000,
+  );
+});

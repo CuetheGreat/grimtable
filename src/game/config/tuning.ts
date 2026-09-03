@@ -3,14 +3,26 @@
  * combat and dungeon code. Every value here is a deliberate deviation from raw 5e/DMG math to
  * make an auto-resolvable roguelike winnable-but-real.
  *
+ * These numbers were fitted against `tests/playthrough.sim.test.ts` — 24 full 15-floor runs
+ * under a naive auto-player (walks to the boss, fights everything, rests only when badly hurt).
+ * At the values below that harness reports: win rate ~67%, party level 16-19 at the boss,
+ * TPKs spread across floors 7-15, ~3/4 PCs still standing in a typical win. Re-run that test
+ * after touching anything here.
+ *
  * @module game/config/tuning
  */
 
 import type { Tier } from '../rooms/skillCheck';
 
 export const TUNING = {
-  /** Rolled monster damage is multiplied by this before it lands. <1 takes the edge off. */
-  MONSTER_DAMAGE_SCALE: 0.8,
+  /**
+   * Rolled monster damage is multiplied by this before it lands (after crit/bonus dice, before
+   * Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never spends a turn
+   * disengaging or kiting, so raw 5e monster damage over-punishes it. 0.9 (was 0.8): once the
+   * XP-bank wiring was fixed the party stopped over-levelling into deadly bands and 0.8 left the
+   * sim at a ~92% naive win rate; 0.9 brings it back to ~67%.
+   */
+  MONSTER_DAMAGE_SCALE: 0.9,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
@@ -20,11 +32,16 @@ export const TUNING = {
 
   /**
    * Hybrid leveling. A milestone level is granted on every floor advance (party level >= floor);
-   * on top of that, raw encounter/event XP is *banked* and each time it crosses `bonusLevelCost`
-   * the party gains an extra level (capped at 20). `bonusLevelCost(level) =
-   * round(BASE * (1 + level * SLOPE))`. A greedy clear nets ~4-6 bonus levels over 15 floors; a
-   * skip-heavy run nets ~1-2. Deliberately NOT 5e's `xpThresholdForLevel` (L20 = 355k — far too
-   * steep once compressed into one run).
+   * on top of that, *display-scaled* encounter XP (`rawXp * XP_DISPLAY_SCALE`) plus flat
+   * `EVENT_XP_ON_SUCCESS` from solved rooms is *banked*, and each time it crosses
+   * `bonusLevelCost` the party gains an extra level (capped at 20). `bonusLevelCost(level) =
+   * round(BASE * (1 + level * SLOPE))`. A greedy clear nets ~4-6 bonus levels over 15 floors
+   * (sim: level 16-19 at the boss); a skip-heavy run nets ~1-2. Deliberately NOT 5e's
+   * `xpThresholdForLevel` (L20 = 355k — far too steep once compressed into one run).
+   *
+   * NOTE: combat banks the *scaled* XP, matching these constants — banking the raw DMG sum
+   * (~6.7x larger) made one deadly fight worth 1-3 bonus levels and the party hit L20 by floor
+   * ~10, which in turn shoved every mid/late room into deadly. See `settleCombatIfOver`.
    */
   BONUS_LEVEL_XP_BASE: 220,
   BONUS_LEVEL_XP_SLOPE: 0.55,
@@ -81,6 +98,29 @@ export const TUNING = {
    * pays `BASE + pulls * STEP` % of max HP (floored at 1) for one item rolled `RARITY_STEP`
    * tiers above parity. */
   BLOOD_ALTAR: { BASE_HP_PCT: 15, STEP_HP_PCT: 5, RARITY_STEP: 1 },
+
+  /** Assorted §12 room payouts/penalties that were previously inline literals. Grouped here so a
+   * tuning pass can see them; the event-table content percentages (`damagePct` etc.) stay
+   * inline as authored content. */
+  ROOMS: {
+    /** Shrine "Mend": heal this fraction of each PC's max HP, party-wide (also lifts one curse). */
+    SHRINE_MEND_HP_FRACTION: 0.25,
+    /** Stash: gold banked at the Stash is returned at the boss times this (interest). */
+    STASH_PAYOUT_MULT: 1.05,
+    /** A hired ally takes this fraction of the party's gold when its contract lapses. */
+    ALLY_DEPARTURE_GOLD_CUT: 0.1,
+    /** Trophy Hall: buff scales one tier per this many lifetime kills, capped at `TROPHY_MAX_TIER`. */
+    TROPHY_KILLS_PER_TIER: 12,
+    TROPHY_MAX_TIER: 3,
+    /** Collapsing Cavern: successes needed before `COLLAPSE_ROUNDS` assignments run out. */
+    COLLAPSE_SUCCESSES: 4,
+    COLLAPSE_ROUNDS: 5,
+    /** Collapsing Cavern timeout: every living PC loses this fraction of max HP (min 1, non-lethal)
+     * and the party is dropped a floor. */
+    COLLAPSE_TIMEOUT_HP_FRACTION: 0.12,
+    /** Collapsing Cavern prize: item rolled this many rarity steps above parity. */
+    COLLAPSE_PRIZE_RARITY_STEP: 1,
+  },
 
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,

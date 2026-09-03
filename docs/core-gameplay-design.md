@@ -6,8 +6,8 @@ Status: **design proposal** (partly built — Phase A, the run-structure rework,
 map telegraph, §9)**, and **Phase F clusters 1–8 (the whole of §12 — chance/hazard/risk events,
 the Blood Altar, Quiet Room, Stash, a Relics tier, temp party combatants, the Gauntlet, Trapped
 Corridor, Arena of Echoes, Hall of Darkness, Collapsing Cavern, and the Cartographer + minimal
-foresight)** have landed. Elite-toll edges and one-way *shortcuts* (§9.2) remain deferred;
-what's left is **Phase Z** (the tuning pass). See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+foresight)** and **Phase Z (the balance/tuning pass, §11)** have landed. Elite-toll edges and
+one-way *shortcuts* (§9.2) remain deferred; the core-gameplay layer is otherwise complete.
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -556,6 +556,25 @@ Each phase is independently shippable, green tests, no half‑wired room kinds.
 ### Phase Z — tuning pass (runs after every phase, final sweep here)
 - Run the existing balance sim with Blessings + Forge creep + specials enabled; adjust
   `DIFFICULTY_RAMP` / `MONSTER_DAMAGE_SCALE` / the new knobs; document deviations in `TUNING`.
+
+> **Shipped in Phase Z.** Built `tests/helpers/simRun.ts` (returns a `RunResult`) +
+> `tests/playthrough.sim.test.ts` — 24 full runs under the naive auto-player, aggregating win
+> rate / level-at-boss / TPK-floor spread / currency income, asserting a `[0.55, 0.78]` win
+> band. Fixes/changes:
+> - **`settleCombatIfOver` banked the raw DMG XP sum, not the `XP_DISPLAY_SCALE`d value** — a
+>   wiring slip that made one deadly fight worth 1-3 bonus levels, so the party hit L20 by
+>   floor ~10 and every mid/late room ramped to deadly. Now banks the scaled value; a run
+>   reaches the boss at level 16-19.
+> - `MONSTER_DAMAGE_SCALE` **0.8 → 0.9**: with the leveling fixed, 0.8 left naive play winning
+>   ~92%; 0.9 lands it at ~67%, with TPKs spread across floors 7-15 instead of piled at 15.
+> - `DIFFICULTY_RAMP` / `ENCOUNTER_BUDGET_SCALE` left as-is — the two changes above were
+>   sufficient and touching the ramp risked generator-fixture drift for no gain.
+> - Extracted the inline §12 room literals (Shrine-Mend %, Stash interest, ally gold cut,
+>   Trophy kills-per-tier, Collapsing-Cavern successes/rounds/timeout %/prize step) into
+>   `TUNING.ROOMS`. Event-table content percentages (`damagePct` etc.) stay inline as authored
+>   content. The `§10` Favor/Emberstone income targets (~9 Favor kept 6, ~10-14 Emberstone)
+>   describe *deliberate* play; the naive sim banks far less (~1.4 Blessings, ~3 Emberstone),
+>   so the sim only floor-checks those faucets rather than fitting to them.
 
 ---
 

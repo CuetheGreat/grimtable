@@ -286,7 +286,9 @@ async function loadAllyBlock(slug: string): Promise<SrdStatBlock> {
   return (await loadStatBlock(slug)) ?? fallbackAllyBlock(slug[0].toUpperCase() + slug.slice(1));
 }
 
-/** Raw XP the bank must reach for the next bonus level at the party's current level. */
+/** Banked (display-scaled) XP the bank must reach for the next bonus level at the party's
+ * current level. Combat feeds this `round(rawXp * XP_DISPLAY_SCALE)`; events feed flat
+ * `EVENT_XP_ON_SUCCESS`. */
 export function bonusLevelCost(level: number): number {
   return Math.round(TUNING.BONUS_LEVEL_XP_BASE * (1 + level * TUNING.BONUS_LEVEL_XP_SLOPE));
 }
@@ -1133,7 +1135,7 @@ export class GameStateManager {
         this.pendingAlly.floorsLeft -= 1;
         if (this.pendingAlly.floorsLeft <= 0) {
           notes.push(`${this.pendingAlly.label} takes a cut of the gold and parts ways.`);
-          this.party.spendGold(Math.round(this.party.gold * 0.1));
+          this.party.spendGold(Math.round(this.party.gold * TUNING.ROOMS.ALLY_DEPARTURE_GOLD_CUT));
           this.pendingAlly = null;
         }
       }
@@ -1324,8 +1326,8 @@ export class GameStateManager {
         })),
         cursor: 0,
         successes: 0,
-        needed: 4,
-        roundsLeft: 5,
+        needed: TUNING.ROOMS.COLLAPSE_SUCCESSES,
+        roundsLeft: TUNING.ROOMS.COLLAPSE_ROUNDS,
       };
       this.phase = 'collapsing';
       notes.push('The roof is coming down. Brace and clear a path — fast — or be buried and dropped.');
@@ -1374,7 +1376,10 @@ export class GameStateManager {
         notes.push('The dead mark one of you — the next to fall this run will not stay down.');
       } else {
         // trophyBuff — scaled off lifetime kills.
-        const n = Math.min(3, Math.floor(this.stats.monstersDefeated / 12));
+        const n = Math.min(
+          TUNING.ROOMS.TROPHY_MAX_TIER,
+          Math.floor(this.stats.monstersDefeated / TUNING.ROOMS.TROPHY_KILLS_PER_TIER),
+        );
         for (const m of this.party.members) {
           if (m.isDead()) continue;
           if (m.traits.some((t) => t.name === 'Trophy')) m.removeTrait('Trophy');
@@ -1501,8 +1506,9 @@ export class GameStateManager {
     if (this.phase !== 'shrine') return { ok: false, error: 'not at a shrine' };
     const notes: string[] = [];
     if (choice === 'mend') {
-      for (const m of this.party.members) if (!m.isDead()) m.heal(Math.floor(m.maxHP * 0.25));
-      notes.push('The shrine restores the party (+25% HP).');
+      const mendFrac = TUNING.ROOMS.SHRINE_MEND_HP_FRACTION;
+      for (const m of this.party.members) if (!m.isDead()) m.heal(Math.floor(m.maxHP * mendFrac));
+      notes.push(`The shrine restores the party (+${Math.round(mendFrac * 100)}% HP).`);
       const lifted = this.removeOneCurse();
       if (lifted) notes.push(`${lifted} is lifted.`);
     } else if (pay === 'gold') {
@@ -2257,7 +2263,7 @@ export class GameStateManager {
       const item = rollOneItem(
         `${this.seed}:${this.currentRoomId}:collapse:prize`,
         this.avgLevel(),
-        { rarityStep: 1 },
+        { rarityStep: TUNING.ROOMS.COLLAPSE_PRIZE_RARITY_STEP },
       );
       const { recipient } = awardItem(this.party, item);
       this.currentRoom().state = 'cleared';
@@ -2270,7 +2276,7 @@ export class GameStateManager {
       this.pendingCollapse = null;
       for (const m of this.party.members) {
         if (m.hp <= 0 || m.isDead()) continue;
-        m.hp = Math.max(1, m.hp - Math.ceil(m.maxHP * 0.12));
+        m.hp = Math.max(1, m.hp - Math.ceil(m.maxHP * TUNING.ROOMS.COLLAPSE_TIMEOUT_HP_FRACTION));
       }
       notes.push('The roof gives. You are half-buried, then the floor goes too —');
       notes.push(...(await this.dropToNextFloor()));
@@ -2403,7 +2409,11 @@ export class GameStateManager {
       return { ok: true, notes: ['The party has fallen.'] };
     }
 
-    const levelNotes = await this.bankXp(rawXp);
+    // Bank the *display-scaled* XP, not the raw DMG sum: `bonusLevelCost` (and the
+    // "~4-6 bonus levels over a run" target it's fitted to) are calibrated against the scaled
+    // number. Banking `rawXp` here made a single deadly fight worth 1-3 bonus levels and the
+    // party hit L20 by floor ~10. See tests/playthrough.sim.test.ts.
+    const levelNotes = await this.bankXp(xp);
 
     // Combat-variant rooms take over the post-fight flow (Gauntlet waves, Trapped payout,
     // Arena buff) instead of returning straight to exploration.
@@ -2423,7 +2433,7 @@ export class GameStateManager {
     this.currentRoom().state = 'cleared';
     if (this.currentRoomId === this.map.bossId) {
       if (this.stashedGold > 0) {
-        const payout = Math.round(this.stashedGold * 1.05);
+        const payout = Math.round(this.stashedGold * TUNING.ROOMS.STASH_PAYOUT_MULT);
         this.party.addGold(payout);
         levelNotes.push(`The Stash pays out: ${payout} gp (${this.stashedGold} banked + 5%).`);
         this.stashedGold = 0;
