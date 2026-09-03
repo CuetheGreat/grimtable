@@ -73,11 +73,12 @@ function Shell() {
 
           <div style={S.masthead}>
             <p style={S.kicker}>
-              <span className="gt-lozenge" /> A faithful 5e SRD party roguelike{' '}
+              <span className="gt-lozenge" /> A faithful 5e-SRD party roguelike{' '}
               <span className="gt-lozenge" />
             </p>
             <h1 style={S.title}>GRIMTABLE</h1>
             <div style={S.rule} />
+            <p style={S.tag}>If you know 5e, you already know how to play.</p>
             <p style={S.tag}>Four souls. Fifteen floors. One way down.</p>
           </div>
 

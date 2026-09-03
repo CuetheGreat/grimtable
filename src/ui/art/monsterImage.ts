@@ -1,6 +1,6 @@
 /**
  * Monster art resolver. The bundled 2014-SRD stat blocks in `public/srd/monsters/*.json` carry an
- * `image` field like `/api/images/monsters/goblin.png` — a path on the public D&D 5e API. We prefix
+ * `image` field like `/api/images/monsters/goblin.png` — a path on the public 5e SRD API. We prefix
  * the origin at read time so the field stays portable (swap `MONSTER_ART_ORIGIN` for a local mirror
  * later without touching the data).
  *

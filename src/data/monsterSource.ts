@@ -1,5 +1,5 @@
 /**
- * Local D&D 5e SRD monster source. Reads bundled 2014-SRD stat blocks from public/srd/monsters/
+ * Local 5e SRD monster source. Reads bundled 2014-SRD stat blocks from public/srd/monsters/
  * (served same-origin). Ported from dungeon-roguelike/src/entities/srdMonsterSource.ts; the
  * `SrdStatBlock` type is widened toward the full stat block (multiattack, saves, legendary/lair
  * actions) rather than the lossy single-attack subset the old game flattened it to.
