@@ -187,6 +187,8 @@ export function RunScreen() {
             <ArenaView />
           ) : snapshot.phase === 'collapsing' ? (
             <CollapseView />
+          ) : snapshot.phase === 'cartographer' ? (
+            <CartographerView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1816,6 +1818,33 @@ function ArenaView() {
   ));
 }
 
+function CartographerView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.cartographer) return null;
+  const m = snapshot.cartographer;
+  return metaFrame('cartographer', `The Cartographer — ${m.gold} gp`, (
+    <>
+      <button
+        style={{ ...S.restChoice, opacity: m.gold >= m.branchCost ? 1 : 0.4 }}
+        disabled={m.gold < m.branchCost}
+        onClick={() => execute({ type: 'mapBuy', scope: 'branch' })}
+      >
+        <span style={S.restChoiceName}>Scout ahead ({m.branchCost} gp)</span>
+        <span style={S.restChoiceDesc}>Reveal the next two floors on the map.</span>
+      </button>
+      <button
+        style={{ ...S.restChoice, opacity: m.gold >= m.surveyCost ? 1 : 0.4 }}
+        disabled={m.gold < m.surveyCost}
+        onClick={() => execute({ type: 'mapBuy', scope: 'survey' })}
+      >
+        <span style={S.restChoiceName}>Full survey ({m.surveyCost} gp)</span>
+        <span style={S.restChoiceDesc}>Reveal the next four floors.</span>
+      </button>
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveCartographer' })}>Move on</button>
+    </>
+  ));
+}
+
 function CollapseView() {
   const { snapshot, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.collapse) return null;
@@ -1962,21 +1991,38 @@ function MapView() {
               const cleared = r.state === 'cleared';
               const locked = !!r.lock && !r.lock.opened;
               const sealed = locked && !!r.lock!.forceTried && !!r.lock!.pickTried;
+              // Foresight (§9.2): rooms more than one floor out stay a silhouette until a
+              // Cartographer / Map Fragment reveals them.
+              const fogged = r.floor > snapshot.floor + 1 && !r.revealed && !cleared;
               return (
                 <Tip
                   key={id}
-                  content={`${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : locked ? (sealed ? ' — sealed' : ' — locked') : ''}`}
+                  content={
+                    fogged
+                      ? 'unscouted'
+                      : `${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : locked ? (sealed ? ' — sealed' : ' — locked') : ''}`
+                  }
                   style={{
                     ...S.mapCell,
                     position: 'relative',
-                    color: here ? 'var(--brass-lit)' : cleared ? 'var(--ash)' : roomAccent(r.kind),
+                    color: fogged
+                      ? 'var(--line)'
+                      : here
+                        ? 'var(--brass-lit)'
+                        : cleared
+                          ? 'var(--ash)'
+                          : roomAccent(r.kind),
                     background: here ? 'rgba(224,180,92,0.12)' : 'var(--pitch)',
                     outline: here ? '1px solid var(--brass-lit)' : 'none',
-                    opacity: cleared ? 0.5 : 1,
+                    opacity: cleared ? 0.5 : fogged ? 0.55 : 1,
                   }}
                 >
-                  <RoomGlyph kind={r.kind} size={16} weight={2.1} />
-                  {locked && (
+                  {fogged ? (
+                    <span style={{ fontSize: 10, lineHeight: 1 }}>·</span>
+                  ) : (
+                    <RoomGlyph kind={r.kind} size={16} weight={2.1} />
+                  )}
+                  {!fogged && locked && (
                     <span
                       aria-hidden
                       style={{

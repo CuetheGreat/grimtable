@@ -49,8 +49,8 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
   }
   if (progress < 0.7) {
     return [
-      ['combat', 55],
-      ['elite', 12],
+      ['combat', 66],
+      ['elite', 13],
       ['treasure', 10],
       ['shop', 8],
       ['rest', 6],
@@ -58,17 +58,19 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
       ['event', 4],
       ['god', 3],
       ['forge', 3],
-      ['bloodAltar', 2],
-      ['quietRoom', 2],
-      ['stash', 2],
-      ['reliquary', 2],
-      ['boundAlly', 2],
-      ['mercCamp', 2],
-      ['trappedCorridor', 3],
+      // §12 specials — deliberately rare (§12.7: ~6/run).
+      ['bloodAltar', 1],
+      ['quietRoom', 1],
+      ['stash', 1],
+      ['reliquary', 1],
+      ['boundAlly', 1],
+      ['mercCamp', 1],
+      ['trappedCorridor', 2],
+      ['cartographer', 1],
     ];
   }
   return [
-    ['combat', 50],
+    ['combat', 58],
     ['elite', 22],
     ['treasure', 12],
     ['puzzle', 10],
@@ -76,14 +78,15 @@ export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
     ['god', 4],
     ['forge', 4],
     ['shrine', 4],
-    ['bloodAltar', 3],
-    ['quietRoom', 2],
-    ['reliquary', 3],
-    ['mercCamp', 2],
-    ['gauntlet', 3],
-    ['trappedCorridor', 3],
-    ['arenaEchoes', 2],
-    ['collapsingCavern', 3],
+    ['bloodAltar', 2],
+    ['quietRoom', 1],
+    ['reliquary', 2],
+    ['mercCamp', 1],
+    ['gauntlet', 2],
+    ['trappedCorridor', 2],
+    ['arenaEchoes', 1],
+    ['collapsingCavern', 2],
+    ['cartographer', 1],
   ];
 }
 

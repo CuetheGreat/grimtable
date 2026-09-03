@@ -33,6 +33,7 @@ const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
   'trappedCorridor',
   'arenaEchoes',
   'collapsingCavern',
+  'cartographer',
 ]);
 
 class Builder {

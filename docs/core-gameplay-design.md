@@ -3,10 +3,11 @@
 Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
 (God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, **Phase D
 (Puzzle Rooms, §6)**, **Phase E1 (magic-item expansion, §8)**, **Phase E2 (locked doors +
-map telegraph, §9)**, **Phase F cluster 1 (chance & hazard events, §12.3)**, and **Phase F
-cluster 2 (risk & sacrifice, §12.2 — incl. the Blood Altar full room)** have landed.
-Foresight/fog-of-war, elite-toll edges, one-way shortcuts (§9.2), and the rest of §12 remain
-deferred. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+map telegraph, §9)**, and **Phase F clusters 1–8 (the whole of §12 — chance/hazard/risk events,
+the Blood Altar, Quiet Room, Stash, a Relics tier, temp party combatants, the Gauntlet, Trapped
+Corridor, Arena of Echoes, Hall of Darkness, Collapsing Cavern, and the Cartographer + minimal
+foresight)** have landed. Elite-toll edges and one-way *shortcuts* (§9.2) remain deferred;
+what's left is **Phase Z** (the tuning pass). See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -622,6 +623,15 @@ different parties.
 
 ### 12.4 NPC / companion / roleplay rooms
 
+> **Shipped (F3, F5, F8):** Wandering Sage, Shrine of the Fallen (a banked
+> `autoStabilizeCharges` consulted in `CombatSession`), Trophy Hall (a `Trophy` trait scaled off
+> `RunStats.monstersDefeated`) as events. **Bound Ally** / **Mercenary Camp** as full rooms —
+> `BandEncounter.allies` places an AI SRD Monster on the party side for N floors
+> (`pendingAlly`), departing with a gold cut. **Cartographer** + the minimal §9.2 foresight:
+> `RoomNode.revealed`, rooms >1 floor out render as a silhouette in `MapView` until a
+> Cartographer purchase or a `Map Fragment` (`consumable: 'scout'`) reveals them. Confessional
+> (dead-PC resurrect) is folded into Mercenary Camp's `mercRecruit`.
+
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|
 | **Bound Ally** | uncommon | full room | Free a captive (STR/DEX check or a Key) → a temporary 5th combatant (an SRD ally stat-block via `Monster`/`BandEncounter` on the party side) for 3 floors, then they depart with a cut of gold. |
@@ -632,6 +642,16 @@ different parties.
 | **Shrine of the Fallen** | conditional | event | Leave an offering (gold/Favor) → the next PC to drop this floor auto-stabilizes once. |
 
 ### 12.5 Environmental / hazard / combat-variant rooms
+
+> **Shipped (F1, F3, F6, F7):** Poison Garden, Elemental Font as events (the Font adds a
+> permanent `Elemental: <X>` damage trait). **Gauntlet** — three `buildEncounter` waves via a
+> shared `startCombat` helper + a `settleCombatVariant` post-fight hook; clear all three → +3
+> Emberstone + a rare-plus item. **Trapped Corridor** — a Perception probe swings party
+> initiative ±; a treasure chest follows. **Arena of Echoes** — `characterToStatBlock` turns a
+> PC into a `Monster` shade; a win grants a permanent `Echo-Tempered` trait. **Hall of
+> Darkness** is an 8th `PUZZLE_VARIANTS` entry with a `nonsenseWithoutTrait` (no Darkvision →
+> disadvantage). **Collapsing Cavern** — a timed X-in-Y challenge; failure = `damagePct` + a
+> one-way `dropToNextFloor`.
 
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|
@@ -644,6 +664,13 @@ different parties.
 | **Elemental Font** | uncommon | event | Lock party weapons to one element (`+1d4` of it) for the rest of the run — free, permanent, one choice. Lighter cousin of the Forge's Temper. |
 
 ### 12.6 Meta / utility rooms
+
+> **Shipped (F1, F4):** The Locksmith (`gainNamedItem` sells keys) as an event. **Reliquary** —
+> a `game/rooms/relics.ts` tier (8 Relics, no god/trial/cap; `relicIds` feed `mods` like
+> blessings, rebuilt on restore), choice of 3. **Quiet Room** — `restoreAllSlots` + refill every
+> resource, no HP. **Stash** — `stashedGold` deposits pay out +5% in the `settleCombatIfOver`
+> boss branch, no withdrawal. Trophy Hall / Whispering Library folded into F3's Trophy Hall
+> event.
 
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|

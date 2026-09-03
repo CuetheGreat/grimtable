@@ -26,7 +26,8 @@ export type RoomKind =
   | 'gauntlet'
   | 'trappedCorridor'
   | 'arenaEchoes'
-  | 'collapsingCavern';
+  | 'collapsingCavern'
+  | 'cartographer';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 
@@ -58,6 +59,9 @@ export interface RoomNode {
   variant?: string;
   /** Branch landmarks the generator gates behind a Force/Pick check (see §9). */
   lock?: RoomLock;
+  /** Foresight (§9.2): the UI shows a room's kind when its floor ≤ current+1, or when a
+   * Cartographer / Map Fragment has flipped this. Rooms further out render as a silhouette. */
+  revealed?: boolean;
 }
 
 export interface DungeonFloor {

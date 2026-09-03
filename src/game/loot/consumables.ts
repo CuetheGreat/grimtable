@@ -56,6 +56,10 @@ export function applyConsumable(
   if (cat.consumable === 'bypass') {
     return { ok: false, notes: [`Save the ${itemName} for an obstacle it can clear.`] };
   }
+  if (cat.consumable === 'scout') {
+    // Handled by the GameStateManager (it owns the map) — inert here.
+    return { ok: false, notes: [`Use the ${itemName} from the descent map.`] };
+  }
 
   const held = party.members.some((m) => m.inventory.some((i) => i.name === itemName));
   if (!held) return { ok: false, notes: [`Nobody is carrying a ${itemName}.`] };

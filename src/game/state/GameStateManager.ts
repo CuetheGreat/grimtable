@@ -146,6 +146,8 @@ export interface RunSnapshot {
   arena: { pcNames: string[] } | null;
   /** The Collapsing Cavern's live tally (null unless `phase === 'collapsing'`). */
   collapse: { successes: number; needed: number; roundsLeft: number } | null;
+  /** The Cartographer's menu (null unless `phase === 'cartographer'`). */
+  cartographer: { gold: number; branchCost: number; surveyCost: number } | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -441,6 +443,10 @@ export class GameStateManager {
               needed: this.pendingCollapse.needed,
               roundsLeft: this.pendingCollapse.roundsLeft,
             }
+          : null,
+      cartographer:
+        this.phase === 'cartographer'
+          ? { gold: this.party.gold, branchCost: 80, surveyCost: 200 }
           : null,
       favor: this.favor,
       blessings: this.blessingIds
@@ -938,6 +944,13 @@ export class GameStateManager {
         return this.party.members
           .filter((m) => m.hp > 0 && !m.isDead())
           .map((m) => ({ type: 'collapseAssign' as const, pcName: m.name }));
+      case 'cartographer': {
+        const acts: GameAction[] = [];
+        if (this.party.gold >= 80) acts.push({ type: 'mapBuy', scope: 'branch' });
+        if (this.party.gold >= 200) acts.push({ type: 'mapBuy', scope: 'survey' });
+        acts.push({ type: 'leaveCartographer' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -1060,6 +1073,11 @@ export class GameStateManager {
         return { ok: true, notes: ['You turn from the glass ring.'] };
       case 'collapseAssign':
         return this.collapseAssign(action.pcName);
+      case 'mapBuy':
+        return this.mapBuy(action.scope);
+      case 'leaveCartographer':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You thank the cartographer and move on.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -1284,6 +1302,10 @@ export class GameStateManager {
       next.hydrated = true;
       this.phase = 'arena';
       notes.push('A ring of black glass. Choose a champion and face their own shade.');
+    } else if (next.kind === 'cartographer') {
+      next.hydrated = true;
+      this.phase = 'cartographer';
+      notes.push('A cartographer bent over a half-drawn chart. Coin buys a look at what lies ahead.');
     } else if (next.kind === 'collapsingCavern') {
       next.hydrated = true;
       const tier = (['easy', 'medium', 'hard'] as const)[
@@ -1858,6 +1880,17 @@ export class GameStateManager {
     if (this.phase !== 'exploration') {
       return { ok: false, error: `can't use items during ${this.phase}` };
     }
+    const cat = MAGIC_ITEMS.find((m) => m.name === itemName);
+    if (cat?.consumable === 'scout') {
+      if (!consumeFromParty(this.party, itemName)) {
+        return { ok: false, error: `no ${itemName} to use` };
+      }
+      const n = this.revealFloors(this.floor + 2);
+      return {
+        ok: true,
+        notes: [`You unfold the ${itemName} — ${n} room${n === 1 ? '' : 's'} on the way ahead come into focus.`],
+      };
+    }
     const r = applyConsumable(this.party, itemName, { pcName });
     return { ok: r.ok, notes: r.notes, ...(r.ok ? {} : { error: r.notes[0] }) };
   }
@@ -2247,6 +2280,33 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
+  /* -- Cartographer + foresight (docs/core-gameplay-design.md §9.2, §12.4) -- */
+
+  /** Flip `revealed` on every room whose floor is ≤ `uptoFloor`. Returns how many newly flipped. */
+  private revealFloors(uptoFloor: number): number {
+    let n = 0;
+    for (const r of Object.values(this.map.rooms)) {
+      if (r.floor <= uptoFloor && !r.revealed && r.floor > this.floor + 1) {
+        r.revealed = true;
+        n += 1;
+      }
+    }
+    return n;
+  }
+
+  private mapBuy(scope: 'branch' | 'survey'): ActionResult {
+    if (this.phase !== 'cartographer') return { ok: false, error: 'not at a cartographer' };
+    const cost = scope === 'branch' ? 80 : 200;
+    if (!this.party.spendGold(cost)) return { ok: false, error: 'not enough gold' };
+    const depth = scope === 'branch' ? this.floor + 2 : this.floor + 4;
+    const n = this.revealFloors(depth);
+    this.phase = 'exploration';
+    return {
+      ok: true,
+      notes: [`The chart fills in — ${n} room${n === 1 ? '' : 's'} up to floor ${Math.min(depth, this.map.floors.length)} revealed. (−${cost} gp)`],
+    };
+  }
+
   /** One-way drop: shove the party down to a random room on the next floor, skipping the rest of
    * this floor's content. */
   private async dropToNextFloor(): Promise<string[]> {
@@ -2549,7 +2609,8 @@ export class GameStateManager {
       this.phase === 'quietRoom' ||
       this.phase === 'stash' ||
       this.phase === 'reliquary' ||
-      this.phase === 'mercCamp'
+      this.phase === 'mercCamp' ||
+      this.phase === 'cartographer'
     );
   }
 

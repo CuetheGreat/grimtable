@@ -11,7 +11,7 @@ import type { InventoryItem } from '../../engine/character';
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'very-rare' | 'legendary';
 
 /** What a `consumable` item does when used (see game/loot/consumables). */
-export type ConsumableKind = 'heal' | 'cure' | 'antitoxin' | 'bypass';
+export type ConsumableKind = 'heal' | 'cure' | 'antitoxin' | 'bypass' | 'scout';
 
 /**
  * Canonical ability-check tag vocabulary shared by skill-check gear (`checkTags`) and puzzle
@@ -76,6 +76,7 @@ export const MAGIC_ITEMS: MagicItem[] = [
   { name: 'Dust of Disappearing', rarity: 'uncommon', consumable: 'bypass', bypassTags: ['agility'], note: 'A pinch of grey powder — slip past one obstacle that needs nimble feet.' },
   { name: 'Skeleton Key', rarity: 'uncommon', consumable: 'bypass', bypassTags: ['lock'], note: 'A blank iron key that reshapes itself in the lock. Opens one locked door, then snaps.' },
   { name: 'Elixir of Health', rarity: 'rare', consumable: 'cure', note: 'Ends Poisoned, Blinded, Frightened, or Paralyzed on one ally.' },
+  { name: 'Map Fragment', rarity: 'common', consumable: 'scout', note: 'A torn scrap of chart — reveals the next couple of floors on the descent map.' },
 
   // --- uncommon ---
   { name: '+1 Weapon', rarity: 'uncommon', slot: 'weapon', bonus: { attackBonus: 1, damageBonus: 1 }, note: '+1 to attack and damage rolls.' },

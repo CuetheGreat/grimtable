@@ -25,6 +25,7 @@ export type GamePhase =
   | 'trapped'
   | 'arena'
   | 'collapsing'
+  | 'cartographer'
   | 'game_over'
   | 'victory';
 
@@ -76,7 +77,9 @@ export type GameAction =
   | { type: 'trappedRush' } // barrel in and let the enemies get the drop
   | { type: 'arenaChoose'; pcName: string } // Arena of Echoes: fight a shade of this PC
   | { type: 'leaveArena' }
-  | { type: 'collapseAssign'; pcName: string }; // Collapsing Cavern: one PC braces/clears this round
+  | { type: 'collapseAssign'; pcName: string } // Collapsing Cavern: one PC braces/clears this round
+  | { type: 'mapBuy'; scope: 'branch' | 'survey' } // Cartographer: reveal rooms further out
+  | { type: 'leaveCartographer' };
 
 export interface ActionResult {
   ok: boolean;
