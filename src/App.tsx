@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { PartyWizard } from './ui/screens/creation/PartyWizard';
 import { RunScreen } from './ui/screens/RunScreen';
 import { HubScreen } from './ui/screens/HubScreen';
+import { AboutScreen } from './ui/screens/AboutScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
 import { boonRank } from './game/meta/metaStore';
 import { Crest } from './ui/art/Crest';
@@ -16,7 +17,11 @@ import { SceneBackdrop } from './ui/art/SceneBackdrop';
 import { unlockAudio } from './ui/audio/sfx';
 
 type Screen =
-  { name: 'start' } | { name: 'create'; seed: string } | { name: 'run' } | { name: 'hub' };
+  | { name: 'start' }
+  | { name: 'create'; seed: string }
+  | { name: 'run' }
+  | { name: 'hub' }
+  | { name: 'about' };
 
 const ROSTER = [
   'Barbarian',
@@ -59,6 +64,15 @@ function Shell() {
       <>
         <Wipe key={screen.name} tone="var(--brass)" />
         <HubScreen onBack={() => setScreen({ name: 'start' })} />
+      </>
+    );
+  }
+
+  if (screen.name === 'about') {
+    return (
+      <>
+        <Wipe key={screen.name} tone="var(--brass)" />
+        <AboutScreen onBack={() => setScreen({ name: 'start' })} />
       </>
     );
   }
@@ -121,6 +135,9 @@ function Shell() {
             </div>
             <button style={S.ghost} onClick={() => setScreen({ name: 'hub' })}>
               The Waystone · {meta.currency} Echoes
+            </button>
+            <button style={S.aboutLink} onClick={() => setScreen({ name: 'about' })}>
+              About &amp; rules attribution
             </button>
           </div>
         </div>
@@ -263,6 +280,18 @@ const S: Record<string, React.CSSProperties> = {
     border: '1px solid var(--line-lit)',
     color: 'var(--bone-dim)',
     padding: '0.6rem 1rem',
+  },
+  aboutLink: {
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--ash)',
+    padding: '0.2rem',
+    fontSize: '0.75rem',
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    textDecoration: 'underline',
+    textUnderlineOffset: '3px',
+    cursor: 'pointer',
   },
   rosterBand: {
     width: '100%',
