@@ -19,6 +19,8 @@ export type GamePhase =
   | 'quietRoom'
   | 'stash'
   | 'reliquary'
+  | 'boundAlly'
+  | 'mercCamp'
   | 'game_over'
   | 'victory';
 
@@ -58,7 +60,12 @@ export type GameAction =
   | { type: 'stashDeposit'; amount: number } // Stash: bank gold for a boss-time payout
   | { type: 'leaveStash' }
   | { type: 'reliquaryChoose'; index: number } // Reliquary: take one of three Relics
-  | { type: 'leaveReliquary' };
+  | { type: 'leaveReliquary' }
+  | { type: 'allyFree'; method: 'force' | 'pick' } // Bound Ally: free the captive
+  | { type: 'leaveBoundAlly' }
+  | { type: 'mercHire'; tier: 'guard' | 'veteran' } // Mercenary Camp: hire for gold
+  | { type: 'mercRecruit' } // recruit a replacement when a PC is dead
+  | { type: 'leaveMerc' };
 
 export interface ActionResult {
   ok: boolean;

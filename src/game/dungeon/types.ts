@@ -20,7 +20,9 @@ export type RoomKind =
   | 'bloodAltar'
   | 'quietRoom'
   | 'stash'
-  | 'reliquary';
+  | 'reliquary'
+  | 'boundAlly'
+  | 'mercCamp';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 

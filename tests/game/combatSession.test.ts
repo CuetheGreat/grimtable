@@ -404,3 +404,35 @@ describe('CombatSession — Shrine of the Fallen auto-stabilize', () => {
     expect(session.log.events.some((e) => e.kind === 'stabilized' && e.who === 'Sable')).toBe(true);
   });
 });
+
+describe('BandEncounter — temp allies (§12.4)', () => {
+  test('an ally Monster joins the party side without affecting win/lose or XP', async () => {
+    initializeRNG('ally-band');
+    wireDiceToSeededRng();
+    const p = await party('ally-band');
+    const scout = new Monster((await loadStatBlock('scout')) as SrdStatBlock, { instanceLabel: 'Hired Scout' });
+    const goons = await goblins(2);
+    const enc = new BandEncounter({ party: p, monsters: goons, allies: [scout] });
+
+    // The scout is an ally of every PC and an enemy of the goblins.
+    expect(enc.alliesOf('Bram').some((s) => s.id === 'Hired Scout')).toBe(true);
+    expect(enc.enemiesOf('Goblin 1').some((s) => s.id === 'Hired Scout')).toBe(true);
+    expect(enc.enemiesOf('Hired Scout').every((s) => s.side === 'monsters')).toBe(true);
+
+    // xpEarned only counts real monsters; outcome only tracks party + monsters.
+    for (const g of goons) g.takeDamage(g.maxHp);
+    expect(enc.outcome()).toBe('party-victory');
+    expect(enc.xpEarned()).toBe(goons.reduce((s, g) => s + g.xp, 0));
+  });
+
+  test('the session runs to a clean end with an ally in the mix', async () => {
+    initializeRNG('ally-run');
+    wireDiceToSeededRng();
+    const p = await party('ally-run');
+    const guard = new Monster((await loadStatBlock('guard')) as SrdStatBlock, { instanceLabel: 'Hired Guard' });
+    const enc = new BandEncounter({ party: p, monsters: await goblins(3), allies: [guard] });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    session.runToEnd();
+    expect(session.isOver()).toBe(true);
+  });
+});

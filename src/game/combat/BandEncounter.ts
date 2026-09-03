@@ -26,6 +26,9 @@ interface Slot {
 export interface BandEncounterOptions {
   party: Party;
   monsters: Monster[];
+  /** Temporary party-side combatants (Bound Ally / Mercenary Camp) — AI-controlled Monsters that
+   * fight alongside the PCs. They don't count toward win/lose or XP. */
+  allies?: Monster[];
   /** Starting band per PC name; defaults everyone in the party to 'near'. */
   partyBands?: Record<string, Band>;
   /** Starting band per monster name (its instance label); defaults everyone to 'melee'. */
@@ -37,12 +40,14 @@ export interface BandEncounterOptions {
 export class BandEncounter {
   readonly party: Party;
   readonly monsters: Monster[];
+  readonly allies: Monster[];
   private slots = new Map<string, Slot>();
   private encounter: Encounter;
 
   constructor(options: BandEncounterOptions) {
     this.party = options.party;
     this.monsters = options.monsters;
+    this.allies = options.allies ?? [];
 
     const combatants: Combatant[] = [];
 
@@ -63,6 +68,22 @@ export class BandEncounter {
         xp: 0,
         team: 'party',
         conditions: pc.conditions,
+      });
+    }
+
+    for (const ally of this.allies) {
+      this.slots.set(ally.name, { id: ally.name, side: 'party', ref: ally, band: 'near' });
+      combatants.push({
+        name: ally.name,
+        ac: ally.ac,
+        hp: ally.hp,
+        maxHp: ally.maxHp,
+        initiative: rollDie(20) + ally.abilityMod('dex') + (options.initiativeBonus ?? 0),
+        isPersistedCharacter: false,
+        xp: 0,
+        team: 'party',
+        monsterName: ally.block.name,
+        conditions: ally.conditions,
       });
     }
 

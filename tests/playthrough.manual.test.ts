@@ -190,6 +190,14 @@ async function playFullRun(seed: string): Promise<void> {
       if (gsm.snapshot().phase === 'stash') await gsm.execute({ type: 'leaveStash' });
     } else if (snap.phase === 'reliquary') {
       await gsm.execute({ type: 'reliquaryChoose', index: 0 });
+    } else if (snap.phase === 'boundAlly') {
+      const act = gsm.availableActions().find((a) => a.type === 'allyFree');
+      await gsm.execute(act ?? { type: 'leaveBoundAlly' });
+      if (gsm.snapshot().phase === 'boundAlly') await gsm.execute({ type: 'leaveBoundAlly' });
+    } else if (snap.phase === 'mercCamp') {
+      const hire = gsm.availableActions().find((a) => a.type === 'mercHire');
+      await gsm.execute(hire ?? { type: 'leaveMerc' });
+      if (gsm.snapshot().phase === 'mercCamp') await gsm.execute({ type: 'leaveMerc' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

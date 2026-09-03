@@ -103,6 +103,17 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M10 14h12M16 6v22" />
     </>
   ),
+  boundAlly: (
+    <>
+      <circle cx="16" cy="9" r="4" />
+      <path d="M9 27c0-5 3-9 7-9s7 4 7 9M6 14l4 3M26 14l-4 3" />
+    </>
+  ),
+  mercCamp: (
+    <>
+      <path d="M6 26 16 6l10 20zM16 6v20M11 20h10" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -155,6 +166,9 @@ export function roomAccent(kind: RoomKind): string {
     case 'puzzle':
     case 'reliquary':
       return 'var(--violet)';
+    case 'boundAlly':
+    case 'mercCamp':
+      return 'var(--accent-blue)';
     case 'entrance':
       return 'var(--bone-dim)';
     default:

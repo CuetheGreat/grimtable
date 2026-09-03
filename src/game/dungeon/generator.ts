@@ -27,6 +27,8 @@ const BIG_ROOMS: ReadonlySet<RoomKind> = new Set([
   'bloodAltar',
   'stash',
   'reliquary',
+  'boundAlly',
+  'mercCamp',
 ]);
 
 class Builder {
@@ -375,6 +377,27 @@ class Builder {
         (r.kind === 'treasure' && !!r.hoard) ||
         (r.kind === 'puzzle' && r.variant === 'vault'));
     const TIER_BY_ACT = ['easy', 'medium', 'hard'] as const;
+    const bossId = this.floors[this.floors.length - 1][0];
+    /** True iff every *unlocked* room still has an all-unlocked path to the boss — so no matter
+     * which room the party walks into, a lock can always be routed around, never dead-ended. */
+    const everyRoomEscapesUnlocked = (): boolean => {
+      // BFS backward from the boss over reversed edges, never entering a locked room.
+      const preds = new Map<string, string[]>();
+      for (const r of Object.values(this.rooms)) {
+        for (const e of r.exits) (preds.get(e) ?? preds.set(e, []).get(e)!).push(r.id);
+      }
+      const seen = new Set<string>([bossId]);
+      const queue = [bossId];
+      while (queue.length) {
+        const id = queue.shift()!;
+        for (const p of preds.get(id) ?? []) {
+          if (seen.has(p) || this.rooms[p].lock) continue;
+          seen.add(p);
+          queue.push(p);
+        }
+      }
+      return Object.values(this.rooms).every((r) => r.lock || seen.has(r.id));
+    };
     for (const [lo, hi] of thirds) {
       if (lo > hi) continue;
       const cands: RoomNode[] = [];
@@ -393,9 +416,11 @@ class Builder {
           }
         }
       }
-      if (cands.length > 0) {
-        const pick = this.rng.choice(cands);
+      // Try candidates in random order; keep the first lock that dead-ends no room.
+      for (const pick of this.rng.shuffle([...cands])) {
         pick.lock = { tier: TIER_BY_ACT[actOf(pick.floor, N) - 1] };
+        if (everyRoomEscapesUnlocked()) break;
+        delete pick.lock; // would strand the party somewhere — undo and try the next candidate
       }
     }
   }

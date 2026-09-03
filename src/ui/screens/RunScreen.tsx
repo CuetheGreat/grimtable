@@ -175,6 +175,10 @@ export function RunScreen() {
             <StashRoomView />
           ) : snapshot.phase === 'reliquary' ? (
             <ReliquaryView />
+          ) : snapshot.phase === 'boundAlly' ? (
+            <BoundAllyRoomView />
+          ) : snapshot.phase === 'mercCamp' ? (
+            <MercCampRoomView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1727,6 +1731,72 @@ function ReliquaryView() {
         </button>
       ))}
       <button style={S.restLeave} onClick={() => execute({ type: 'leaveReliquary' })}>Leave them</button>
+    </>
+  ));
+}
+
+function BoundAllyRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.boundAlly) return null;
+  const b = snapshot.boundAlly;
+  return metaFrame('boundAlly', `A caged ${b.captiveName} — ${b.tier} lock`, (
+    <>
+      {b.sealed && <p style={S.shopNote}>The cage is fast for good — the prisoner is lost.</p>}
+      {!b.forceTried && (
+        <button style={S.restChoice} onClick={() => execute({ type: 'allyFree', method: 'force' })}>
+          <span style={S.restChoiceName}>Wrench the bars — Athletics, DC {b.forceDc}</span>
+          <span style={S.restChoiceDesc}>One try.</span>
+        </button>
+      )}
+      {!b.pickTried && (
+        <button style={S.restChoice} onClick={() => execute({ type: 'allyFree', method: 'pick' })}>
+          <span style={S.restChoiceName}>Pick the lock — Sleight of Hand, DC {b.pickDc}</span>
+          <span style={S.restChoiceDesc}>One try.</span>
+        </button>
+      )}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveBoundAlly' })}>Leave them</button>
+    </>
+  ));
+}
+
+function MercCampRoomView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.mercCamp) return null;
+  const m = snapshot.mercCamp;
+  return metaFrame('mercCamp', `A mercenary camp — ${m.gold} gp`, (
+    <>
+      {m.hasAlly && <p style={S.shopNote}>You already travel with a hireling.</p>}
+      {!m.hasAlly && (
+        <button
+          style={{ ...S.restChoice, opacity: m.gold >= m.guardCost ? 1 : 0.4 }}
+          disabled={m.gold < m.guardCost}
+          onClick={() => execute({ type: 'mercHire', tier: 'guard' })}
+        >
+          <span style={S.restChoiceName}>Hire a guard ({m.guardCost} gp)</span>
+          <span style={S.restChoiceDesc}>Fights for 3 floors.</span>
+        </button>
+      )}
+      {!m.hasAlly && (
+        <button
+          style={{ ...S.restChoice, opacity: m.gold >= m.veteranCost ? 1 : 0.4 }}
+          disabled={m.gold < m.veteranCost}
+          onClick={() => execute({ type: 'mercHire', tier: 'veteran' })}
+        >
+          <span style={S.restChoiceName}>Hire a veteran ({m.veteranCost} gp)</span>
+          <span style={S.restChoiceDesc}>Fights for 4 floors.</span>
+        </button>
+      )}
+      {!m.hasAlly && m.aPcIsDead && (
+        <button
+          style={{ ...S.restChoice, opacity: m.gold >= m.recruitCost ? 1 : 0.4 }}
+          disabled={m.gold < m.recruitCost}
+          onClick={() => execute({ type: 'mercRecruit' })}
+        >
+          <span style={S.restChoiceName}>Recruit a replacement ({m.recruitCost} gp)</span>
+          <span style={S.restChoiceDesc}>Stands in for a fallen ally for the rest of the run.</span>
+        </button>
+      )}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveMerc' })}>Move on</button>
     </>
   ));
 }

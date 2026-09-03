@@ -75,6 +75,8 @@ import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
+import { Monster } from '../combat/Monster';
+import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';
 import type { CombatEvent } from '../combat/events';
 import {
   CombatSession,
@@ -130,6 +132,12 @@ export interface RunSnapshot {
   stash: StashView | null;
   /** The Reliquary's 3-relic offer (null unless `phase === 'reliquary'`). */
   reliquary: ReliquaryView | null;
+  /** The temp ally travelling with the party, if any. */
+  ally: AllyView | null;
+  /** The Bound Ally room's captive (null unless `phase === 'boundAlly'`). */
+  boundAlly: BoundAllyView | null;
+  /** The Mercenary Camp's menu (null unless `phase === 'mercCamp'`). */
+  mercCamp: MercCampView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -180,6 +188,31 @@ export interface ReliquaryView {
   offer: RelicView[];
 }
 
+/** The current temp ally, surfaced on every snapshot while one is in tow. */
+export interface AllyView {
+  name: string;
+  floorsLeft: number;
+}
+
+export interface BoundAllyView {
+  captiveName: string;
+  tier: 'easy' | 'medium' | 'hard';
+  forceTried: boolean;
+  pickTried: boolean;
+  sealed: boolean;
+  forceDc: number;
+  pickDc: number;
+}
+
+export interface MercCampView {
+  gold: number;
+  hasAlly: boolean;
+  aPcIsDead: boolean;
+  guardCost: number;
+  veteranCost: number;
+  recruitCost: number;
+}
+
 export interface ForgeUpgradeCandidate {
   pcName: string;
   itemName: string;
@@ -215,6 +248,33 @@ const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
 const GENERIC_CURSE_LABELS: Record<string, string> = {
   reliquary: "the Reliquary's Hunger",
 };
+
+/** A synthetic fallback ally when an SRD slug isn't in the vendored cache. */
+function fallbackAllyBlock(name: string): SrdStatBlock {
+  return {
+    index: `ally-${name.toLowerCase()}`,
+    name,
+    type: 'humanoid',
+    hit_points: 22,
+    armor_class: [{ type: 'armor', value: 15 }],
+    challenge_rating: 1,
+    xp: 200,
+    dexterity: 12,
+    strength: 13,
+    speed: { walk: '30 ft.' },
+    actions: [
+      {
+        name: 'Blade',
+        attack_bonus: 4,
+        damage: [{ damage_dice: '1d8+2', damage_type: { name: 'slashing' } }],
+      },
+    ],
+  } as SrdStatBlock;
+}
+
+async function loadAllyBlock(slug: string): Promise<SrdStatBlock> {
+  return (await loadStatBlock(slug)) ?? fallbackAllyBlock(slug[0].toUpperCase() + slug.slice(1));
+}
 
 /** Raw XP the bank must reach for the next bonus level at the party's current level. */
 export function bonusLevelCost(level: number): number {
@@ -266,6 +326,11 @@ export class GameStateManager {
   private relicIds: string[] = [];
   private stashedGold = 0;
   private pendingReliquary: string[] = [];
+
+  /** Temp party combatant (Bound Ally / Mercenary Camp) — an AI Monster for `floorsLeft` floors. */
+  private pendingAlly: { block: SrdStatBlock; label: string; floorsLeft: number } | null = null;
+  /** The interactive Bound Ally room's captive offer, if the room is active. */
+  private pendingCaptive: { block: SrdStatBlock; label: string; tier: 'easy' | 'medium' | 'hard'; forceTried: boolean; pickTried: boolean } | null = null;
 
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
@@ -334,6 +399,11 @@ export class GameStateManager {
                 .map(relicView),
             }
           : null,
+      ally: this.pendingAlly
+        ? { name: this.pendingAlly.label, floorsLeft: this.pendingAlly.floorsLeft }
+        : null,
+      boundAlly: this.phase === 'boundAlly' ? this.boundAllyView() : null,
+      mercCamp: this.phase === 'mercCamp' ? this.mercCampView() : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -442,6 +512,32 @@ export class GameStateManager {
     }
   }
 
+  private boundAllyView(): BoundAllyView | null {
+    const c = this.pendingCaptive;
+    if (!c) return null;
+    const L = this.partyLevel();
+    return {
+      captiveName: c.label,
+      tier: c.tier,
+      forceTried: c.forceTried,
+      pickTried: c.pickTried,
+      sealed: c.forceTried && c.pickTried,
+      forceDc: dcFor(c.tier, L),
+      pickDc: dcFor(c.tier, L),
+    };
+  }
+
+  private mercCampView(): MercCampView {
+    return {
+      gold: this.party.gold,
+      hasAlly: !!this.pendingAlly,
+      aPcIsDead: this.party.members.some((m) => m.isDead()),
+      guardCost: 150,
+      veteranCost: 400,
+      recruitCost: 250,
+    };
+  }
+
   /** ✦ regex for an enhanceable "+1 …" / "+2 …" line. */
   private static readonly PLUS_RE = /^\+([12]) /;
 
@@ -547,6 +643,17 @@ export class GameStateManager {
         art: m.characterClass,
         img: undefined as string | undefined,
         conditions: m.conditions.map((c) => c.name),
+      })),
+      ...this.combat.enc.allies.map((ally) => ({
+        id: ally.name,
+        side: 'party' as const,
+        band: this.combatBandOf(ally.name),
+        hp: Math.max(0, ally.hp),
+        maxHp: ally.maxHp,
+        down: ally.isDown(),
+        art: ally.block.index,
+        img: ally.block.image,
+        conditions: ally.conditions.map((c) => c.name),
       })),
       ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
         id: mon.name,
@@ -756,6 +863,25 @@ export class GameStateManager {
         acts.push({ type: 'leaveReliquary' });
         return acts;
       }
+      case 'boundAlly': {
+        const v = this.boundAllyView();
+        const acts: GameAction[] = [];
+        if (v && !v.forceTried) acts.push({ type: 'allyFree', method: 'force' });
+        if (v && !v.pickTried) acts.push({ type: 'allyFree', method: 'pick' });
+        acts.push({ type: 'leaveBoundAlly' });
+        return acts;
+      }
+      case 'mercCamp': {
+        const v = this.mercCampView();
+        const acts: GameAction[] = [];
+        if (!v.hasAlly && v.gold >= v.guardCost) acts.push({ type: 'mercHire', tier: 'guard' });
+        if (!v.hasAlly && v.gold >= v.veteranCost) acts.push({ type: 'mercHire', tier: 'veteran' });
+        if (!v.hasAlly && v.aPcIsDead && v.gold >= v.recruitCost) {
+          acts.push({ type: 'mercRecruit' });
+        }
+        acts.push({ type: 'leaveMerc' });
+        return acts;
+      }
       default:
         return [];
     }
@@ -848,6 +974,19 @@ export class GameStateManager {
         this.phase = 'exploration';
         this.pendingReliquary = [];
         return { ok: true, notes: ['You leave the relics to their dust.'] };
+      case 'allyFree':
+        return this.allyFree(action.method);
+      case 'leaveBoundAlly':
+        this.phase = 'exploration';
+        this.pendingCaptive = null;
+        return { ok: true, notes: ['You leave the prisoner to their fate.'] };
+      case 'mercHire':
+        return this.mercHire(action.tier);
+      case 'mercRecruit':
+        return this.mercRecruit();
+      case 'leaveMerc':
+        this.phase = 'exploration';
+        return { ok: true, notes: ['You move past the campfire.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -899,6 +1038,14 @@ export class GameStateManager {
       notes.push(
         `Descended to floor ${this.floor}; the party is level ${this.partyLevel()}.`,
       );
+      if (this.pendingAlly) {
+        this.pendingAlly.floorsLeft -= 1;
+        if (this.pendingAlly.floorsLeft <= 0) {
+          notes.push(`${this.pendingAlly.label} takes a cut of the gold and parts ways.`);
+          this.party.spendGold(Math.round(this.party.gold * 0.1));
+          this.pendingAlly = null;
+        }
+      }
     }
 
     // Room content.
@@ -914,6 +1061,9 @@ export class GameStateManager {
         party: this.party,
         monsters: this.pendingEncounter.monsters,
         initiativeBonus: this.mods.partyInitiativeBonus,
+        allies: this.pendingAlly
+          ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
+          : undefined,
       });
       const spellbook = await loadSpellbook(this.party);
       this.combat = new CombatSession(enc, {
@@ -1029,6 +1179,25 @@ export class GameStateManager {
       ).map((r) => r.id);
       this.phase = 'reliquary';
       notes.push('A shelf of strange relics under dust. Take one — no god will weigh you for it.');
+    } else if (next.kind === 'boundAlly') {
+      next.hydrated = true;
+      const seed = new Seed(`${this.seed}:${roomId}:captive`);
+      const slug = seed.choice(['scout', 'guard', 'acolyte']);
+      const block = await loadAllyBlock(slug);
+      const act = actOf(next.floor, this.map.floors.length);
+      this.pendingCaptive = {
+        block,
+        label: `Freed ${block.name}`,
+        tier: (['easy', 'medium', 'hard'] as const)[act - 1],
+        forceTried: false,
+        pickTried: false,
+      };
+      this.phase = 'boundAlly';
+      notes.push('A prisoner in a rusted cage. Cut them loose and they will fight at your side a while.');
+    } else if (next.kind === 'mercCamp') {
+      next.hydrated = true;
+      this.phase = 'mercCamp';
+      notes.push('A campfire ring of sellswords. Coin buys a blade for a few floors.');
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
@@ -1752,6 +1921,80 @@ export class GameStateManager {
     return { ok: true, notes: [name ? `Relic taken: ${name}.` : 'The relic crumbles at your touch.'] };
   }
 
+  /* -- Temp party combatants (docs/core-gameplay-design.md §12.4) -- */
+
+  private allyFree(method: 'force' | 'pick'): ActionResult {
+    if (this.phase !== 'boundAlly' || !this.pendingCaptive) {
+      return { ok: false, error: 'no one to free here' };
+    }
+    const c = this.pendingCaptive;
+    const isForce = method === 'force';
+    if (isForce && c.forceTried) return { ok: false, error: 'already forced' };
+    if (!isForce && c.pickTried) return { ok: false, error: 'already picked' };
+    if (isForce) c.forceTried = true;
+    else c.pickTried = true;
+    const spec = isForce
+      ? ({ skill: 'Athletics', ability: 'str', tier: c.tier } as const)
+      : ({ skill: 'Sleight of Hand', ability: 'dex', tier: c.tier } as const);
+    const r = resolveSoloCheck(
+      this.party,
+      spec,
+      `${this.seed}:${this.currentRoomId}:captive:${method}`,
+      this.partyLevel(),
+    );
+    if (!r.success) {
+      const sealed = c.forceTried && c.pickTried;
+      return {
+        ok: true,
+        notes: [
+          `${r.who} can't work the lock. (${r.roll.total} vs DC ${r.dc})` +
+            (sealed ? ' — the cage holds. The prisoner is lost.' : ''),
+        ],
+      };
+    }
+    this.pendingAlly = { block: c.block, label: c.label, floorsLeft: 3 };
+    this.pendingCaptive = null;
+    this.phase = 'exploration';
+    return {
+      ok: true,
+      notes: [`${c.label} steps free and falls in beside you — for the next three floors.`],
+    };
+  }
+
+  private async mercHire(tier: 'guard' | 'veteran'): Promise<ActionResult> {
+    if (this.phase !== 'mercCamp') return { ok: false, error: 'not at a camp' };
+    if (this.pendingAlly) return { ok: false, error: 'you already travel with a hireling' };
+    const cost = tier === 'guard' ? 150 : 400;
+    if (!this.party.spendGold(cost)) return { ok: false, error: 'not enough gold' };
+    const block = await loadAllyBlock(tier === 'guard' ? 'guard' : 'veteran');
+    this.pendingAlly = {
+      block,
+      label: `Hired ${block.name}`,
+      floorsLeft: tier === 'guard' ? 3 : 4,
+    };
+    this.phase = 'exploration';
+    return {
+      ok: true,
+      notes: [`You hire a ${block.name} for ${cost} gp — ${this.pendingAlly.floorsLeft} floors.`],
+    };
+  }
+
+  private async mercRecruit(): Promise<ActionResult> {
+    if (this.phase !== 'mercCamp') return { ok: false, error: 'not at a camp' };
+    if (this.pendingAlly) return { ok: false, error: 'you already travel with a hireling' };
+    if (!this.party.members.some((m) => m.isDead())) {
+      return { ok: false, error: 'no fallen to replace' };
+    }
+    if (!this.party.spendGold(250)) return { ok: false, error: 'not enough gold' };
+    const block = await loadAllyBlock('veteran');
+    this.pendingAlly = { block, label: `Recruited ${block.name}`, floorsLeft: 99 };
+    this.phase = 'exploration';
+    return {
+      ok: true,
+      notes: [`A ${block.name} takes a fallen comrade's place for the rest of the run (−250 gp).`],
+    };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -1941,7 +2184,8 @@ export class GameStateManager {
       this.phase === 'bloodAltar' ||
       this.phase === 'quietRoom' ||
       this.phase === 'stash' ||
-      this.phase === 'reliquary'
+      this.phase === 'reliquary' ||
+      this.phase === 'mercCamp'
     );
   }
 
@@ -1973,6 +2217,7 @@ export class GameStateManager {
         relicIds: this.relicIds,
         stashedGold: this.stashedGold,
         pendingReliquary: this.pendingReliquary,
+        pendingAlly: this.pendingAlly,
       },
     };
   }
@@ -2002,6 +2247,7 @@ export class GameStateManager {
     gsm.relicIds = save.run.relicIds ?? [];
     gsm.stashedGold = save.run.stashedGold ?? 0;
     gsm.pendingReliquary = save.run.pendingReliquary ?? [];
+    gsm.pendingAlly = save.run.pendingAlly ?? null;
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -2038,6 +2284,7 @@ export interface RunSave {
     relicIds?: string[];
     stashedGold?: number;
     pendingReliquary?: string[];
+    pendingAlly?: { block: SrdStatBlock; label: string; floorsLeft: number } | null;
   };
 }
 
