@@ -149,3 +149,65 @@ describe('GameStateManager — event rooms', () => {
     expect(gsm.snapshot().phase).toBe('exploration');
   });
 });
+
+/** Enter the slice's first room as an `event`, then force a specific event id. */
+async function forcedEvent(id: string) {
+  initializeRNG(`fe-${id}`);
+  wireDiceToSeededRng();
+  const party = await makeParty();
+  const map = generateDungeon(`fe-${id}`, SLICE_DUNGEON);
+  const targetId = map.rooms[map.entranceId].exits[0];
+  map.rooms[targetId].kind = 'event';
+  const gsm = new GameStateManager(party, map, `fe-${id}`);
+  await gsm.execute({ type: 'move', roomId: targetId });
+  // @ts-expect-error — swap in the event we want to test.
+  gsm.pendingEventId = id;
+  return { gsm, party, map, targetId };
+}
+
+describe('GameStateManager — Phase F cluster 2 run-effects', () => {
+  test('Cursed Reliquary applies a removable generic curse', async () => {
+    const { gsm, party } = await forcedEvent('cursed-reliquary');
+    await gsm.execute({ type: 'eventChoose', index: 0 });
+    const snap = gsm.snapshot();
+    expect(snap.curses.some((c) => /Reliquary/i.test(c))).toBe(true);
+    expect(
+      party.members.every((m) =>
+        m.traits.some((t) => t.name.startsWith('Curse:') && t.savingThrowBonus === -1),
+      ),
+    ).toBe(true);
+
+    // A shrine Mend lifts it.
+    const restId = Object.values(gsm.map.rooms).find((r) => r.kind !== 'entrance')!.id;
+    gsm.map.rooms[gsm.snapshot().currentRoomId].exits = [restId];
+    gsm.map.rooms[restId].kind = 'shrine' as never;
+    await gsm.execute({ type: 'move', roomId: restId });
+    await gsm.execute({ type: 'shrineChoose', choice: 'mend' });
+    expect(gsm.snapshot().curses.some((c) => /Reliquary/i.test(c))).toBe(false);
+  });
+
+  test('The Tithe drops max HP and grants a greater blessing', async () => {
+    const { gsm, party } = await forcedEvent('the-tithe');
+    const maxBefore = party.members.map((m) => m.maxHP);
+    const blessBefore = gsm.snapshot().blessings.length;
+    await gsm.execute({ type: 'eventChoose', index: 0 });
+    expect(party.members.every((m, i) => m.maxHP < maxBefore[i])).toBe(true);
+    expect(gsm.snapshot().blessings.length).toBe(blessBefore + 1);
+    expect(gsm.snapshot().blessings.some((b) => b.rarity === 'greater')).toBe(true);
+  });
+
+  test('Blood Sacrifice Shrine halves one PC and buffs the party until a long rest', async () => {
+    const { gsm, party } = await forcedEvent('blood-sacrifice-shrine');
+    const hpBefore = party.members.map((m) => m.hp);
+    await gsm.execute({ type: 'eventChoose', index: 0 });
+    expect(party.members.some((m, i) => m.hp <= hpBefore[i] / 2 + 1)).toBe(true);
+    expect(party.members.every((m) => m.traits.some((t) => t.name === 'Blood Rite'))).toBe(true);
+
+    const restId = Object.values(gsm.map.rooms).find((r) => r.kind !== 'entrance')!.id;
+    gsm.map.rooms[gsm.snapshot().currentRoomId].exits = [restId];
+    gsm.map.rooms[restId].kind = 'rest' as never;
+    await gsm.execute({ type: 'move', roomId: restId });
+    await gsm.execute({ type: 'longRest' });
+    expect(party.members.some((m) => m.traits.some((t) => t.name === 'Blood Rite'))).toBe(false);
+  });
+});

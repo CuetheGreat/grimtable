@@ -3,7 +3,8 @@
 Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
 (God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, **Phase D
 (Puzzle Rooms, §6)**, **Phase E1 (magic-item expansion, §8)**, **Phase E2 (locked doors +
-map telegraph, §9)**, and **Phase F cluster 1 (chance & hazard events, §12.3)** have landed.
+map telegraph, §9)**, **Phase F cluster 1 (chance & hazard events, §12.3)**, and **Phase F
+cluster 2 (risk & sacrifice, §12.2 — incl. the Blood Altar full room)** have landed.
 Foresight/fog-of-war, elite-toll edges, one-way shortcuts (§9.2), and the rest of §12 remain
 deferred. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
@@ -582,6 +583,16 @@ This alone multiplies *perceived* variety — the same 30 kinds produce differen
 different parties.
 
 ### 12.2 Risk / sacrifice rooms
+
+> **Shipped in Phase F cluster 2:** a narrow **run-effect channel** — `resolveEventOption` now
+> also returns `runEffects: RunEffect[]` (`{ kind: 'curse' }` / `{ kind: 'grantGreaterBlessing' }`)
+> that the GSM applies; `curseIds` is generalized to carry non-god ids (`curse:reliquary`).
+> **Cursed Reliquary** (rare+ item + a removable generic curse), **Blood Sacrifice Shrine** (one
+> PC to half HP → a party `Blood Rite` +damage trait, stripped at the next long rest), **The
+> Tithe** (`burnMaxHp` 10% + a random `greater` blessing, no trial). Plus the **Blood Altar** —
+> a full `bloodAltar` `RoomKind` / `GamePhase`: repeatable HP-for-loot pulls, each pull
+> `BASE + pulls*STEP` % of max HP (floored at 1) for a `rarityStep:1` item. The §12.7 specials
+> cap is still deferred.
 
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|

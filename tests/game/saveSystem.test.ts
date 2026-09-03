@@ -192,13 +192,26 @@ describe('saveSystem', () => {
       );
       // eslint-disable-next-line no-await-in-loop
       await gsm.execute(combatRoom ?? moves[0]);
-      // Skip through any non-combat room we land on.
+      // Skip through any non-combat room we land on (leave whatever interactive phase it is).
+      const LEAVES = [
+        'leaveRest',
+        'leaveShop',
+        'leaveEvent',
+        'leaveGod',
+        'leaveShrine',
+        'leaveForge',
+        'leavePuzzle',
+        'gateLeave',
+        'leaveAltar',
+      ];
       // eslint-disable-next-line no-await-in-loop
-      while (['rest', 'shop'].includes(gsm.snapshot().phase)) {
+      while (
+        !['exploration', 'combat', 'victory', 'game_over'].includes(gsm.snapshot().phase)
+      ) {
+        const leave = gsm.availableActions().find((a) => LEAVES.includes(a.type));
+        if (!leave) break;
         // eslint-disable-next-line no-await-in-loop
-        await gsm.execute(
-          gsm.snapshot().phase === 'rest' ? { type: 'leaveRest' } : { type: 'leaveShop' },
-        );
+        await gsm.execute(leave);
       }
     }
     expect(gsm.snapshot().phase).toBe('combat');

@@ -177,6 +177,11 @@ async function playFullRun(seed: string): Promise<void> {
       const force = acts.find((a) => a.type === 'gateUnlock' && a.method === 'force');
       const pick = acts.find((a) => a.type === 'gateUnlock' && a.method === 'pick');
       await gsm.execute(key ?? force ?? pick ?? { type: 'gateLeave' });
+    } else if (snap.phase === 'bloodAltar') {
+      // One pull if the party can spare it, then step away.
+      const pull = gsm.availableActions().find((a) => a.type === 'altarPull');
+      await gsm.execute(pull ?? { type: 'leaveAltar' });
+      if (gsm.snapshot().phase === 'bloodAltar') await gsm.execute({ type: 'leaveAltar' });
     } else if (snap.phase === 'exploration') {
       // Short rest between fights if bloodied and a short rest remains.
       if (

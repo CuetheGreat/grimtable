@@ -178,6 +178,11 @@ export function blessingsForGod(godId: GodId): Blessing[] {
   return LIST.filter((b) => b.god === godId);
 }
 
+/** All `greater` blessings — the pool The Tithe draws a no-trial boon from. */
+export function greaterBlessings(): Blessing[] {
+  return LIST.filter((b) => b.rarity === 'greater');
+}
+
 export function blessingView(b: Blessing): BlessingView {
   return { id: b.id, name: b.name, rarity: b.rarity, desc: b.desc };
 }

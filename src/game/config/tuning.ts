@@ -77,6 +77,11 @@ export const TUNING = {
     PARTIAL_XP_FRACTION: 0.5,
   },
 
+  /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC
+   * pays `BASE + pulls * STEP` % of max HP (floored at 1) for one item rolled `RARITY_STEP`
+   * tiers above parity. */
+  BLOOD_ALTAR: { BASE_HP_PCT: 15, STEP_HP_PCT: 5, RARITY_STEP: 1 },
+
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
 

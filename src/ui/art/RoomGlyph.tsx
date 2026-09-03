@@ -79,6 +79,12 @@ const PATHS: Record<RoomKind, React.ReactNode> = {
       <path d="M11 21v6h10v-6M20 5l7 8" />
     </>
   ),
+  bloodAltar: (
+    <>
+      <path d="M8 24h16l-2 4H10zM10 24v-6a6 6 0 0 1 12 0v6" />
+      <path d="M16 12V4M13 6l3-3 3 3" />
+    </>
+  ),
 };
 
 export interface RoomGlyphProps {
@@ -114,6 +120,7 @@ export function roomAccent(kind: RoomKind): string {
     case 'boss':
       return 'var(--oxblood-lit)';
     case 'elite':
+    case 'bloodAltar':
       return 'var(--oxblood)';
     case 'rest':
       return 'var(--verd-lit)';

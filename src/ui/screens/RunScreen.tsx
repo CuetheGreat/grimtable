@@ -167,6 +167,8 @@ export function RunScreen() {
             <PuzzleRoomView />
           ) : snapshot.phase === 'gate' ? (
             <GateRoomView />
+          ) : snapshot.phase === 'bloodAltar' ? (
+            <BloodAltarView />
           ) : (
             <div style={S.actions}>
               {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
@@ -1607,6 +1609,51 @@ function GateRoomView() {
         )}
         <button style={S.restLeave} onClick={() => execute({ type: 'gateLeave' })}>
           Leave it
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BloodAltarView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot || !snapshot.bloodAltar) return null;
+  const a = snapshot.bloodAltar;
+  return (
+    <div
+      className="gt-frame"
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent('bloodAltar')}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <SceneBackdrop name="room-bloodAltar" scrim="center" opacity={0.28} />
+      <div
+        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('bloodAltar') }}>
+          <RoomGlyph kind="bloodAltar" size={26} />
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            The Blood Altar — {a.pulls} pull{a.pulls === 1 ? '' : 's'} taken
+          </span>
+        </div>
+        <p style={S.shopNote}>
+          {a.canAfford
+            ? `The next pull costs ${a.hpCostPct}% of every living PC's max HP.`
+            : 'The party has nothing left to give it.'}
+        </p>
+        <button
+          style={{ ...S.restChoice, opacity: a.canAfford ? 1 : 0.4 }}
+          disabled={!a.canAfford}
+          onClick={() => execute({ type: 'altarPull' })}
+        >
+          <span style={S.restChoiceName}>Bleed for a pull ({a.hpCostPct}% HP each)</span>
+          <span style={S.restChoiceDesc}>One magic item, a tier above parity. Repeatable.</span>
+        </button>
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveAltar' })}>
+          Step away
         </button>
       </div>
     </div>

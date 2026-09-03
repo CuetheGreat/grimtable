@@ -15,6 +15,7 @@ export type GamePhase =
   | 'forge'
   | 'puzzle'
   | 'gate'
+  | 'bloodAltar'
   | 'game_over'
   | 'victory';
 
@@ -46,7 +47,9 @@ export type GameAction =
   | { type: 'leavePuzzle' }
   | { type: 'useConsumable'; itemName: string; pcName?: string } // drink/apply a consumable in exploration
   | { type: 'gateUnlock'; method: 'force' | 'pick' | 'key' } // try a locked door
-  | { type: 'gateLeave' }; // walk away from a locked door
+  | { type: 'gateLeave' } // walk away from a locked door
+  | { type: 'altarPull' } // Blood Altar: pay HP for a loot pull
+  | { type: 'leaveAltar' }; // step away from the Blood Altar
 
 export interface ActionResult {
   ok: boolean;

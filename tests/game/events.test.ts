@@ -418,3 +418,54 @@ describe('Phase F cluster 1 — chance & hazard events', () => {
     }
   });
 });
+
+describe('Phase F cluster 2 — risk & sacrifice events', () => {
+  const NEW_IDS = ['cursed-reliquary', 'blood-sacrifice-shrine', 'the-tithe'];
+
+  test('all three rows are present, unique, with one safe Leave and act-2/3 weight', () => {
+    for (const id of NEW_IDS) {
+      const ev = eventById(id);
+      expect(ev, id).toBeDefined();
+      expect(ev!.options.filter((o) => o.safe)).toHaveLength(1);
+      expect(ev!.weight(2) + ev!.weight(3)).toBeGreaterThan(0);
+    }
+  });
+
+  test('burnMaxHp lowers every member maxHP ~pct% and clamps current HP', async () => {
+    const party = await makeParty('burn');
+    const before = party.members.map((m) => ({ max: m.maxHP, hp: m.hp }));
+    applyEventEffect(party, { kind: 'burnMaxHp', pct: 10 }, 's');
+    party.members.forEach((m, i) => {
+      expect(m.maxHP).toBeLessThan(before[i].max);
+      expect(m.maxHP).toBeGreaterThanOrEqual(Math.floor(before[i].max * 0.88));
+      expect(m.hp).toBeLessThanOrEqual(m.maxHP);
+    });
+  });
+
+  test('partyDamageBuff grants a Blood Rite damage trait to living members', async () => {
+    const party = await makeParty('brite');
+    applyEventEffect(party, { kind: 'partyDamageBuff', amount: 2 }, 's');
+    expect(
+      party.members.every((m) =>
+        m.traits.some((t) => t.name === 'Blood Rite' && t.damageBonus === 2),
+      ),
+    ).toBe(true);
+  });
+
+  test('resolveEventOption surfaces run-effects: a curse and a greater-blessing grant', async () => {
+    const rel = resolveEventOption(await makeParty('r'), eventById('cursed-reliquary')!, 0, 's', 5);
+    expect(rel.runEffects).toContainEqual({
+      kind: 'curse',
+      id: 'reliquary',
+      label: "the Reliquary's Hunger",
+    });
+    expect(rel.notes.some((n) => /\(.*\) →/.test(n))).toBe(true); // the gainItem note
+
+    const titheParty = await makeParty('t');
+    const maxBefore = titheParty.members.map((m) => m.maxHP);
+    const tithe = resolveEventOption(titheParty, eventById('the-tithe')!, 0, 's', 5);
+    expect(tithe.runEffects).toContainEqual({ kind: 'grantGreaterBlessing' });
+    // burnMaxHp runs in-loop; the greater-blessing grant is deferred to the GSM.
+    expect(titheParty.members.every((m, i) => m.maxHP < maxBefore[i])).toBe(true);
+  });
+});

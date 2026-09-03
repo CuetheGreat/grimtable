@@ -47,6 +47,7 @@ import {
   blessingsForGod,
   blessingView,
   defaultRunModifiers,
+  greaterBlessings,
   offerBlessings,
   type BlessingView,
   type RunModifiers,
@@ -120,6 +121,8 @@ export interface RunSnapshot {
   puzzle: PuzzleView | null;
   /** The locked door the party is standing at (null unless `phase === 'gate'`). */
   gate: GateView | null;
+  /** The Blood Altar's state (null unless `phase === 'bloodAltar'`). */
+  bloodAltar: BloodAltarView | null;
   /** Shared party level (all PCs advance together) — `min(20, floor + bonusLevels)`. */
   partyLevel: number;
   /** Raw XP still needed for the next bonus level; 0 at level 20. */
@@ -147,6 +150,15 @@ export interface GateView {
   pickDc: number;
   /** The Keeper's Passkey is active (locks auto-open on entry — informational here). */
   freeOpen: boolean;
+}
+
+export interface BloodAltarView {
+  /** Pulls already taken this visit. */
+  pulls: number;
+  /** % of max HP each living PC pays for the next pull. */
+  hpCostPct: number;
+  /** Every living PC would keep ≥ 1 HP after the next pull. */
+  canAfford: boolean;
 }
 
 export interface ForgeUpgradeCandidate {
@@ -179,6 +191,11 @@ export interface ForgeView {
 }
 
 const SHORT_RESTS_PER_FLOOR = TUNING.SHORT_RESTS_PER_FLOOR;
+
+/** Non-god curse ids (from events) → display label. God curses are `curse:<godId>`. */
+const GENERIC_CURSE_LABELS: Record<string, string> = {
+  reliquary: "the Reliquary's Hunger",
+};
 
 /** Raw XP the bank must reach for the next bonus level at the party's current level. */
 export function bonusLevelCost(level: number): number {
@@ -230,6 +247,9 @@ export class GameStateManager {
    * itself lives on `map.rooms[id].lock` and serializes with the map. */
   private pendingGateRoomId: string | null = null;
 
+  /** Blood Altar visit state — just the escalating pull count. */
+  private pendingBloodAltar: { pulls: number } | null = null;
+
   /** Hybrid leveling: extra levels earned from banked XP, on top of the per-floor milestone. */
   private bonusLevels = 0;
   /** Raw encounter/event XP accumulated toward the next bonus level. */
@@ -271,6 +291,7 @@ export class GameStateManager {
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
+      bloodAltar: this.phase === 'bloodAltar' ? this.bloodAltarView() : null,
       favor: this.favor,
       blessings: this.blessingIds
         .map((id) => blessingById(id))
@@ -326,8 +347,9 @@ export class GameStateManager {
   }
 
   private curseName(curseId: string): string {
-    const godId = curseId.replace(/^curse:/, '') as GodId;
-    return `Curse: ${godById(godId).name}'s Displeasure`;
+    const s = curseId.replace(/^curse:/, '');
+    if (GENERIC_CURSE_LABELS[s]) return `Curse: ${GENERIC_CURSE_LABELS[s]}`;
+    return `Curse: ${godById(s as GodId).name}'s Displeasure`;
   }
 
   /** True if any member is carrying a Skeleton Key. */
@@ -351,6 +373,17 @@ export class GameStateManager {
       pickDc: dcFor(lock.tier, L),
       freeOpen: this.mods.freeLockOpen,
     };
+  }
+
+  private bloodAltarView(): BloodAltarView {
+    const pulls = this.pendingBloodAltar?.pulls ?? 0;
+    const hpCostPct =
+      TUNING.BLOOD_ALTAR.BASE_HP_PCT + pulls * TUNING.BLOOD_ALTAR.STEP_HP_PCT;
+    const living = this.party.members.filter((m) => m.hp > 0 && !m.isDead());
+    const canAfford =
+      living.length > 0 &&
+      living.every((m) => m.hp - Math.ceil((m.maxHP * hpCostPct) / 100) >= 1);
+    return { pulls, hpCostPct, canAfford };
   }
 
   /** ✦ regex for an enhanceable "+1 …" / "+2 …" line. */
@@ -604,7 +637,10 @@ export class GameStateManager {
         const p = this.pendingPuzzle;
         if (!p) return [{ type: 'leavePuzzle' as const }];
         if (p.stage === 'riddle' && p.riddle) {
-          return p.riddle.answers.map((_, index) => ({ type: 'puzzleAnswer' as const, index }));
+          return [
+            ...p.riddle.answers.map((_, index) => ({ type: 'puzzleAnswer' as const, index })),
+            { type: 'leavePuzzle' as const },
+          ];
         }
         if (p.stage === 'reward') {
           const acts: GameAction[] = p.reward?.choices?.length
@@ -638,6 +674,12 @@ export class GameStateManager {
         if (!g.forceTried) acts.push({ type: 'gateUnlock', method: 'force' });
         if (!g.pickTried) acts.push({ type: 'gateUnlock', method: 'pick' });
         acts.push({ type: 'gateLeave' });
+        return acts;
+      }
+      case 'bloodAltar': {
+        const acts: GameAction[] = [];
+        if (this.bloodAltarView().canAfford) acts.push({ type: 'altarPull' });
+        acts.push({ type: 'leaveAltar' });
         return acts;
       }
       default:
@@ -710,6 +752,12 @@ export class GameStateManager {
         this.phase = 'exploration';
         this.pendingGateRoomId = null;
         return { ok: true, notes: ['You leave the door and move on.'] };
+      case 'altarPull':
+        return this.altarPull();
+      case 'leaveAltar':
+        this.phase = 'exploration';
+        this.pendingBloodAltar = null;
+        return { ok: true, notes: ['You step away from the altar.'] };
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -869,6 +917,11 @@ export class GameStateManager {
     } else if (next.kind === 'puzzle') {
       next.hydrated = true;
       notes.push(...this.enterPuzzle(next, roomId));
+    } else if (next.kind === 'bloodAltar') {
+      next.hydrated = true;
+      this.pendingBloodAltar = { pulls: 0 };
+      this.phase = 'bloodAltar';
+      notes.push('An altar slick with old blood. It trades power for pain — again and again.');
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${next.kind} room. Nothing of note.`);
@@ -886,7 +939,7 @@ export class GameStateManager {
       this.pendingEventId = null;
       return { ok: false, error: 'unknown event' };
     }
-    const { notes, xp, emberstone } = resolveEventOption(
+    const { notes, xp, emberstone, runEffects } = resolveEventOption(
       this.party,
       ev,
       index,
@@ -896,6 +949,21 @@ export class GameStateManager {
     this.phase = 'exploration';
     this.pendingEventId = null;
     if (emberstone) this.emberstone += emberstone; // note text produced by resolveEventOption
+    for (const re of runEffects) {
+      if (re.kind === 'curse') {
+        this.applyRunCurse(re.id);
+        notes.push(`A curse settles: ${this.curseName(`curse:${re.id}`)}.`);
+      } else {
+        const pool = greaterBlessings().filter((b) => !this.blessingIds.includes(b.id));
+        const pick = pool.length
+          ? new Seed(`${this.seed}:${this.currentRoomId}:tithe`).choice(pool)
+          : null;
+        const name = pick ? this.grantBlessing(pick.id) : null;
+        notes.push(
+          name ? `A greater blessing takes hold: ${name}.` : 'The blessing finds no purchase.',
+        );
+      }
+    }
     const levelNotes = xp > 0 ? await this.bankXp(xp) : [];
     if (xp > 0) notes.push(`+${xp} XP.`);
     return { ok: true, notes: [...notes, ...levelNotes] };
@@ -926,6 +994,19 @@ export class GameStateManager {
 
   private applyCurse(godId: GodId): void {
     const cid = `curse:${godId}`;
+    if (this.curseIds.includes(cid)) return;
+    this.curseIds.push(cid);
+    const name = this.curseName(cid);
+    for (const m of this.party.members) {
+      if (m.isDead()) continue;
+      if (m.traits.some((t) => t.name === name)) m.removeTrait(name);
+      m.addTrait({ name, source: 'feat', savingThrowBonus: -1 });
+    }
+  }
+
+  /** A non-god curse from an event (e.g. the Cursed Reliquary). Same shape as `applyCurse`. */
+  private applyRunCurse(slug: string): void {
+    const cid = `curse:${slug}`;
     if (this.curseIds.includes(cid)) return;
     this.curseIds.push(cid);
     const name = this.curseName(cid);
@@ -1464,6 +1545,37 @@ export class GameStateManager {
     return { ...res, notes: [unlockNote, ...(res.notes ?? [])] };
   }
 
+  /* -- Blood Altar (docs/core-gameplay-design.md §12.2) -- */
+
+  private altarPull(): ActionResult {
+    if (this.phase !== 'bloodAltar' || !this.pendingBloodAltar) {
+      return { ok: false, error: 'not at a blood altar' };
+    }
+    const v = this.bloodAltarView();
+    if (!v.canAfford) return { ok: false, error: 'the party is too weak to bleed further' };
+    for (const m of this.party.members) {
+      if (m.hp <= 0 || m.isDead()) continue;
+      m.hp = Math.max(1, m.hp - Math.ceil((m.maxHP * v.hpCostPct) / 100));
+    }
+    const item = rollOneItem(
+      `${this.seed}:${this.currentRoomId}:altar:${this.pendingBloodAltar.pulls}`,
+      this.avgLevel(),
+      { rarityStep: TUNING.BLOOD_ALTAR.RARITY_STEP },
+    );
+    const { recipient, equipped } = awardItem(this.party, item);
+    this.pendingBloodAltar.pulls += 1;
+    const next = this.bloodAltarView();
+    return {
+      ok: true,
+      notes: [
+        `The altar drinks — ${v.hpCostPct}% HP each. ${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`,
+        next.canAfford
+          ? `The next pull will cost ${next.hpCostPct}%.`
+          : 'You have nothing left to give it.',
+      ],
+    };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -1592,6 +1704,10 @@ export class GameStateManager {
       }
       this.tempered = false;
     }
+    // Blood Sacrifice Shrine's buff also lapses on a long rest.
+    for (const m of this.party.members) {
+      if (m.traits.some((t) => t.name === 'Blood Rite')) m.removeTrait('Blood Rite');
+    }
     this.party.longRestAll();
     this.phase = 'exploration';
     return { ok: true, notes: ['The party takes a long rest. HP, slots, and resources restored.'] };
@@ -1635,7 +1751,8 @@ export class GameStateManager {
       this.phase === 'event' ||
       this.phase === 'shrine' ||
       this.phase === 'forge' ||
-      this.phase === 'gate'
+      this.phase === 'gate' ||
+      this.phase === 'bloodAltar'
     );
   }
 
@@ -1662,6 +1779,7 @@ export class GameStateManager {
         tempered: this.tempered,
         forgeOps: this.forgeOps,
         pendingGateRoomId: this.pendingGateRoomId,
+        bloodAltarPulls: this.pendingBloodAltar?.pulls ?? 0,
       },
     };
   }
@@ -1685,6 +1803,8 @@ export class GameStateManager {
     gsm.tempered = save.run.tempered ?? false;
     gsm.forgeOps = save.run.forgeOps ?? 0;
     gsm.pendingGateRoomId = save.run.pendingGateRoomId ?? null;
+    gsm.pendingBloodAltar =
+      save.run.phase === 'bloodAltar' ? { pulls: save.run.bloodAltarPulls ?? 0 } : null;
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -1715,6 +1835,7 @@ export interface RunSave {
     tempered?: boolean;
     forgeOps?: number;
     pendingGateRoomId?: string | null;
+    bloodAltarPulls?: number;
   };
 }
 

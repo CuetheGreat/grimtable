@@ -233,7 +233,7 @@ describe('generateDungeon — pacing guarantees', () => {
     // The debt bag keeps combat dominant; guarantees add a handful of reward rooms per third.
     // Two guaranteed landmarks can land one hop apart on some seeds (both locked → the
     // de-cluster pass leaves them) — that is acceptable, so adjacency itself isn't asserted.
-    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge', 'puzzle']);
+    const BIG = new Set(['shop', 'treasure', 'event', 'god', 'forge', 'puzzle', 'bloodAltar']);
     for (const seed of SEEDS) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
       const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);

@@ -34,7 +34,16 @@ export type EventEffect =
   | { kind: 'gainEmberstone'; amount: number }
   | { kind: 'salvageItem' } // consume the least-valuable held magic item → Emberstone by rarity
   | { kind: 'wheelSpin' } // seeded pick of one WHEEL_SEGMENTS entry, then apply its effects
-  | { kind: 'gainNamedItem'; name: string }; // award a specific MAGIC_ITEMS entry (incl. utility/quest)
+  | { kind: 'gainNamedItem'; name: string } // award a specific MAGIC_ITEMS entry (incl. utility/quest)
+  | { kind: 'burnMaxHp'; pct: number } // permanent −pct% max HP this run (pure — mutates party)
+  | { kind: 'partyDamageBuff'; amount: number } // a 'Blood Rite' trait, +dmg until the next long rest
+  | { kind: 'applyCurse'; id: string; label: string } // → runEffects (the GSM owns curseIds)
+  | { kind: 'grantGreaterBlessing' }; // → runEffects (the GSM owns blessingIds / mods)
+
+/** Run-scoped effects an event asks the GameStateManager to apply (it owns curse/blessing state). */
+export type RunEffect =
+  | { kind: 'curse'; id: string; label: string }
+  | { kind: 'grantGreaterBlessing' };
 
 export interface EventRequirement {
   item?: string;
@@ -432,6 +441,63 @@ export const EVENT_TABLE: DungeonEvent[] = [
       LEAVE,
     ],
   },
+  {
+    id: 'cursed-reliquary',
+    title: 'The Cursed Reliquary',
+    body:
+      'A reliquary of black iron sits open on a bier, and inside it something valuable glints. ' +
+      'The air around it is wrong — a low, patient hunger.',
+    weight: (a) => [0, 2, 3, 3][a],
+    options: [
+      {
+        label: 'Take the reliquary and bear its weight',
+        outcomes: {
+          onPass: [
+            { kind: 'gainItem', rarityStep: 1 },
+            { kind: 'applyCurse', id: 'reliquary', label: "the Reliquary's Hunger" },
+          ],
+        },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'blood-sacrifice-shrine',
+    title: 'The Blood Sacrifice Shrine',
+    body:
+      'A basin of dark stone, a groove worn into its lip by a thousand offerings. It wants one ' +
+      "of you, and it will pay the whole party back in fury — until you next lie down to sleep.",
+    weight: (a) => [0, 3, 3, 2][a],
+    options: [
+      {
+        label: 'Open a vein on the altar-stone',
+        outcomes: {
+          onPass: [
+            { kind: 'damagePct', pct: 50, target: 'one' },
+            { kind: 'partyDamageBuff', amount: 2 },
+          ],
+        },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'the-tithe',
+    title: 'The Tithe',
+    body:
+      'A faceless collector waits by a ledger. "A tithe," it says, "paid in living flesh — a ' +
+      'tenth of what keeps you all standing. In return, a gift no god need weigh you for."',
+    weight: (a) => [0, 1, 2, 3][a],
+    options: [
+      {
+        label: 'Pay the tithe in living flesh',
+        outcomes: {
+          onPass: [{ kind: 'burnMaxHp', pct: 10 }, { kind: 'grantGreaterBlessing' }],
+        },
+      },
+      LEAVE,
+    ],
+  },
 ];
 
 /* -- resolution -- */
@@ -576,6 +642,26 @@ export function applyEventEffect(party: Party, effect: EventEffect, seed: string
       notes.push(`${effect.name}: ${hit.map((m) => m.name).join(', ')}.`);
       break;
     }
+    case 'burnMaxHp': {
+      for (const m of party.members) {
+        const cut = Math.ceil((m.maxHP * effect.pct) / 100);
+        m.maxHP = Math.max(1, m.maxHP - cut);
+        if (m.hp > m.maxHP) m.hp = m.maxHP;
+      }
+      notes.push(`The tithe is paid in flesh — everyone's maximum HP falls ${effect.pct}%.`);
+      break;
+    }
+    case 'partyDamageBuff': {
+      for (const m of living(party)) {
+        if (m.traits.some((t) => t.name === 'Blood Rite')) m.removeTrait('Blood Rite');
+        m.addTrait({ name: 'Blood Rite', source: 'feat', damageBonus: effect.amount });
+      }
+      notes.push(`Blood answers blood — +${effect.amount} damage until the next long rest.`);
+      break;
+    }
+    case 'applyCurse':
+    case 'grantGreaterBlessing':
+      break; // routed to runEffects by resolveEventOption (the GSM owns that state)
     case 'wheelSpin': {
       const seg =
         WHEEL_SEGMENTS[new Seed(`${seed}:wheel`).nextInt(0, WHEEL_SEGMENTS.length - 1)];
@@ -641,18 +727,19 @@ export function resolveEventOption(
   index: number,
   seed: string,
   partyLevel: number,
-): { notes: string[]; xp: number; emberstone: number } {
+): { notes: string[]; xp: number; emberstone: number; runEffects: RunEffect[] } {
   const opt = ev.options[index];
-  if (!opt) return { notes: ['Nothing happens.'], xp: 0, emberstone: 0 };
-  if (opt.safe) return { notes: ['You move on.'], xp: 0, emberstone: 0 };
+  if (!opt) return { notes: ['Nothing happens.'], xp: 0, emberstone: 0, runEffects: [] };
+  if (opt.safe) return { notes: ['You move on.'], xp: 0, emberstone: 0, runEffects: [] };
 
   const unmet = requirementUnmet(opt.requires, party);
-  if (unmet) return { notes: [`You can't — it ${unmet}.`], xp: 0, emberstone: 0 };
+  if (unmet) return { notes: [`You can't — it ${unmet}.`], xp: 0, emberstone: 0, runEffects: [] };
 
   let effects: EventEffect[];
   let xp = 0;
   let emberstone = 0;
   const notes: string[] = [];
+  const runEffects: RunEffect[] = [];
 
   if (opt.check) {
     const res = resolveSoloCheck(
@@ -693,7 +780,16 @@ export function resolveEventOption(
       }
       continue;
     }
+    if (fx.kind === 'applyCurse') {
+      runEffects.push({ kind: 'curse', id: fx.id, label: fx.label });
+      notes.push(`Something latches on: ${fx.label}.`);
+      continue;
+    }
+    if (fx.kind === 'grantGreaterBlessing') {
+      runEffects.push({ kind: 'grantGreaterBlessing' });
+      continue;
+    }
     notes.push(...applyEventEffect(party, fx, `${seed}:opt${index}:fx`));
   }
-  return { notes, xp, emberstone };
+  return { notes, xp, emberstone, runEffects };
 }

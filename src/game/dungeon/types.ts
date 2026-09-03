@@ -16,7 +16,8 @@ export type RoomKind =
   | 'puzzle'
   | 'shrine'
   | 'god'
-  | 'forge';
+  | 'forge'
+  | 'bloodAltar';
 
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 
