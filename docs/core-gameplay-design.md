@@ -2,9 +2,10 @@
 
 Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
 (God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, **Phase D
-(Puzzle Rooms, §6)**, **Phase E1 (magic-item expansion, §8)**, and **Phase E2 (locked doors +
-map telegraph, §9)** have landed. Foresight/fog-of-war, elite-toll edges, and one-way shortcuts
-(§9.2) remain deferred. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+(Puzzle Rooms, §6)**, **Phase E1 (magic-item expansion, §8)**, **Phase E2 (locked doors +
+map telegraph, §9)**, and **Phase F cluster 1 (chance & hazard events, §12.3)** have landed.
+Foresight/fog-of-war, elite-toll edges, one-way shortcuts (§9.2), and the rest of §12 remain
+deferred. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -591,6 +592,14 @@ different parties.
 | **Blood Sacrifice Shrine** | uncommon | event | One PC drops to half HP → party +2 damage until next long rest. → `healPct` negative + a `RunModifiers` field. |
 
 ### 12.3 Chance / luck rooms
+
+> **Shipped in Phase F cluster 1** (`events.ts`, no engine changes beyond two pure
+> `EventEffect` kinds): **Wheel of Fortune** (`wheelSpin` — 8 seeded `WHEEL_SEGMENTS`, gold /
+> item / hp / exhaustion / poison, no Blessing segment), **Arcade Beggars** (a CHA gamble;
+> `onFail` docks a gold cut + hurts a PC), plus **Poison Garden** (§12.5 — a CON check, or a
+> safe path when a Periapt is held) and **The Locksmith** (§12.6 — `gainNamedItem` sells a
+> Skeleton Key / Vault Key for gold). The §12.7 specials cap is still deferred — these join the
+> weighted `pickEvent` pool and can recur.
 
 | Room | Rarity | Form | Design → hook |
 |---|---|---|---|

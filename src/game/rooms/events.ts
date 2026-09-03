@@ -32,7 +32,9 @@ export type EventEffect =
   | { kind: 'exhaustion'; levels: number; target?: 'party' | 'one' }
   | { kind: 'condition'; name: string; target?: 'party' | 'one' }
   | { kind: 'gainEmberstone'; amount: number }
-  | { kind: 'salvageItem' }; // consume the least-valuable held magic item → Emberstone by rarity
+  | { kind: 'salvageItem' } // consume the least-valuable held magic item → Emberstone by rarity
+  | { kind: 'wheelSpin' } // seeded pick of one WHEEL_SEGMENTS entry, then apply its effects
+  | { kind: 'gainNamedItem'; name: string }; // award a specific MAGIC_ITEMS entry (incl. utility/quest)
 
 export interface EventRequirement {
   item?: string;
@@ -332,6 +334,104 @@ export const EVENT_TABLE: DungeonEvent[] = [
       LEAVE,
     ],
   },
+  {
+    id: 'wheel-of-fortune',
+    title: 'The Wheel of Fortune',
+    body:
+      'A tall iron wheel, its rim painted in eight worn wedges: 200 gp · a fine trinket · a ' +
+      'useful draught · a fat purse · dust and cobwebs · a jolt · a wave of weariness · a ' +
+      'sickly haze. One free pull. It will not stop where you want it to.',
+    weight: (a) => [0, 3, 4, 3][a],
+    options: [
+      { label: 'Give the wheel a spin', outcomes: { onPass: [{ kind: 'wheelSpin' }] } },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'poison-garden',
+    title: 'The Poison Garden',
+    body:
+      'A walled plot choked with black nightshade and weeping sap. A single luminous bloom sits ' +
+      'at the centre — and the air between here and there is thick enough to chew.',
+    weight: (a) => [0, 4, 3, 2][a],
+    options: [
+      {
+        label: 'Wade to the bloom at the centre',
+        check: { ability: 'con', tier: 'medium', tags: ['survival'] },
+        outcomes: {
+          onPass: [{ kind: 'gainItem', rarityStep: 1 }],
+          onFail: [
+            { kind: 'condition', name: 'Poisoned', target: 'party' },
+            { kind: 'damagePct', pct: 8, target: 'party' },
+          ],
+        },
+      },
+      {
+        label: 'Walk it calmly — your ward holds',
+        requires: { item: 'Periapt of Proof against Poison' },
+        outcomes: { onPass: [{ kind: 'gainItem', rarityStep: 1 }] },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'the-locksmith',
+    title: 'The Locksmith',
+    body:
+      'A hunched artisan at a bench of blanks and files. "Doors, doors, always doors," she ' +
+      'mutters. "I can shape you a way through most of them — for coin."',
+    weight: (a) => [0, 2, 4, 4][a],
+    options: [
+      {
+        label: 'Buy a Skeleton Key (120 gp)',
+        requires: { gold: 120 },
+        outcomes: {
+          onPass: [
+            { kind: 'loseGold', amount: 120 },
+            { kind: 'gainNamedItem', name: 'Skeleton Key' },
+          ],
+        },
+      },
+      {
+        label: 'Commission a Vault Key (400 gp)',
+        requires: { gold: 400 },
+        outcomes: {
+          onPass: [
+            { kind: 'loseGold', amount: 400 },
+            { kind: 'gainNamedItem', name: 'Vault Key' },
+          ],
+        },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'arcade-beggars',
+    title: 'The Arcade Beggars',
+    body:
+      'A knot of ragged figures around a cracked lantern, palms out. Feed them and their luck ' +
+      'might rub off on you — or a bad throw sours the whole lot and they turn on you.',
+    weight: (a) => [0, 3, 2, 2][a],
+    options: [
+      {
+        label: 'Feed the beggars and press your luck (40 gp)',
+        requires: { gold: 40 },
+        check: { skill: 'Persuasion', ability: 'cha', tier: 'medium', tags: ['social'] },
+        outcomes: {
+          onPass: [
+            { kind: 'loseGold', amount: 40 },
+            { kind: 'gainItem' },
+            { kind: 'gainItem', consumable: true },
+          ],
+          onFail: [
+            { kind: 'loseGold', amount: 20, pct: true },
+            { kind: 'damagePct', pct: 6, target: 'one' },
+          ],
+        },
+      },
+      LEAVE,
+    ],
+  },
 ];
 
 /* -- resolution -- */
@@ -398,6 +498,19 @@ export function eventView(ev: DungeonEvent, party: Party): DungeonEventView {
   };
 }
 
+/** The Wheel of Fortune's eight rim segments (docs/core-gameplay-design.md §12.3). Telegraphed
+ * in the event body; the spin picks one seeded. No Emberstone/salvage so it stays pure. */
+export const WHEEL_SEGMENTS: Array<{ label: string; effects: EventEffect[] }> = [
+  { label: '200 gp', effects: [{ kind: 'gainGold', amount: 200 }] },
+  { label: 'a fine trinket', effects: [{ kind: 'gainItem', rarityStep: 1 }] },
+  { label: 'a useful draught', effects: [{ kind: 'gainItem', consumable: true }] },
+  { label: 'a fat purse', effects: [{ kind: 'gainGoldRoll' }] },
+  { label: 'dust and cobwebs', effects: [] },
+  { label: 'a jolt', effects: [{ kind: 'damagePct', pct: 8, target: 'party' }] },
+  { label: 'a wave of weariness', effects: [{ kind: 'exhaustion', levels: 1, target: 'one' }] },
+  { label: 'a sickly haze', effects: [{ kind: 'condition', name: 'Poisoned', target: 'party' }] },
+];
+
 /** Apply one effect, returning human-readable log lines. */
 export function applyEventEffect(party: Party, effect: EventEffect, seed: string): string[] {
   const notes: string[] = [];
@@ -461,6 +574,25 @@ export function applyEventEffect(party: Party, effect: EventEffect, seed: string
       const hit = targets(effect.target);
       for (const m of hit) m.addCondition(effect.name);
       notes.push(`${effect.name}: ${hit.map((m) => m.name).join(', ')}.`);
+      break;
+    }
+    case 'wheelSpin': {
+      const seg =
+        WHEEL_SEGMENTS[new Seed(`${seed}:wheel`).nextInt(0, WHEEL_SEGMENTS.length - 1)];
+      notes.push(`The wheel clicks to a stop on: ${seg.label}.`);
+      for (let i = 0; i < seg.effects.length; i++) {
+        notes.push(...applyEventEffect(party, seg.effects[i], `${seed}:wheel:${i}`));
+      }
+      break;
+    }
+    case 'gainNamedItem': {
+      const it = MAGIC_ITEMS.find((m) => m.name === effect.name);
+      if (!it) {
+        notes.push(`Nothing here matches "${effect.name}".`);
+        break;
+      }
+      const { recipient } = awardItem(party, it);
+      notes.push(`${it.name} → ${recipient}.`);
       break;
     }
     case 'gainEmberstone':

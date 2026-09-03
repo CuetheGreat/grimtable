@@ -9,6 +9,7 @@ import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScore
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import {
   EVENT_TABLE,
+  WHEEL_SEGMENTS,
   actOf,
   pickEvent,
   eventById,
@@ -299,5 +300,121 @@ describe('the Cold Anvil (Emberstone faucet)', () => {
     const res = resolveEventOption(party, coldAnvil(), idx(/salvage/i), 'anvil-seed', 5);
     expect(res.emberstone).toBe(0);
     expect(res.notes.some((n) => /nothing worth/i.test(n))).toBe(true);
+  });
+});
+
+describe('Phase F cluster 1 — chance & hazard events', () => {
+  const NEW_IDS = ['wheel-of-fortune', 'poison-garden', 'the-locksmith', 'arcade-beggars'];
+
+  test('all four rows are present, unique, with one safe Leave and act-2/3 weight', () => {
+    for (const id of NEW_IDS) {
+      const ev = eventById(id);
+      expect(ev, id).toBeDefined();
+      expect(ev!.options.filter((o) => o.safe)).toHaveLength(1);
+      expect(ev!.weight(2) + ev!.weight(3)).toBeGreaterThan(0);
+    }
+    expect(new Set(EVENT_TABLE.map((e) => e.id)).size).toBe(EVENT_TABLE.length);
+  });
+
+  test('wheelSpin: deterministic per seed, and every segment is reachable', async () => {
+    const a = applyEventEffect(await makeParty('w1'), { kind: 'wheelSpin' }, 'seed-x');
+    const b = applyEventEffect(await makeParty('w1'), { kind: 'wheelSpin' }, 'seed-x');
+    expect(a).toEqual(b);
+
+    const seen = new Set<string>();
+    for (let i = 0; i < 80; i++) {
+      const notes = applyEventEffect(await makeParty(`w${i}`), { kind: 'wheelSpin' }, `s${i}`);
+      const label = WHEEL_SEGMENTS.find((s) => notes[0].includes(s.label))?.label;
+      if (label) seen.add(label);
+    }
+    expect(seen.size).toBe(WHEEL_SEGMENTS.length);
+  });
+
+  test('wheelSpin: the empty segment mutates nothing; a gold segment adds gold', async () => {
+    // find seeds that land on "dust and cobwebs" and on "200 gp"
+    let emptySeed: string | null = null;
+    let goldSeed: string | null = null;
+    for (let i = 0; i < 200 && (!emptySeed || !goldSeed); i++) {
+      const probe = applyEventEffect(await makeParty(`p${i}`), { kind: 'wheelSpin' }, `q${i}`);
+      if (!emptySeed && probe[0].includes('dust and cobwebs')) emptySeed = `q${i}`;
+      if (!goldSeed && probe[0].includes('200 gp')) goldSeed = `q${i}`;
+    }
+    const p1 = await makeParty('empty');
+    const g1 = p1.gold;
+    const bag1 = p1.members.reduce((n, m) => n + m.inventory.length, 0);
+    applyEventEffect(p1, { kind: 'wheelSpin' }, emptySeed!);
+    expect(p1.gold).toBe(g1);
+    expect(p1.members.reduce((n, m) => n + m.inventory.length, 0)).toBe(bag1);
+
+    const p2 = await makeParty('gold');
+    const g2 = p2.gold;
+    applyEventEffect(p2, { kind: 'wheelSpin' }, goldSeed!);
+    expect(p2.gold).toBe(g2 + 200);
+  });
+
+  test('gainNamedItem awards exactly the named item (incl. a utility/quest item)', async () => {
+    const p = await makeParty('named');
+    applyEventEffect(p, { kind: 'gainNamedItem', name: 'Skeleton Key' }, 's');
+    expect(p.members.some((m) => m.inventory.some((i) => i.name === 'Skeleton Key'))).toBe(true);
+    applyEventEffect(p, { kind: 'gainNamedItem', name: 'Vault Key' }, 's');
+    expect(p.members.some((m) => m.inventory.some((i) => i.name === 'Vault Key'))).toBe(true);
+
+    const bagBefore = p.members.reduce((n, m) => n + m.inventory.length, 0);
+    const notes = applyEventEffect(p, { kind: 'gainNamedItem', name: 'Nonexistent' }, 's');
+    expect(p.members.reduce((n, m) => n + m.inventory.length, 0)).toBe(bagBefore);
+    expect(notes.join(' ')).toMatch(/matches/i);
+  });
+
+  test('poison-garden: the Periapt path is safe; the CON path poisons + damages on a fail', async () => {
+    const idx = (ev: NonNullable<ReturnType<typeof eventById>>, re: RegExp) =>
+      ev.options.findIndex((o) => re.test(o.label));
+    const ev = eventById('poison-garden')!;
+
+    const warded = await makeParty('pg-ward');
+    warded.members[0].addItem({ name: 'Periapt of Proof against Poison', slot: 'accessory', equipped: true });
+    const okRes = resolveEventOption(warded, ev, idx(ev, /ward/i), 'pg', 5);
+    expect(okRes.xp).toBe(0);
+    expect(warded.members.some((m) => m.hasCondition('Poisoned'))).toBe(false);
+
+    const weak = await makeParty('pg-fail');
+    for (const m of weak.members) for (const k of ['con'] as const) m.abilityScores[k] = 1;
+    const hpBefore = weak.members.map((m) => m.hp);
+    const failRes = resolveEventOption(weak, ev, idx(ev, /wade/i), 'pg', 3);
+    if (/failure/.test(failRes.notes.join(' '))) {
+      expect(weak.members.some((m) => m.hasCondition('Poisoned'))).toBe(true);
+      expect(weak.members.some((m, i) => m.hp < hpBefore[i])).toBe(true);
+    }
+  });
+
+  test('the-locksmith: buying a Skeleton Key spends 120 gp and adds the item', async () => {
+    const ev = eventById('the-locksmith')!;
+    const buyIdx = ev.options.findIndex((o) => /Skeleton Key/.test(o.label));
+
+    const rich = await makeParty('ls-rich', 500);
+    const before = rich.gold;
+    const res = resolveEventOption(rich, ev, buyIdx, 'ls', 5);
+    expect(rich.gold).toBe(before - 120);
+    expect(rich.members.some((m) => m.inventory.some((i) => i.name === 'Skeleton Key'))).toBe(true);
+    expect(res.notes.join(' ')).not.toMatch(/can't/i);
+
+    const poor = await makeParty('ls-poor', 500);
+    poor.gold = 50;
+    const denied = resolveEventOption(poor, ev, buyIdx, 'ls', 5);
+    expect(denied.notes.join(' ')).toMatch(/can't/i);
+    expect(poor.gold).toBe(50);
+  });
+
+  test('arcade-beggars: onFail docks a gold cut and hurts a PC', async () => {
+    const ev = eventById('arcade-beggars')!;
+    const feedIdx = ev.options.findIndex((o) => /Feed/.test(o.label));
+    const weak = await makeParty('ab-fail', 500);
+    for (const m of weak.members) for (const k of ['cha'] as const) m.abilityScores[k] = 1;
+    const goldBefore = weak.gold;
+    const hpBefore = weak.members.map((m) => m.hp);
+    const res = resolveEventOption(weak, ev, feedIdx, 'ab', 3);
+    if (/failure/.test(res.notes.join(' '))) {
+      expect(weak.gold).toBeLessThan(goldBefore);
+      expect(weak.members.some((m, i) => m.hp < hpBefore[i])).toBe(true);
+    }
   });
 });
