@@ -19,8 +19,10 @@ import {
   awardItem,
   crafterDiscount,
   reforgePool,
+  magicItemToInventoryFields,
   type ShopEntry,
 } from '../loot/generate';
+import { consumeFromParty, applyConsumable } from '../loot/consumables';
 import { MAGIC_ITEMS, type Rarity } from '../loot/magicItems';
 import type { Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
@@ -66,7 +68,12 @@ import { floorDifficulty } from '../dungeon/config';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { BandEncounter } from '../combat/BandEncounter';
 import type { CombatEvent } from '../combat/events';
-import { CombatSession, type CombatChoice, type MonsterIntent } from '../combat/CombatSession';
+import {
+  CombatSession,
+  type CombatChoice,
+  type CombatOptions,
+  type MonsterIntent,
+} from '../combat/CombatSession';
 import { loadSpellbook } from '../combat/spellbook';
 import type { ActionResult, GameAction, GamePhase } from './actions';
 
@@ -444,7 +451,12 @@ export class GameStateManager {
   availableActions(): GameAction[] {
     switch (this.phase) {
       case 'exploration':
-        return this.currentRoom().exits.map((roomId) => ({ type: 'move', roomId }));
+        return [
+          ...this.currentRoom().exits.map((roomId) => ({ type: 'move' as const, roomId })),
+          ...this.heldConsumables()
+            .filter((c) => c.kind !== 'bypass')
+            .map((c) => ({ type: 'useConsumable' as const, itemName: c.name })),
+        ];
       case 'combat': {
         const choices = this.combat?.choices() ?? [];
         return [
@@ -542,10 +554,20 @@ export class GameStateManager {
           acts.push({ type: 'leavePuzzle' as const });
           return acts;
         }
-        // challenge stage — one assignment per living PC.
+        // challenge stage — one assignment per living PC, plus any bypass consumable that fits.
         const acts: GameAction[] = this.party.members
           .filter((m) => m.hp > 0 && !m.isDead())
           .map((m) => ({ type: 'puzzleAssign' as const, pcName: m.name }));
+        const ob = p.obstacles[p.cursor];
+        if (ob?.bypassTags?.length) {
+          for (const c of this.heldConsumables()) {
+            if (c.kind !== 'bypass') continue;
+            const cat = MAGIC_ITEMS.find((x) => x.name === c.name);
+            if (cat?.bypassTags?.some((t) => ob.bypassTags!.includes(t))) {
+              acts.push({ type: 'puzzleBypass' as const, itemName: c.name });
+            }
+          }
+        }
         acts.push({ type: 'leavePuzzle' as const });
         return acts;
       }
@@ -607,8 +629,12 @@ export class GameStateManager {
         return this.puzzleAssign(action.pcName);
       case 'puzzleClaim':
         return this.puzzleClaim(action.index);
+      case 'puzzleBypass':
+        return this.puzzleBypass(action.itemName);
       case 'leavePuzzle':
         return this.leavePuzzle();
+      case 'useConsumable':
+        return this.doUseConsumable(action.itemName, action.pcName);
       default:
         return { ok: false, error: 'unknown action' };
     }
@@ -670,6 +696,7 @@ export class GameStateManager {
           tempHpPerLevel: this.mods.startOfCombatTempHpPerLevel,
           freeRerolls: this.mods.freeRerollPerCombat,
         },
+        aura: this.combatAura(),
       });
       this.phase = 'combat';
       // The session may have already ended (e.g. a one-sided open); settle immediately.
@@ -948,7 +975,7 @@ export class GameStateManager {
       name: pick.name,
       slot: pick.slot,
       equipped: wasEquipped,
-      ...(pick.bonus ?? {}),
+      ...magicItemToInventoryFields(pick),
     });
     this.emberstone -= cost;
     this.forgeOps += 1;
@@ -1212,6 +1239,89 @@ export class GameStateManager {
     );
   }
 
+  /** Combat auras contributed by the party's *equipped* gear — recomputed each fight, never
+   * serialized. Any one bearer arms a party-wide aura; the strongest value wins. */
+  private combatAura(): CombatOptions['aura'] {
+    let regenPerRound = 0;
+    let attackBonusRound1 = 0;
+    for (const m of this.party.members) {
+      for (const it of m.inventory) {
+        if (!it.equipped) continue;
+        regenPerRound = Math.max(regenPerRound, it.auraRegenPerRound ?? 0);
+        attackBonusRound1 = Math.max(attackBonusRound1, it.auraAttackBonusRound1 ?? 0);
+      }
+    }
+    return regenPerRound || attackBonusRound1 ? { regenPerRound, attackBonusRound1 } : undefined;
+  }
+
+  /* -- consumables (see game/loot/consumables) -- */
+
+  /** Distinct consumable names the party is carrying, with what each does. */
+  private heldConsumables(): Array<{ name: string; kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']> }> {
+    const seen = new Set<string>();
+    const out: Array<{ name: string; kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']> }> = [];
+    for (const m of this.party.members) {
+      for (const it of m.inventory) {
+        if (seen.has(it.name)) continue;
+        const cat = MAGIC_ITEMS.find((x) => x.name === it.name);
+        if (!cat?.consumable) continue;
+        seen.add(it.name);
+        out.push({ name: it.name, kind: cat.consumable });
+      }
+    }
+    return out;
+  }
+
+  private doUseConsumable(itemName: string, pcName?: string): ActionResult {
+    if (this.phase !== 'exploration') {
+      return { ok: false, error: `can't use items during ${this.phase}` };
+    }
+    const r = applyConsumable(this.party, itemName, { pcName });
+    return { ok: r.ok, notes: r.notes, ...(r.ok ? {} : { error: r.notes[0] }) };
+  }
+
+  private async puzzleBypass(itemName: string): Promise<ActionResult> {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'challenge') return { ok: false, error: 'not resolving obstacles' };
+    const ob = p.obstacles[p.cursor];
+    const cat = MAGIC_ITEMS.find((x) => x.name === itemName);
+    const matches =
+      cat?.consumable === 'bypass' &&
+      !!ob.bypassTags?.length &&
+      !!cat.bypassTags?.some((t) => ob.bypassTags!.includes(t));
+    if (!matches) return { ok: false, error: `${itemName} won't help with this obstacle` };
+    if (!consumeFromParty(this.party, itemName)) {
+      return { ok: false, error: `nobody is carrying a ${itemName}` };
+    }
+    p.steps.push({
+      who: itemName,
+      ability: 'wis',
+      skill: undefined,
+      proficient: false,
+      dc: 0,
+      roll: {
+        rolls: [0],
+        chosen: 0,
+        modifier: 0,
+        total: 0,
+        mode: 'normal',
+        isCriticalHit: false,
+        isCriticalMiss: false,
+      },
+      success: true,
+    });
+    p.successes += 1;
+    p.cursor += 1;
+    const notes = [`You spend the ${itemName} and slip past the obstacle.`];
+    const done =
+      p.successes >= p.successesNeeded ||
+      p.failures > p.failuresAllowed ||
+      p.cursor >= p.obstacles.length;
+    if (done) notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
+    return { ok: true, notes };
+  }
+
   private buy(index: number): ActionResult {
     if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
     const entry = this.shopStock[index];
@@ -1258,6 +1368,10 @@ export class GameStateManager {
     const rounds = this.combat.turnState().round;
     this.combat = null;
     this.pendingEncounter = null;
+    // The round-1 aura buff is combat-scoped — make sure it never rides past the fight.
+    for (const m of this.party.members) {
+      if (m.traits.some((t) => t.name === 'Vanguard')) m.removeTrait('Vanguard');
+    }
 
     if (outcome === 'party-defeat') {
       this.phase = 'game_over';

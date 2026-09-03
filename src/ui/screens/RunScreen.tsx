@@ -43,7 +43,7 @@ import {
 } from '../audio/sfx';
 
 export function RunScreen() {
-  const { snapshot, map, party, notes, combat, execute, reset } = useGame();
+  const { snapshot, map, party, notes, combat, execute, actionsNow, reset } = useGame();
   const narrow = useIsNarrow();
   const floorRef = useRef<number | null>(null);
   const [floorWipe, setFloorWipe] = useState(0);
@@ -179,6 +179,18 @@ export function RunScreen() {
                   {label}
                 </button>
               ))}
+              {snapshot.phase === 'exploration' &&
+                actionsNow()
+                  .filter((a) => a.type === 'useConsumable')
+                  .map((a, i) => (
+                    <button
+                      key={`c${i}`}
+                      style={{ ...S.btn, borderColor: 'var(--verd-lit)' }}
+                      onClick={() => execute(a)}
+                    >
+                      Use {(a as Extract<GameAction, { type: 'useConsumable' }>).itemName}
+                    </button>
+                  ))}
             </div>
           )}
         </main>
@@ -1412,10 +1424,13 @@ function ForgeView() {
 }
 
 function PuzzleRoomView() {
-  const { snapshot, execute } = useGame();
+  const { snapshot, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.puzzle) return null;
   const p = snapshot.puzzle;
   const prog = p.progress;
+  const bypasses = actionsNow().filter(
+    (a): a is Extract<GameAction, { type: 'puzzleBypass' }> => a.type === 'puzzleBypass',
+  );
   return (
     <div
       className="gt-frame"
@@ -1478,6 +1493,15 @@ function PuzzleRoomView() {
                   {c.proficient ? ' ·prof' : ''}
                   {c.down ? ' ·down' : ''}
                 </span>
+              </button>
+            ))}
+            {bypasses.map((a, i) => (
+              <button
+                key={`b${i}`}
+                style={{ ...S.restChoice, borderColor: 'var(--verd-lit)' }}
+                onClick={() => execute(a)}
+              >
+                <span style={S.restChoiceName}>Use {a.itemName} — skip this obstacle</span>
               </button>
             ))}
           </>

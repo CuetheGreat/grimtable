@@ -55,6 +55,8 @@ interface GameContextValue {
   startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
   continueRun: () => Promise<boolean>;
   execute: (action: GameAction) => Promise<void>;
+  /** Fresh action list from the live state machine — call during render. */
+  actionsNow: () => GameAction[];
   buyBoon: (id: string) => void;
   reset: () => void;
 }
@@ -147,6 +149,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const actionsNow = useCallback(() => gsmRef.current?.availableActions() ?? [], []);
+
   const buyBoon = useCallback((id: string) => {
     setMeta((prev) => {
       const { state, ok } = buyBoonPure(prev, id);
@@ -179,6 +183,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       startRun,
       continueRun,
       execute,
+      actionsNow,
       buyBoon,
       reset,
     }),
@@ -194,6 +199,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       startRun,
       continueRun,
       execute,
+      actionsNow,
       buyBoon,
       reset,
     ],

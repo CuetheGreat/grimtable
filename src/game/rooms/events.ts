@@ -46,6 +46,8 @@ export interface EventCheck {
   skill?: string;
   tier: Tier;
   thematic?: Thematic;
+  /** Ability-check tags routing skill-check gear (see game/rooms/skillCheck). */
+  tags?: string[];
 }
 
 export interface EventOption {
@@ -528,6 +530,7 @@ export function resolveEventOption(
         skill: opt.check.skill,
         tier: opt.check.tier,
         thematic: opt.check.thematic,
+        tags: opt.check.tags,
       },
       `${seed}:opt${index}`,
       partyLevel,

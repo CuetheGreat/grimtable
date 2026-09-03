@@ -11,6 +11,7 @@ import { generateDungeon } from '../../src/game/dungeon/generator';
 import { SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
 import { TUNING } from '../../src/game/config/tuning';
+import { MAGIC_ITEMS } from '../../src/game/loot/magicItems';
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -89,8 +90,12 @@ describe('GameStateManager — forge rooms', () => {
     expect(gsm.snapshot().emberstone).toBe(10 - TUNING.FORGE.REFORGE_EMBER);
     const bram = party.member('Bram')!;
     expect(bram.inventory.some((i) => i.name === 'Cloak of Protection')).toBe(false);
-    // The uncommon accessory pool has one alternative: Stone of Good Luck.
-    expect(bram.inventory.some((i) => i.name === 'Stone of Good Luck' && !i.equipped)).toBe(true);
+    // Reforged into some *other* uncommon accessory, keeping its unequipped state.
+    const swapped = bram.inventory.find((i) => !i.equipped);
+    expect(swapped).toBeDefined();
+    const cat = MAGIC_ITEMS.find((m) => m.name === swapped!.name);
+    expect(cat?.rarity).toBe('uncommon');
+    expect(cat?.slot).toBe('accessory');
   });
 
   test('Temper adds the trait; long rest strips it; a second temper is refused', async () => {

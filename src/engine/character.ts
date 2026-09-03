@@ -193,6 +193,24 @@ export interface InventoryItem {
   damageBonus?: number;
   savingThrowBonus?: number;
   abilityCheckBonus?: number;
+  /** Skill-check gear: ability-check tags this item helps with (see game/rooms/skillCheck). */
+  checkTags?: string[];
+  /** Flat bonus added to a check whose tags intersect `checkTags`. */
+  checkTagBonus?: number;
+  /** Grants Advantage on a check whose tags intersect `checkTags`. */
+  checkTagAdvantage?: boolean;
+  /** Damage types this item grants Resistance to while equipped, lowercase (mirrors Trait). */
+  damageResistances?: string[];
+  /** Abilities whose saving throws this item always makes at Advantage while equipped. */
+  saveAdvantageAbilities?: Ability[];
+  /** Condition names this item grants Advantage on saves to avoid or end while equipped. */
+  saveAdvantageVs?: string[];
+  /** Party-wide combat aura: each conscious ally mends this much HP at the start of every round. */
+  auraRegenPerRound?: number;
+  /** Party-wide combat aura: +this to every ally's attack rolls during round 1. */
+  auraAttackBonusRound1?: number;
+  /** Wearer-only: +this to the wearer's movement speed in combat (feeds band-move budget). */
+  auraSpeedBonus?: number;
   ruleset?: MagicItemRuleset;
   equippedAt?: number;
 }
@@ -540,6 +558,8 @@ export class Character {
       requiresAction?: boolean;
       requiresSight?: boolean;
       requiresHearing?: boolean;
+      /** Extra flat modifier from the caller (e.g. tag-matched skill-check gear). */
+      bonus?: number;
     },
   ): CheckResult {
     const {
@@ -550,6 +570,7 @@ export class Character {
       requiresAction = true,
       requiresSight,
       requiresHearing,
+      bonus = 0,
     } = options ?? {};
     if (this.isIncapacitated() && !isSavingThrow && requiresAction) {
       throw new Error(`${this.name} is incapacitated and cannot take actions.`);
@@ -577,10 +598,15 @@ export class Character {
       }
     }
 
-    // Traits that grant blanket Advantage on a whole ability's saves (e.g. Gnomish Cunning).
+    // Traits (or equipped items) that grant blanket Advantage on a whole ability's saves
+    // (e.g. Gnomish Cunning, Mantle of Spell Resistance).
     let traitAdvantage = false;
     if (isSavingThrow) {
-      traitAdvantage = this.traits.some((t) => (t.saveAdvantageAbilities ?? []).includes(ability));
+      traitAdvantage =
+        this.traits.some((t) => (t.saveAdvantageAbilities ?? []).includes(ability)) ||
+        this.inventory.some(
+          (i) => i.equipped && (i.saveAdvantageAbilities ?? []).includes(ability),
+        );
     }
 
     let modifier = this.abilityModifier(ability);
@@ -592,6 +618,7 @@ export class Character {
     } else {
       modifier += this.equipmentAbilityCheckBonus();
     }
+    modifier += bonus;
     modifier -= 2 * this.exhaustionLevel();
 
     const result = rollCheck(dc, {
@@ -901,17 +928,25 @@ export class Character {
     this.traits.push(trait);
   }
 
-  /** True if any trait grants Advantage on saves to avoid or end the named condition. */
+  /** True if any trait or equipped item grants Advantage on saves to avoid or end the condition. */
   hasSaveAdvantageAgainst(condition: string): boolean {
     const want = condition.toLowerCase();
-    return this.traits.some((t) => (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want));
+    return (
+      this.traits.some((t) => (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want)) ||
+      this.inventory.some(
+        (i) => i.equipped && (i.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want),
+      )
+    );
   }
 
-  /** True if any trait grants Resistance to the named damage type. */
+  /** True if any trait or equipped item grants Resistance to the named damage type. */
   resistsDamageType(type: string): boolean {
     const want = type.toLowerCase();
-    return this.traits.some((t) =>
-      (t.damageResistances ?? []).some((d) => d.toLowerCase() === want),
+    return (
+      this.traits.some((t) => (t.damageResistances ?? []).some((d) => d.toLowerCase() === want)) ||
+      this.inventory.some(
+        (i) => i.equipped && (i.damageResistances ?? []).some((d) => d.toLowerCase() === want),
+      )
     );
   }
 

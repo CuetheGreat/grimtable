@@ -2547,4 +2547,33 @@ describe('Character', () => {
       assert.equal(characterSummary(c).isDead, false);
     });
   });
+
+  describe('equipped-item resistances and save advantage', () => {
+    test('an equipped item grants damage resistance; unequipping removes it', () => {
+      const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      assert.equal(c.resistsDamageType('fire'), false);
+      c.addItem({ name: 'Ring of Fire Resistance', slot: 'accessory', equipped: true, damageResistances: ['fire'] });
+      assert.equal(c.resistsDamageType('fire'), true);
+      assert.equal(c.resistsDamageType('Fire'), true); // case-insensitive
+      c.unequipItem('Ring of Fire Resistance');
+      assert.equal(c.resistsDamageType('fire'), false);
+    });
+
+    test('an equipped item grants save advantage vs a named condition', () => {
+      const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      assert.equal(c.hasSaveAdvantageAgainst('Frightened'), false);
+      c.addItem({ name: 'Scarab of Protection', slot: 'accessory', equipped: true, saveAdvantageVs: ['Frightened', 'Charmed'] });
+      assert.equal(c.hasSaveAdvantageAgainst('Frightened'), true);
+    });
+
+    test('an equipped item grants blanket save advantage on an ability, reaching rollAbilityCheck', () => {
+      const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      c.addItem({ name: 'Mantle of Spell Resistance', slot: 'accessory', equipped: true, saveAdvantageAbilities: ['wis'] });
+      setDiceRng(d20Queue(2, 19)); // advantage picks the 19
+      const r = c.rollAbilityCheck('wis', 10, { isSavingThrow: true });
+      resetDiceRng();
+      assert.equal(r.roll.mode, 'advantage');
+      assert.equal(r.success, true);
+    });
+  });
 });

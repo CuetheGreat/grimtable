@@ -165,6 +165,21 @@ describe('GameStateManager — puzzle rooms', () => {
     expect(party.members.some((m) => m.inventory.some((i) => i.name === 'Vault Key'))).toBe(false);
   });
 
+  test('a held Torch surfaces puzzleBypass at a light obstacle, and using it clears one step', async () => {
+    const { gsm, party, targetId } = await puzzleFixture('pz-bypass', 'mirror-hall');
+    party.members[0].addItem({ name: 'Torch' });
+    await gsm.execute({ type: 'move', roomId: targetId });
+    // mirror-hall obstacle 1 carries bypassTags: ['light'].
+    const bypass = gsm.availableActions().find((a) => a.type === 'puzzleBypass');
+    expect(bypass).toBeDefined();
+    const before = gsm.snapshot().puzzle!;
+    await gsm.execute(bypass!);
+    const after = gsm.snapshot().puzzle!;
+    expect(after.progress.successes).toBe(before.progress.successes + 1);
+    expect(after.steps.length).toBe(before.steps.length + 1);
+    expect(party.members.some((m) => m.inventory.some((i) => i.name === 'Torch'))).toBe(false);
+  });
+
   test('leavePuzzle mid-challenge forfeits into a consolation and returns to exploration', async () => {
     const { gsm, targetId } = await puzzleFixture('pz-leave', 'pressure-floor', undefined, true);
     await gsm.execute({ type: 'move', roomId: targetId });

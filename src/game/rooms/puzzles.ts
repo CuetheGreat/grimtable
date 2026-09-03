@@ -46,8 +46,9 @@ export interface PuzzleVariant {
   title: string;
   blurb: string;
   weight: (act: Act) => number;
-  /** Obstacle ability/skill specs; the tier is act-derived and the list is cycled to length. */
-  obstacles: Array<Pick<Obstacle, 'ability' | 'skill'>>;
+  /** Obstacle ability/skill specs; the tier is act-derived and the list is cycled to length.
+   * `tags` route skill-check gear; `bypassTags` let a matching consumable auto-clear it. */
+  obstacles: Array<Pick<Obstacle, 'ability' | 'skill' | 'tags' | 'bypassTags'>>;
   size: 'standard' | 'setpiece';
   /** Rider applied to the assigned PC on a failed obstacle. */
   onFail?: PuzzleRider;
@@ -69,7 +70,12 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     blurb:
       'The flagstones click and sink underfoot. Some path across them is safe; the rest drop onto spikes.',
     weight: (a) => [0, 3, 6, 6][a],
-    obstacles: [{ skill: 'Acrobatics' }, { skill: 'Athletics' }, { ability: 'dex' }, { skill: 'Perception' }],
+    obstacles: [
+      { skill: 'Acrobatics', tags: ['agility'], bypassTags: ['agility'] },
+      { skill: 'Athletics', tags: ['might'] },
+      { ability: 'dex', tags: ['agility'] },
+      { skill: 'Perception', tags: ['perception'] },
+    ],
     size: 'standard',
     onFail: 'damage8',
   },
@@ -79,7 +85,12 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     blurb:
       'A ring of glowing sigils rotates over a sealed door, rearranging itself whenever you look away.',
     weight: (a) => [0, 2, 5, 5][a],
-    obstacles: [{ skill: 'Arcana' }, { skill: 'Investigation' }, { skill: 'History' }, { ability: 'int' }],
+    obstacles: [
+      { skill: 'Arcana', tags: ['arcana', 'lore'] },
+      { skill: 'Investigation', tags: ['lore'] },
+      { skill: 'History', tags: ['lore'] },
+      { ability: 'int', tags: ['arcana', 'lore'] },
+    ],
     size: 'standard',
     advantageClass: ['Wizard', 'Sorcerer'],
     penaltyIfNotClass: true,
@@ -91,10 +102,10 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
       'A corridor of silvered glass throws back a dozen of each of you. Only one reflection ever tells the truth.',
     weight: (a) => [0, 2, 5, 5][a],
     obstacles: [
-      { skill: 'Perception' },
-      { skill: 'Investigation' },
-      { skill: 'Insight' },
-      { skill: 'Acrobatics' },
+      { skill: 'Perception', tags: ['perception'], bypassTags: ['light'] },
+      { skill: 'Investigation', tags: ['perception', 'lore'] },
+      { skill: 'Insight', tags: ['perception'] },
+      { skill: 'Acrobatics', tags: ['agility'] },
     ],
     size: 'standard',
     advantageTrait: ['Keen Senses', 'Darkvision'],
@@ -106,10 +117,10 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
       'A chained book lies open on a lectern. Its pages turn themselves, and the room grows colder as they do.',
     weight: (a) => [0, 2, 4, 5][a],
     obstacles: [
-      { skill: 'Religion' },
-      { skill: 'Insight' },
-      { skill: 'Arcana' },
-      { skill: 'Persuasion' },
+      { skill: 'Religion', tags: ['lore'] },
+      { skill: 'Insight', tags: ['lore'] },
+      { skill: 'Arcana', tags: ['arcana', 'lore'] },
+      { skill: 'Persuasion', tags: ['social'] },
     ],
     size: 'standard',
     onFail: 'frightened',
@@ -119,7 +130,12 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     title: 'The Collapsing Span',
     blurb: 'A stone bridge over a black drop sheds a chunk of itself with every step you take.',
     weight: (a) => [0, 3, 5, 6][a],
-    obstacles: [{ skill: 'Athletics' }, { skill: 'Acrobatics' }, { ability: 'con' }, { ability: 'str' }],
+    obstacles: [
+      { skill: 'Athletics', tags: ['might'] },
+      { skill: 'Acrobatics', tags: ['agility'], bypassTags: ['climb-aid'] },
+      { ability: 'con', tags: ['might'] },
+      { ability: 'str', tags: ['might'] },
+    ],
     size: 'standard',
     onFail: 'damage8',
   },
@@ -129,10 +145,10 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     blurb: 'A carved face fills the doorway. "Answer me true," it says, "and I need not test your hands."',
     weight: (a) => [0, 3, 4, 3][a],
     obstacles: [
-      { skill: 'History' },
-      { skill: 'Persuasion' },
-      { skill: 'Investigation' },
-      { ability: 'int' },
+      { skill: 'History', tags: ['lore'] },
+      { skill: 'Persuasion', tags: ['social'] },
+      { skill: 'Investigation', tags: ['lore'] },
+      { ability: 'int', tags: ['lore'] },
     ],
     size: 'standard',
     // A correct riddle answer grants advantage on every obstacle (applied in GameStateManager).
@@ -144,10 +160,10 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
       'A blast door of banded adamantine, its lock a nest of tumblers and wards. Something valuable waits behind it.',
     weight: (a) => [0, 0, 2, 3][a],
     obstacles: [
-      { skill: 'Sleight of Hand' },
-      { skill: 'Arcana' },
-      { skill: 'Athletics' },
-      { skill: 'Investigation' },
+      { skill: 'Sleight of Hand', tags: ['lockpick'] },
+      { skill: 'Arcana', tags: ['arcana', 'lore'] },
+      { skill: 'Athletics', tags: ['might'] },
+      { skill: 'Investigation', tags: ['lore'] },
     ],
     size: 'setpiece',
     requires: { item: 'Vault Key' },
@@ -181,7 +197,14 @@ export function buildPuzzleObstacles(variant: PuzzleVariant, act: Act, dcDelta: 
   const out: Obstacle[] = [];
   for (let i = 0; i < count; i++) {
     const spec = variant.obstacles[i % variant.obstacles.length];
-    out.push({ ability: spec.ability, skill: spec.skill, tier, dcDelta });
+    out.push({
+      ability: spec.ability,
+      skill: spec.skill,
+      tier,
+      dcDelta,
+      tags: spec.tags,
+      bypassTags: spec.bypassTags,
+    });
   }
   return out;
 }

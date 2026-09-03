@@ -7,8 +7,35 @@
 import { Seed } from '../rng/seed';
 import { weightedPick } from '../../utils/weightedPick';
 import { itemsForLevel, itemValue, rarityWeight, type MagicItem } from './magicItems';
-import type { Character } from '../../engine/character';
+import type { Character, InventoryItem } from '../../engine/character';
 import type { Party } from '../party/Party';
+
+/** True if `item` is used up in one go rather than worn. */
+export function isConsumable(item: MagicItem): boolean {
+  return !!item.potionHeal || !!item.consumable;
+}
+
+/**
+ * Project a catalog `MagicItem` onto the `InventoryItem` fields an equipped copy carries — the
+ * flat `bonus` fields plus the Phase-E1 skill-check / resist / aura fields. Shared by
+ * `awardItem`, the shop `buy`, and Forge Reforge so every path stamps the same shape.
+ */
+export function magicItemToInventoryFields(item: MagicItem): Partial<InventoryItem> {
+  return {
+    ...(item.bonus ?? {}),
+    ...(item.checkTags ? { checkTags: item.checkTags } : {}),
+    ...(item.checkTagBonus != null ? { checkTagBonus: item.checkTagBonus } : {}),
+    ...(item.checkTagAdvantage ? { checkTagAdvantage: item.checkTagAdvantage } : {}),
+    ...(item.damageResistances ? { damageResistances: item.damageResistances } : {}),
+    ...(item.saveAdvantageAbilities ? { saveAdvantageAbilities: item.saveAdvantageAbilities } : {}),
+    ...(item.saveAdvantageVs ? { saveAdvantageVs: item.saveAdvantageVs } : {}),
+    ...(item.auraRegenPerRound != null ? { auraRegenPerRound: item.auraRegenPerRound } : {}),
+    ...(item.auraAttackBonusRound1 != null
+      ? { auraAttackBonusRound1: item.auraAttackBonusRound1 }
+      : {}),
+    ...(item.auraSpeedBonus != null ? { auraSpeedBonus: item.auraSpeedBonus } : {}),
+  };
+}
 
 export interface TreasureHaul {
   gold: number;
@@ -57,8 +84,8 @@ export function rollOneItem(
   const level = Math.max(1, Math.min(20, avgLevel + step * 6));
   let pool = itemsForLevel(level);
   if (opts?.consumable) {
-    const potions = pool.filter((i) => i.potionHeal);
-    if (potions.length > 0) pool = potions;
+    const consumables = pool.filter(isConsumable);
+    if (consumables.length > 0) pool = consumables;
   }
   return weightedPick(
     pool.map((it) => [it, rarityWeight(it.rarity)] as [MagicItem, number]),
@@ -99,6 +126,20 @@ export function rollShop(seed: string, avgLevel: number): ShopEntry[] {
     seen.add(it.name);
     stock.push({ item: it, price: Math.round(itemValue(it) * (0.9 + rng.nextFloat() * 0.4)) });
   }
+  // A merchant always carries at least one consumable (design §8.3 "guaranteed slot").
+  if (!stock.some((e) => isConsumable(e.item))) {
+    const cons = rollOneItem(`${seed}:shopcons`, avgLevel, { consumable: true });
+    if (isConsumable(cons) && !seen.has(cons.name)) {
+      const lowIdx = stock.reduce(
+        (lo, e, i) => (itemValue(e.item) < itemValue(stock[lo].item) ? i : lo),
+        0,
+      );
+      stock[lowIdx] = {
+        item: cons,
+        price: Math.round(itemValue(cons) * (0.9 + rng.nextFloat() * 0.4)),
+      };
+    }
+  }
   return stock;
 }
 
@@ -118,7 +159,7 @@ export function crafterDiscount(stock: ShopEntry[], party: Party): ShopEntry[] {
  * equippables go to the member they most improve, and equip if it's a slot upgrade.
  */
 export function awardItem(party: Party, item: MagicItem): { recipient: string; equipped: boolean } {
-  if (item.potionHeal) {
+  if (isConsumable(item)) {
     party.members[0].addItem({ name: item.name });
     return { recipient: party.members[0].name, equipped: false };
   }
@@ -135,7 +176,7 @@ export function awardItem(party: Party, item: MagicItem): { recipient: string; e
     name: item.name,
     slot: item.slot,
     equipped,
-    ...(item.bonus ?? {}),
+    ...magicItemToInventoryFields(item),
   });
   return { recipient: recipient.name, equipped };
 }

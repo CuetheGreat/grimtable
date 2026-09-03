@@ -41,7 +41,9 @@ export type GameAction =
   | { type: 'puzzleAnswer'; index: number } // riddle stage: pick an answer
   | { type: 'puzzleAssign'; pcName: string } // challenge stage: send a PC at the current obstacle
   | { type: 'puzzleClaim'; index?: number } // reward stage: take the reward (index for a Vault choice)
-  | { type: 'leavePuzzle' };
+  | { type: 'puzzleBypass'; itemName: string } // challenge stage: spend a consumable to skip the obstacle
+  | { type: 'leavePuzzle' }
+  | { type: 'useConsumable'; itemName: string; pcName?: string }; // drink/apply a consumable in exploration
 
 export interface ActionResult {
   ok: boolean;

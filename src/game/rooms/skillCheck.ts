@@ -34,6 +34,9 @@ export interface CheckSpec {
   thematic?: Thematic;
   /** Added to the tier DC (e.g. a Blessing that eases god trials). Clamped so the DC never drops below 5. */
   dcDelta?: number;
+  /** Ability-check tags for this obstacle; an acting PC's equipped skill-check gear whose
+   * `checkTags` intersect these adds its `checkTagBonus` / `checkTagAdvantage` to the roll. */
+  tags?: string[];
 }
 
 export interface CheckResultView {
@@ -61,6 +64,11 @@ export interface Obstacle {
   tier: Tier;
   thematic?: Thematic;
   dcDelta?: number;
+  /** See `CheckSpec.tags`. */
+  tags?: string[];
+  /** Puzzle only: a held `consumable: 'bypass'` item whose `bypassTags` intersect these can
+   * auto-clear this obstacle (see GameStateManager.puzzleBypass). */
+  bypassTags?: string[];
 }
 
 export interface ChallengeResult {
@@ -149,6 +157,43 @@ function advDis(thematic?: Thematic): { advantage?: boolean; disadvantage?: bool
   return {};
 }
 
+/**
+ * Skill-check gear the acting PC is carrying that matches this obstacle's `tags`: the summed
+ * flat `checkTagBonus` and whether any matching item grants advantage. Only equipped items count.
+ */
+export function taggedGearFor(
+  pc: Character,
+  tags: string[] | undefined,
+): { bonus: number; advantage: boolean } {
+  if (!tags || tags.length === 0) return { bonus: 0, advantage: false };
+  const want = new Set(tags);
+  let bonus = 0;
+  let advantage = false;
+  for (const it of pc.inventory) {
+    if (!it.equipped || !it.checkTags?.some((t) => want.has(t))) continue;
+    bonus += it.checkTagBonus ?? 0;
+    if (it.checkTagAdvantage) advantage = true;
+  }
+  return { bonus, advantage };
+}
+
+/** The `rollAbilityCheck` options for `pc` attempting `spec`: proficiency, the thematic
+ * advantage/disadvantage, and any tag-matched skill-check gear folded in. */
+function rollOptsFor(
+  pc: Character,
+  spec: CheckSpec,
+  proficient: boolean,
+): { proficient: boolean; advantage?: boolean; disadvantage?: boolean; bonus?: number } {
+  const ad = advDis(spec.thematic);
+  const gear = taggedGearFor(pc, spec.tags);
+  return {
+    proficient,
+    advantage: ad.advantage || gear.advantage || undefined,
+    disadvantage: ad.disadvantage || undefined,
+    bonus: gear.bonus || undefined,
+  };
+}
+
 function toView(
   m: Character | null,
   ability: Ability,
@@ -197,7 +242,7 @@ export function resolveSoloCheck(
 
   const prof = isProficient(pc, spec.skill);
   const result = withSeededDice(new Seed(`${seed}:solo`), () =>
-    pc.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+    pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof)),
   );
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
 }
@@ -221,7 +266,7 @@ export function resolveAssignedCheck(
   if (!pc || pc.hp <= 0 || pc.isDead()) return toView(pc, ability, spec.skill, false, dc, null);
   const prof = isProficient(pc, spec.skill);
   const result = withSeededDice(new Seed(`${seed}:assigned`), () =>
-    pc.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+    pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof)),
   );
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
 }
@@ -251,7 +296,7 @@ export function resolvePartyCheck(
   const perMember = pool.map((m, i) => {
     const prof = isProficient(m, spec.skill);
     const result = withSeededDice(new Seed(`${seed}:pc${i}`), () =>
-      m.rollAbilityCheck(ability, dc, { proficient: prof, ...advDis(spec.thematic) }),
+      m.rollAbilityCheck(ability, dc, rollOptsFor(m, spec, prof)),
     );
     return toView(m, ability, spec.skill, prof, dc, result.roll);
   });
@@ -285,7 +330,14 @@ export function resolveSkillChallenge(
     const ob = obstacles[j];
     const step = resolveSoloCheck(
       party,
-      { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic: ob.thematic, dcDelta: ob.dcDelta },
+      {
+        ability: ob.ability,
+        skill: ob.skill,
+        tier: ob.tier,
+        thematic: ob.thematic,
+        dcDelta: ob.dcDelta,
+        tags: ob.tags,
+      },
       `${seed}:ob${j}`,
       partyLevel,
     );

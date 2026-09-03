@@ -1,8 +1,9 @@
 # Core gameplay design — rooms, rewards, navigation, boons, puzzles, forges
 
 Status: **design proposal** (partly built — Phase A, the run-structure rework, **Phase B
-(God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, and **Phase D
-(Puzzle Rooms, §6)** have landed; see `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
+(God Rooms & Blessings, §5)**, **Phase C (Forge Rooms & Emberstone, §7)**, **Phase D
+(Puzzle Rooms, §6)**, and **Phase E1 (magic-item expansion, §8)** have landed; navigation
+polish (§9) is the deferred **Phase E2**. See `~/.claude/plans/lets-plan-out-the-playful-cocoa.md`).
 Companion to `structured-imagining-feather.md` (the phased build plan),
 `src/game/progression/deferredMechanics.md` (parked engine subsystems), and
 `src/game/rooms/deferredBlessings.md` (Blessings punted from Phase B's cheap set).
@@ -383,6 +384,17 @@ pillars: skill checks, movement, survivability, utility.
 
 Target: bring `MAGIC_ITEMS` to ~55 entries, still hand‑authored, still rarity‑capped by
 `itemsForLevel`.
+
+> **Shipped in Phase E1:** `MAGIC_ITEMS` is now 46 rows across all five categories.
+> `InventoryItem` / `MagicItem` gained `checkTags` / `checkTagBonus` / `checkTagAdvantage`
+> (routed by `skillCheck.ts` via `taggedGearFor` + puzzle‑obstacle `tags`), per‑item
+> `damageResistances` / `saveAdvantageAbilities` / `saveAdvantageVs` (read by
+> `Character.resistsDamageType` / `hasSaveAdvantageAgainst` / save rolls), and combat auras
+> `auraRegenPerRound` / `auraAttackBonusRound1` / `auraSpeedBonus` (a `CombatSession` `aura`
+> option — synthetic `Vanguard` trait for round 1, per‑round regen, wearer speed). A real
+> consumable flow landed: `game/loot/consumables.ts` (`consumeFromParty`, `applyConsumable`),
+> a `{ type: 'useConsumable' }` exploration action, and `{ type: 'puzzleBypass' }` letting a
+> Torch / Grappling Hook / Dust clear a matching obstacle. `potionHeal` dice are finally rolled.
 
 ### 8.3 Drop‑source matrix (who gives what)
 

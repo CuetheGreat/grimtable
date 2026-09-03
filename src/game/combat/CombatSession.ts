@@ -95,7 +95,18 @@ export interface CombatOptions {
     /** Grants Heroic Inspiration (one free reroll) — Fortune's Favor. */
     freeRerolls?: number;
   };
+  /** Equipped-item combat auras (see game/loot/magicItems aura* fields). Recomputed from the
+   * party's gear each fight — never serialized. */
+  aura?: {
+    /** Each conscious PC mends this at the start of every round (Everburning Censer). */
+    regenPerRound?: number;
+    /** +this to every PC's attack rolls during round 1 (Banner of the Vanguard). */
+    attackBonusRound1?: number;
+  };
 }
+
+/** Synthetic trait carrying a party aura's round-1 attack bonus; stripped once round 2 opens. */
+const VANGUARD_TRAIT = 'Vanguard';
 
 export class CombatSession {
   readonly enc: BandEncounter;
@@ -105,14 +116,17 @@ export class CombatSession {
   private dodgers = new Set<string>();
   private stabilized = new Set<string>();
   private lastRound = 0;
+  private aura?: CombatOptions['aura'];
 
   constructor(enc: BandEncounter, opts: CombatOptions = {}) {
     this.enc = enc;
     this.book = opts.spellbook;
+    this.aura = opts.aura;
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, band: enc.bandOf(this.turn.actorId) });
     this.applyStartOfCombat(opts.startOfCombat);
+    this.applyAuraStart();
     // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
     this.advanceThroughNonPlayers();
   }
@@ -126,6 +140,24 @@ export class CombatSession {
         pc.addTempHP((pc.level ?? 1) * soc.tempHpPerLevel, { source: 'Blessing' });
       }
       if (soc.freeRerolls) pc.grantInspiration();
+    }
+  }
+
+  /** Party-aura round-1 buff: a synthetic +hit trait, stripped when round 2 opens (see `advanceOne`). */
+  private applyAuraStart(): void {
+    const n = this.aura?.attackBonusRound1 ?? 0;
+    if (n <= 0) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp <= 0 || pc.isDead()) continue;
+      if (!pc.traits.some((t) => t.name === VANGUARD_TRAIT)) {
+        pc.addTrait({ name: VANGUARD_TRAIT, source: 'feat', attackBonus: n });
+      }
+    }
+  }
+
+  private stripVanguard(): void {
+    for (const pc of this.enc.party.members) {
+      if (pc.traits.some((t) => t.name === VANGUARD_TRAIT)) pc.removeTrait(VANGUARD_TRAIT);
     }
   }
 
@@ -532,8 +564,19 @@ export class CombatSession {
     if (this.enc.round !== this.lastRound) {
       this.lastRound = this.enc.round;
       this.log.push({ kind: 'round', round: this.enc.round });
+      this.onRoundStart(this.enc.round);
     }
     this.log.push({ kind: 'turn', actor: slot.id, band: slot.band });
+  }
+
+  /** Per-round aura upkeep: strip the round-1 Vanguard buff once round 2 opens, then tick regen. */
+  private onRoundStart(round: number): void {
+    if (round >= 2) this.stripVanguard();
+    const regen = this.aura?.regenPerRound ?? 0;
+    if (regen <= 0) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp > 0 && !pc.isDead() && pc.hp < pc.maxHP) pc.heal(regen);
+    }
   }
 
   /** Resolve monster turns and downed-PC death saves until a conscious PC must decide, or combat ends. */
@@ -636,7 +679,12 @@ export class CombatSession {
 
   private pcSpeed(id: string): number {
     const ref = this.enc.slot(id)?.ref;
-    return ref instanceof Character ? (ref.effectiveSpeed() ?? 30) : 30;
+    if (!(ref instanceof Character)) return 30;
+    const gear = ref.inventory.reduce(
+      (s, i) => s + (i.equipped ? (i.auraSpeedBonus ?? 0) : 0),
+      0,
+    );
+    return (ref.effectiveSpeed() ?? 30) + gear;
   }
 
   /** Optional: for testing / "auto" fallback — the max damage-dealing dice for a spell at a level. */

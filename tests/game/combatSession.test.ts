@@ -338,3 +338,41 @@ describe('CombatSession', () => {
     expect(dorn.hp).toBeGreaterThanOrEqual(1 + 4 + (dorn.level ?? 1)); // 1d6(≥1) + 4 + level
   });
 });
+
+describe('CombatSession — equipped-item auras', () => {
+  test('Vanguard round-1 attack trait is present at the open and gone by round 2', async () => {
+    initializeRNG('aura-v');
+    wireDiceToSeededRng();
+    const p = await party('aura-v');
+    const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+    const session = new CombatSession(enc, {
+      spellbook: await loadSpellbook(p),
+      aura: { attackBonusRound1: 1 },
+    });
+    expect(p.members.every((m) => m.traits.some((t) => t.name === 'Vanguard'))).toBe(true);
+    let guard = 0;
+    while (session.turnState().round < 2 && !session.isOver() && guard++ < 60) {
+      session.endTurn();
+    }
+    if (!session.isOver()) {
+      expect(p.members.some((m) => m.traits.some((t) => t.name === 'Vanguard'))).toBe(false);
+    }
+  });
+
+  test('regenPerRound never lowers HP or overheals, and the fight still resolves', async () => {
+    initializeRNG('aura-r');
+    wireDiceToSeededRng();
+    const p = await party('aura-r');
+    for (const m of p.members) m.hp = Math.max(1, m.maxHP - 5);
+    const enc = new BandEncounter({ party: p, monsters: await goblins(2) });
+    const session = new CombatSession(enc, {
+      spellbook: await loadSpellbook(p),
+      aura: { regenPerRound: 2 },
+    });
+    session.runToEnd();
+    expect(session.isOver()).toBe(true);
+    for (const m of p.members) {
+      expect(m.hp).toBeLessThanOrEqual(m.maxHP); // regen respects the cap
+    }
+  });
+});
