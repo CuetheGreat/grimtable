@@ -239,6 +239,9 @@ export class GameStateManager {
   private tempered = false;
   private forgeOps = 0;
 
+  /** Shrine of the Fallen: banked "the next PC to drop auto-stabilizes" charges. */
+  private autoStabilizeCharges = 0;
+
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
   private pendingPuzzle: PendingPuzzle | null = null;
@@ -833,6 +836,7 @@ export class GameStateManager {
           freeRerolls: this.mods.freeRerollPerCombat,
         },
         aura: this.combatAura(),
+        autoStabilizeCharges: this.autoStabilizeCharges,
       });
       this.phase = 'combat';
       // The session may have already ended (e.g. a one-sided open); settle immediately.
@@ -953,7 +957,7 @@ export class GameStateManager {
       if (re.kind === 'curse') {
         this.applyRunCurse(re.id);
         notes.push(`A curse settles: ${this.curseName(`curse:${re.id}`)}.`);
-      } else {
+      } else if (re.kind === 'grantGreaterBlessing') {
         const pool = greaterBlessings().filter((b) => !this.blessingIds.includes(b.id));
         const pick = pool.length
           ? new Seed(`${this.seed}:${this.currentRoomId}:tithe`).choice(pool)
@@ -962,6 +966,28 @@ export class GameStateManager {
         notes.push(
           name ? `A greater blessing takes hold: ${name}.` : 'The blessing finds no purchase.',
         );
+      } else if (re.kind === 'grantAutoStabilize') {
+        this.autoStabilizeCharges += 1;
+        notes.push('The dead mark one of you — the next to fall this run will not stay down.');
+      } else {
+        // trophyBuff — scaled off lifetime kills.
+        const n = Math.min(3, Math.floor(this.stats.monstersDefeated / 12));
+        for (const m of this.party.members) {
+          if (m.isDead()) continue;
+          if (m.traits.some((t) => t.name === 'Trophy')) m.removeTrait('Trophy');
+          m.addTrait({
+            name: 'Trophy',
+            source: 'feat',
+            attackBonus: n >= 2 ? 1 : 0,
+            damageBonus: n,
+          });
+        }
+        notes.push(
+          n > 0
+            ? `You claim a trophy of ${this.stats.monstersDefeated} kills — +${n} damage${n >= 2 ? ', +1 to hit' : ''}, party-wide.`
+            : 'The gallery is bare — come back with more kills.',
+        );
+        if (n > 0) notes.push(...(await this.bankXp(n * TUNING.EVENT_XP_ON_SUCCESS)));
       }
     }
     const levelNotes = xp > 0 ? await this.bankXp(xp) : [];
@@ -1620,6 +1646,10 @@ export class GameStateManager {
       m.isDown(),
     ).length;
     const rounds = this.combat.turnState().round;
+    this.autoStabilizeCharges = Math.max(
+      0,
+      this.autoStabilizeCharges - this.combat.autoStabilizeUsed(),
+    );
     this.combat = null;
     this.pendingEncounter = null;
     // The round-1 aura buff is combat-scoped — make sure it never rides past the fight.
@@ -1780,6 +1810,7 @@ export class GameStateManager {
         forgeOps: this.forgeOps,
         pendingGateRoomId: this.pendingGateRoomId,
         bloodAltarPulls: this.pendingBloodAltar?.pulls ?? 0,
+        autoStabilizeCharges: this.autoStabilizeCharges,
       },
     };
   }
@@ -1805,6 +1836,7 @@ export class GameStateManager {
     gsm.pendingGateRoomId = save.run.pendingGateRoomId ?? null;
     gsm.pendingBloodAltar =
       save.run.phase === 'bloodAltar' ? { pulls: save.run.bloodAltarPulls ?? 0 } : null;
+    gsm.autoStabilizeCharges = save.run.autoStabilizeCharges ?? 0;
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -1836,6 +1868,7 @@ export interface RunSave {
     forgeOps?: number;
     pendingGateRoomId?: string | null;
     bloodAltarPulls?: number;
+    autoStabilizeCharges?: number;
   };
 }
 

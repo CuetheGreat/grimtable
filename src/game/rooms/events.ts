@@ -37,13 +37,18 @@ export type EventEffect =
   | { kind: 'gainNamedItem'; name: string } // award a specific MAGIC_ITEMS entry (incl. utility/quest)
   | { kind: 'burnMaxHp'; pct: number } // permanent −pct% max HP this run (pure — mutates party)
   | { kind: 'partyDamageBuff'; amount: number } // a 'Blood Rite' trait, +dmg until the next long rest
+  | { kind: 'elementalWeapons'; element: 'fire' | 'cold' | 'lightning'; amount: number } // permanent
   | { kind: 'applyCurse'; id: string; label: string } // → runEffects (the GSM owns curseIds)
-  | { kind: 'grantGreaterBlessing' }; // → runEffects (the GSM owns blessingIds / mods)
+  | { kind: 'grantGreaterBlessing' } // → runEffects (the GSM owns blessingIds / mods)
+  | { kind: 'grantAutoStabilize' } // → runEffects (the GSM owns the charge counter)
+  | { kind: 'trophyBuff' }; // → runEffects (the GSM scales it off RunStats.monstersDefeated)
 
 /** Run-scoped effects an event asks the GameStateManager to apply (it owns curse/blessing state). */
 export type RunEffect =
   | { kind: 'curse'; id: string; label: string }
-  | { kind: 'grantGreaterBlessing' };
+  | { kind: 'grantGreaterBlessing' }
+  | { kind: 'grantAutoStabilize' }
+  | { kind: 'trophyBuff' };
 
 export interface EventRequirement {
   item?: string;
@@ -498,6 +503,78 @@ export const EVENT_TABLE: DungeonEvent[] = [
       LEAVE,
     ],
   },
+  {
+    id: 'wandering-sage',
+    title: 'The Wandering Sage',
+    body:
+      'An old traveller sits cross-legged by the path, ringed by rubbings and broken tablets. ' +
+      '"Sit," she says. "Answer three questions about what these walls remember, and I will pay you."',
+    weight: (a) => [0, 3, 3, 2][a],
+    options: [
+      {
+        label: 'Sit and answer her riddles of history',
+        check: { ability: 'int', skill: 'Arcana', tier: 'hard', tags: ['lore', 'arcana'] },
+        outcomes: {
+          onPass: [{ kind: 'gainItem', rarityStep: 1 }, { kind: 'gainItem', consumable: true }],
+          onFail: [],
+        },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'elemental-font',
+    title: 'The Elemental Font',
+    body:
+      'A basin of restless energy — flame, frost and stormlight braided together. Dip your steel ' +
+      'and it takes on one of them, for the rest of the descent. You may only choose once.',
+    weight: (a) => [0, 3, 3, 3][a],
+    options: [
+      {
+        label: 'Bind your steel to fire',
+        outcomes: { onPass: [{ kind: 'elementalWeapons', element: 'fire', amount: 2 }] },
+      },
+      {
+        label: 'Bind your steel to cold',
+        outcomes: { onPass: [{ kind: 'elementalWeapons', element: 'cold', amount: 2 }] },
+      },
+      {
+        label: 'Bind your steel to lightning',
+        outcomes: { onPass: [{ kind: 'elementalWeapons', element: 'lightning', amount: 2 }] },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'shrine-of-the-fallen',
+    title: 'The Shrine of the Fallen',
+    body:
+      'A cairn of helms and notched blades, tended by no one. Leave something of worth and the ' +
+      'dead will spare one of you a bad death — once.',
+    weight: (a) => [0, 3, 3, 3][a],
+    options: [
+      {
+        label: 'Leave an offering (60 gp)',
+        requires: { gold: 60 },
+        outcomes: {
+          onPass: [{ kind: 'loseGold', amount: 60 }, { kind: 'grantAutoStabilize' }],
+        },
+      },
+      LEAVE,
+    ],
+  },
+  {
+    id: 'trophy-hall',
+    title: 'The Trophy Hall',
+    body:
+      "A gallery of mounted horns, skulls and hides — a tally of everything the dungeon's thrown " +
+      'at you. Claim a trophy and wear the kills like armour.',
+    weight: (a) => [0, 2, 3, 3][a],
+    options: [
+      { label: 'Claim a trophy scaled to your kill-count', outcomes: { onPass: [{ kind: 'trophyBuff' }] } },
+      LEAVE,
+    ],
+  },
 ];
 
 /* -- resolution -- */
@@ -659,8 +736,20 @@ export function applyEventEffect(party: Party, effect: EventEffect, seed: string
       notes.push(`Blood answers blood — +${effect.amount} damage until the next long rest.`);
       break;
     }
+    case 'elementalWeapons': {
+      const cap = effect.element[0].toUpperCase() + effect.element.slice(1);
+      const name = `Elemental: ${cap}`;
+      for (const m of living(party)) {
+        if (m.traits.some((t) => t.name === name)) m.removeTrait(name);
+        m.addTrait({ name, source: 'feat', damageBonus: effect.amount });
+      }
+      notes.push(`The party's weapons drink deep of ${effect.element} — +${effect.amount} damage, for good.`);
+      break;
+    }
     case 'applyCurse':
     case 'grantGreaterBlessing':
+    case 'grantAutoStabilize':
+    case 'trophyBuff':
       break; // routed to runEffects by resolveEventOption (the GSM owns that state)
     case 'wheelSpin': {
       const seg =
@@ -787,6 +876,14 @@ export function resolveEventOption(
     }
     if (fx.kind === 'grantGreaterBlessing') {
       runEffects.push({ kind: 'grantGreaterBlessing' });
+      continue;
+    }
+    if (fx.kind === 'grantAutoStabilize') {
+      runEffects.push({ kind: 'grantAutoStabilize' });
+      continue;
+    }
+    if (fx.kind === 'trophyBuff') {
+      runEffects.push({ kind: 'trophyBuff' });
       continue;
     }
     notes.push(...applyEventEffect(party, fx, `${seed}:opt${index}:fx`));

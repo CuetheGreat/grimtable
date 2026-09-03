@@ -469,3 +469,40 @@ describe('Phase F cluster 2 — risk & sacrifice events', () => {
     expect(titheParty.members.every((m, i) => m.maxHP < maxBefore[i])).toBe(true);
   });
 });
+
+describe('Phase F cluster 3 — roleplay & support events', () => {
+  const NEW_IDS = ['wandering-sage', 'elemental-font', 'shrine-of-the-fallen', 'trophy-hall'];
+
+  test('all four rows are present, unique, with one safe Leave and act-2/3 weight', () => {
+    for (const id of NEW_IDS) {
+      const ev = eventById(id);
+      expect(ev, id).toBeDefined();
+      expect(ev!.options.filter((o) => o.safe)).toHaveLength(1);
+      expect(ev!.weight(2) + ev!.weight(3)).toBeGreaterThan(0);
+    }
+  });
+
+  test('elementalWeapons adds a permanent element trait to living members', async () => {
+    const party = await makeParty('elem');
+    applyEventEffect(party, { kind: 'elementalWeapons', element: 'fire', amount: 2 }, 's');
+    expect(
+      party.members.every((m) =>
+        m.traits.some((t) => t.name === 'Elemental: Fire' && t.damageBonus === 2),
+      ),
+    ).toBe(true);
+  });
+
+  test('shrine-of-the-fallen and trophy-hall route to runEffects', async () => {
+    const sotf = resolveEventOption(
+      await makeParty('sf'),
+      eventById('shrine-of-the-fallen')!,
+      0,
+      's',
+      5,
+    );
+    expect(sotf.runEffects).toContainEqual({ kind: 'grantAutoStabilize' });
+
+    const trophy = resolveEventOption(await makeParty('th'), eventById('trophy-hall')!, 0, 's', 5);
+    expect(trophy.runEffects).toContainEqual({ kind: 'trophyBuff' });
+  });
+});

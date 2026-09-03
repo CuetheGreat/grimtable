@@ -376,3 +376,31 @@ describe('CombatSession — equipped-item auras', () => {
     }
   });
 });
+
+describe('CombatSession — Shrine of the Fallen auto-stabilize', () => {
+  test('a charge stabilizes the first PC to be found unconscious, once', async () => {
+    initializeRNG('autostab');
+    wireDiceToSeededRng();
+    const p = await party('autostab');
+    // Drop Sable before combat opens so advanceThroughNonPlayers meets her unconscious.
+    const sable = p.member('Sable')!;
+    sable.hp = 0;
+    sable.addCondition('Unconscious');
+    const failuresBefore = sable.deathSaveFailures;
+    const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+    const session = new CombatSession(enc, {
+      spellbook: await loadSpellbook(p),
+      autoStabilizeCharges: 1,
+    });
+    // Step a few turns so her slot comes up.
+    let guard = 0;
+    while (session.turnState().round < 3 && !session.isOver() && guard++ < 40) {
+      if (session.turnState().isPC) session.endTurn();
+      else session.endTurn();
+    }
+    expect(session.autoStabilizeUsed()).toBe(1);
+    // She was stabilized rather than accruing death-save failures.
+    expect(sable.deathSaveFailures).toBe(failuresBefore);
+    expect(session.log.events.some((e) => e.kind === 'stabilized' && e.who === 'Sable')).toBe(true);
+  });
+});

@@ -103,6 +103,9 @@ export interface CombatOptions {
     /** +this to every PC's attack rolls during round 1 (Banner of the Vanguard). */
     attackBonusRound1?: number;
   };
+  /** Shrine of the Fallen: the first N PCs to drop this fight auto-stabilize instead of rolling
+   * death saves. `autoStabilizeUsed()` reports how many were spent. */
+  autoStabilizeCharges?: number;
 }
 
 /** Synthetic trait carrying a party aura's round-1 attack bonus; stripped once round 2 opens. */
@@ -117,11 +120,19 @@ export class CombatSession {
   private stabilized = new Set<string>();
   private lastRound = 0;
   private aura?: CombatOptions['aura'];
+  private autoStabilizeLeft = 0;
+  private autoStabilizeSpent = 0;
+
+  /** How many Shrine-of-the-Fallen charges this fight consumed. */
+  autoStabilizeUsed(): number {
+    return this.autoStabilizeSpent;
+  }
 
   constructor(enc: BandEncounter, opts: CombatOptions = {}) {
     this.enc = enc;
     this.book = opts.spellbook;
     this.aura = opts.aura;
+    this.autoStabilizeLeft = opts.autoStabilizeCharges ?? 0;
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, band: enc.bandOf(this.turn.actorId) });
@@ -591,7 +602,18 @@ export class CombatSession {
           continue;
         }
         if (pc.isUnconscious()) {
-          resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+          if (
+            this.autoStabilizeLeft > 0 &&
+            !this.stabilized.has(pc.name) &&
+            !pc.isDead()
+          ) {
+            this.autoStabilizeLeft -= 1;
+            this.autoStabilizeSpent += 1;
+            this.stabilized.add(pc.name);
+            this.log.push({ kind: 'stabilized', who: pc.name });
+          } else {
+            resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+          }
           this.advanceOne();
           continue;
         }

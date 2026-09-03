@@ -211,3 +211,27 @@ describe('GameStateManager — Phase F cluster 2 run-effects', () => {
     expect(party.members.some((m) => m.traits.some((t) => t.name === 'Blood Rite'))).toBe(false);
   });
 });
+
+describe('GameStateManager — Phase F cluster 3 run-effects', () => {
+  test('Shrine of the Fallen banks an auto-stabilize charge that survives a save', async () => {
+    const { gsm, party } = await forcedEvent('shrine-of-the-fallen');
+    party.gold = 200;
+    await gsm.execute({ type: 'eventChoose', index: 0 });
+    const save = gsm.serialize();
+    expect(save.run.autoStabilizeCharges).toBe(1);
+    const restored = GameStateManager.restore(save);
+    expect(restored.serialize().run.autoStabilizeCharges).toBe(1);
+  });
+
+  test('Trophy Hall scales the buff off lifetime kills', async () => {
+    const { gsm, party } = await forcedEvent('trophy-hall');
+    // @ts-expect-error — fake a healthy kill count.
+    gsm.stats.monstersDefeated = 30;
+    await gsm.execute({ type: 'eventChoose', index: 0 });
+    expect(party.members.every((m) => m.traits.some((t) => t.name === 'Trophy'))).toBe(true);
+    const trophy = party.members[0].traits.find((t) => t.name === 'Trophy')!;
+    expect(trophy.damageBonus).toBe(2); // floor(30/12) = 2
+    expect(trophy.attackBonus).toBe(1); // n >= 2
+  });
+
+});
