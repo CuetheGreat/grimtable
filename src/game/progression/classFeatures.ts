@@ -100,14 +100,19 @@ export function applyClassFeatures(character: Character): void {
     fs.stunningStrike = level >= 5;
   }
   if (cls === 'Paladin') {
-    fs.divineSmite = level >= 2;
+    // SRD 5.2 (2024): Divine Smite is a level-1 spell, not a level-2 class feature (the 2014
+    // gate this used to use). In practice this rarely matters -- Paladin has no spell slots
+    // until level 2 either way, so the "Attack (Smite)" choice's own slot-availability check
+    // still gates it -- but the flag itself should be correct.
+    fs.divineSmite = level >= 1;
   }
   if (cls === 'Bard') {
     fs.bardicDie = level >= 15 ? 'd12' : level >= 10 ? 'd10' : level >= 5 ? 'd8' : 'd6';
   }
-  if (cls === 'Sorcerer' && level >= 3 && fs.metamagic.length === 0) {
-    fs.metamagic = ['Quickened Spell', 'Twinned Spell']; // default picks; a real UI lets you choose
-  }
+  // Metamagic (Sorcerer, from level 3) has no consumer anywhere in the engine yet -- see
+  // classFeatureCoverage.md. `fs.metamagic` stays empty rather than silently granting picks
+  // the player never made; once a real picker exists, seed it from the player's choice here
+  // the same way `fightingStyle` is seeded from PartyMemberChoice.
 
   // Subclass hooks.
   if (sub === 'Champion') {

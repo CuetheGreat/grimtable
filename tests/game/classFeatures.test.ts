@@ -76,6 +76,15 @@ describe('applyClassFeatures', () => {
     expect(featureState(bare('Bard', 10)).bardicDie).toBe('d10');
   });
 
+  test('Divine Smite is available from level 1 (SRD 5.2, not the 2014 level-2 gate)', () => {
+    expect(featureState(bare('Paladin', 1)).divineSmite).toBe(true);
+  });
+
+  test('Sorcerer metamagic stays empty -- no hardcoded default picks', () => {
+    expect(featureState(bare('Sorcerer', 3)).metamagic).toEqual([]);
+    expect(featureState(bare('Sorcerer', 10)).metamagic).toEqual([]);
+  });
+
   test('a default Fighting Style is set and adds a Defense +1 AC trait', () => {
     const f = bare('Fighter', 1);
     expect(featureState(f).fightingStyle).toBe('defense');

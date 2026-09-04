@@ -27,7 +27,7 @@ mechanical features instead.
 
 | Class     | Feature                | Why deferred                                                                                                    |
 | --------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Sorcerer  | Metamagic                | Changes spell-cast resolution (target count, action economy) rather than adding a post-hit attack rider — a different shape of work than the other four, and needs a per-cast picker UI. Stays computed (`featureState.metamagic`) but unconsumed. |
+| Sorcerer  | Metamagic                | Changes spell-cast resolution (target count, action economy) rather than adding a post-hit attack rider — a different shape of work than the other four, and needs a per-cast picker UI. `featureState.metamagic` stays empty (`[]`) rather than a hardcoded default — see `classFeatures.ts`. |
 | Fighter/Paladin/Ranger | Fighting Style: Two-Weapon Fighting | Needs an off-hand-attack concept (a bonus-action attack using a second, separately-tracked weapon) plus dual-wield inventory modeling — neither exists anywhere in `weapons.ts` or `CombatSession.ts`. A bigger lift than Flurry of Blows, which reuses the existing single-target attack resolver against an already-resolved weapon. |
 | Fighter/Paladin/Ranger | Fighting Style: Protection | Needs a reaction window in the turn loop — `deferredMechanics.md` §3 already names this as a missing engine capability, not specific to this feature. |
 | Cleric    | Channel Divinity: Turn Undead | Needs a new "Turned" condition plus monster-AI flee logic; `runMonsterTurn` has no concept of a monster refusing to act or fleeing today. |
