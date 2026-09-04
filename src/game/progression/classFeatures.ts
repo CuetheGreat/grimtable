@@ -17,8 +17,10 @@ import type { Character } from '../../engine/character';
 export interface FeatureState {
   /** Attacks beyond the first when taking the Attack action. */
   extraAttacks: number;
-  /** Chosen Fighting Style id, or undefined. */
-  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon' | 'two-weapon' | 'protection';
+  /** Chosen Fighting Style id, or undefined. Narrowed to the four mechanically-implemented
+   *  styles -- Two-Weapon Fighting and Protection are deferred (see classFeatureCoverage.md);
+   *  an unimplemented pick is now a compile error rather than a silent no-op. */
+  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon';
   /** Lowest natural d20 that is a critical hit (20 normally, 19 for a Champion, 18 at L15). */
   critRange: number;
   /** Rogue Sneak Attack: this many d6, once per turn, on advantage or an ally adjacent. */
