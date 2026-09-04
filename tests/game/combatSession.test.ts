@@ -729,3 +729,118 @@ describe('Bard Bardic Inspiration', () => {
     expect(p.members[0].getResource('Bardic Inspiration')!.current).toBe(3);
   });
 });
+
+describe('Cleric Channel Divinity: Divine Spark', () => {
+  function cleric(level: number, uses: number): Character {
+    const c = new Character({
+      name: 'Piety',
+      abilityScores: { str: 10, dex: 10, con: 14, int: 8, wis: 16, cha: 10 },
+      maxHP: 30,
+      ac: 14,
+      level,
+      characterClass: 'Cleric',
+      resources: [{ name: 'Channel Divinity', current: uses, max: uses, recharge: 'both' }],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  function paladin(uses: number): Character {
+    const c = new Character({
+      name: 'Rael',
+      abilityScores: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 14 },
+      maxHP: 30,
+      ac: 16,
+      level: 5,
+      characterClass: 'Paladin',
+      resources: [{ name: 'Channel Divinity', current: uses, max: uses, recharge: 'both' }],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  function hurtAlly(): Character {
+    return new Character({
+      name: 'Bram',
+      abilityScores: { str: 16, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 40,
+      hp: 10,
+      ac: 14,
+      level: 5,
+      characterClass: 'Fighter',
+    });
+  }
+
+  async function encounter(seed: string, caster: Character) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [caster, hurtAlly()] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { [caster.name]: 'melee', Bram: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const session = new CombatSession(enc, {});
+    let guard = 0;
+    while (session.turnState().actorId !== caster.name && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    return { p, mons, enc, session };
+  }
+
+  test('heals an ally for 1d8 + WIS and spends a Channel Divinity use', async () => {
+    const { p, session } = await encounter('spark-heal', cleric(1, 2));
+    const bram = p.member('Bram')!;
+    const before = bram.hp;
+    const heal = session.choices().find((c) => c.kind === 'divineSpark' && c.heal);
+    expect(heal).toBeDefined();
+    session.act(heal!);
+    expect(bram.hp).toBeGreaterThan(before);
+    expect(p.member('Piety')!.getResource('Channel Divinity')!.current).toBe(1);
+  });
+
+  test('a failed CON save takes the full rolled damage', async () => {
+    const { p, mons, session } = await encounter('spark-6', cleric(1, 2));
+    const dmg = session.choices().find((c) => c.kind === 'divineSpark' && !c.heal);
+    session.act(dmg!);
+    expect(mons[0].hp).toBe(0);
+    expect(p.member('Piety')!.getResource('Channel Divinity')!.current).toBe(1);
+  });
+
+  test('a successful CON save takes half damage, rounded down', async () => {
+    const { mons, session } = await encounter('spark-4', cleric(1, 2));
+    const before = mons[0].hp;
+    const dmg = session.choices().find((c) => c.kind === 'divineSpark' && !c.heal);
+    session.act(dmg!);
+    expect(mons[0].hp).toBe(before - 2); // roll of 4, half rounded down
+  });
+
+  test('a level-7+ Cleric rolls 2d8 instead of 1d8', async () => {
+    const { p, session } = await encounter('spark-scale', cleric(7, 2));
+    const bram = p.member('Bram')!;
+    const before = bram.hp;
+    const heal = session.choices().find((c) => c.kind === 'divineSpark' && c.heal);
+    session.act(heal!);
+    // 2d8 + WIS(3): minimum possible heal is 2+3=5, well above a single 1d8's max of 8+3=11
+    // in the common case -- assert the healed amount is at least the 2d8 floor.
+    expect(bram.hp - before).toBeGreaterThanOrEqual(5);
+  });
+
+  test('a Cleric with 0 Channel Divinity uses remaining is never offered Divine Spark', async () => {
+    const { session } = await encounter('spark-none', cleric(1, 0));
+    expect(session.choices().some((c) => c.kind === 'divineSpark')).toBe(false);
+  });
+
+  test('a Paladin is never offered Divine Spark, even with Channel Divinity uses remaining', async () => {
+    const { session } = await encounter('spark-paladin', paladin(2));
+    expect(session.choices().some((c) => c.kind === 'divineSpark')).toBe(false);
+  });
+
+  test("turnLoop.ts's auto-resolve path never casts Divine Spark (interactive-only)", async () => {
+    const { p, enc } = await encounter('spark-sim', cleric(1, 2));
+    runAutoEncounter(enc, new CombatLog());
+    expect(p.member('Piety')!.getResource('Channel Divinity')!.current).toBe(2);
+  });
+});

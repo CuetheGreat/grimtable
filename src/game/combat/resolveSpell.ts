@@ -42,7 +42,8 @@ function spellAttackBonus(caster: Character): number {
   );
 }
 
-function spellSaveDC(caster: Character): number {
+/** Exported for CombatSession.ts's Divine Spark (Cleric Channel Divinity). */
+export function spellSaveDC(caster: Character): number {
   return (
     8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1))
   );

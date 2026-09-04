@@ -21,7 +21,7 @@ import {
   resolvePcAttack,
   withMod,
 } from './resolveAttack';
-import { resolveSpell } from './resolveSpell';
+import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveDeathSaveTurn } from './turnLoop';
 import { BANDS, bandMoveBudget, bandsBetween, reaches, type Band } from './bands';
 import { resolveWeapons, weaponRange } from './weapons';
@@ -63,6 +63,7 @@ export type CombatChoice =
   | { kind: 'breathWeapon'; label: string }
   | { kind: 'healKit'; targetId: string; label: string }
   | { kind: 'bardicInspiration'; targetId: string; label: string }
+  | { kind: 'divineSpark'; targetId: string; heal: boolean; label: string }
   | { kind: 'endTurn'; label: string };
 
 /**
@@ -304,6 +305,32 @@ export class CombatSession {
             kind: 'bardicInspiration',
             targetId: m.name,
             label: `Bardic Inspiration → ${m.name}`,
+          });
+        }
+      }
+      // Cleric Channel Divinity: Divine Spark, heal an ally or damage an enemy in reach.
+      // Explicit class check -- Paladin shares the same "Channel Divinity" resource name, and
+      // Divine Sense (Paladin's own base-class option) has no combat action here.
+      const channelDivinity = pc.getResource('Channel Divinity');
+      if (pc.characterClass === 'Cleric' && (channelDivinity?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.isDead()) continue;
+          if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (this.enc.bandOf(m.name) !== band) continue;
+          out.push({
+            kind: 'divineSpark',
+            targetId: m.name,
+            heal: true,
+            label: `Divine Spark (heal) → ${m.name}`,
+          });
+        }
+        for (const e of enemies) {
+          if (e.band !== band) continue;
+          out.push({
+            kind: 'divineSpark',
+            targetId: e.id,
+            heal: false,
+            label: `Divine Spark (damage) → ${e.id}`,
           });
         }
       }
@@ -596,6 +623,50 @@ export class CombatSession {
             condition: `Inspired (${die})`,
             applied: true,
           });
+        }
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        break;
+      }
+      case 'divineSpark': {
+        const cleric = this.enc.slot(actorId)!.ref as Character;
+        const target = this.enc.slot(choice.targetId)?.ref;
+        if (target && cleric.useResource('Channel Divinity')) {
+          const level = cleric.level ?? 1;
+          const diceCount = level >= 18 ? 4 : level >= 13 ? 3 : level >= 7 ? 2 : 1;
+          const roll = Math.max(0, rollDamage(`${diceCount}d8`).total + cleric.abilityModifier('wis'));
+          if (choice.heal) {
+            const healed = target instanceof Character ? target.heal(roll) : 0;
+            this.log.push({
+              kind: 'save',
+              who: target.name,
+              ability: 'heal',
+              dc: 0,
+              natural: 0,
+              total: healed,
+              success: true,
+              effect: `Divine Spark (+${healed} HP)`,
+            });
+          } else {
+            const dc = spellSaveDC(cleric);
+            const save = targetSave(target, 'con', dc);
+            const dmg = save.success ? Math.floor(roll / 2) : roll;
+            if (target instanceof Character) target.takeDamage(dmg);
+            else (target as Monster).takeDamage(dmg);
+            this.log.push({
+              kind: 'save',
+              who: target.name,
+              ability: 'con',
+              dc,
+              natural: save.natural,
+              total: dmg,
+              success: save.success,
+              effect: `Divine Spark (${dmg} radiant)`,
+            });
+            if (target instanceof Monster && target.isDown()) {
+              this.log.push({ kind: 'defeated', who: target.name, xp: target.xp });
+            }
+          }
         }
         this.turn.hasActed = true;
         this.turn.attacksLeft = 0;
