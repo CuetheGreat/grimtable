@@ -25,6 +25,10 @@ export interface WeaponStats {
   versatile?: string;
   /** Rough martial/simple tier, for the auto-picker's preference order. */
   martial?: boolean;
+  /** True for a weapon that is inherently two-handed (no one-handed form at all) -- gates
+   *  Great Weapon Fighting alongside a versatile weapon's two-handed die (see wieldedTwoHanded
+   *  on ResolvedWeapon). */
+  twoHanded?: boolean;
 }
 
 /**
@@ -64,12 +68,12 @@ export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
   // Martial melee
   W('Battleaxe', '1d8', 'slashing', { versatile: '1d10', martial: true }),
   W('Flail', '1d8', 'bludgeoning', { martial: true }),
-  W('Glaive', '1d10', 'slashing', { martial: true }),
-  W('Greataxe', '1d12', 'slashing', { martial: true }),
-  W('Greatsword', '2d6', 'slashing', { martial: true }),
-  W('Halberd', '1d10', 'slashing', { martial: true }),
+  W('Glaive', '1d10', 'slashing', { martial: true, twoHanded: true }),
+  W('Greataxe', '1d12', 'slashing', { martial: true, twoHanded: true }),
+  W('Greatsword', '2d6', 'slashing', { martial: true, twoHanded: true }),
+  W('Halberd', '1d10', 'slashing', { martial: true, twoHanded: true }),
   W('Longsword', '1d8', 'slashing', { versatile: '1d10', martial: true }),
-  W('Maul', '2d6', 'bludgeoning', { martial: true }),
+  W('Maul', '2d6', 'bludgeoning', { martial: true, twoHanded: true }),
   W('Morningstar', '1d8', 'piercing', { martial: true }),
   W('Rapier', '1d8', 'piercing', { finesse: true, martial: true }),
   W('Scimitar', '1d6', 'slashing', { finesse: true, martial: true }),
@@ -106,6 +110,10 @@ export interface ResolvedWeapon {
   ability: Ability;
   /** The damage notation actually used (versatile two-handed form when the wielder has a free hand). */
   dice: string;
+  /** True when this weapon is being wielded two-handed -- either inherently two-handed
+   *  (WeaponStats.twoHanded) or a versatile weapon resolved to its two-handed die. Gates the
+   *  Great Weapon Fighting style. */
+  wieldedTwoHanded: boolean;
 }
 
 /** Every inventory item that maps to a known SRD weapon, best (martial) tier first. */
@@ -126,7 +134,8 @@ function finishWeapon(stats: WeaponStats, character: Character): ResolvedWeapon 
   const ability: Ability = useDex ? 'dex' : 'str';
   // Assume a free hand -> use the versatile two-handed die when available.
   const dice = stats.versatile ?? stats.dice;
-  return { stats, ability, dice };
+  const wieldedTwoHanded = !!stats.twoHanded || dice === stats.versatile;
+  return { stats, ability, dice, wieldedTwoHanded };
 }
 
 /**

@@ -8,7 +8,7 @@
  */
 
 import { Character, type Condition } from '../../engine/character';
-import { rollD20, rollDamage } from '../../engine/dice';
+import { rollD20, rollDamage, rollDie, parseNotation } from '../../engine/dice';
 import type { BandEncounter } from './BandEncounter';
 import { bandsBetween, feetToBandSteps, inMeleeReach, reaches } from './bands';
 import { Monster, type AttackProfile } from './Monster';
@@ -106,6 +106,12 @@ interface AttackShape {
   /** Paladin Divine Smite: the slot level to expend if this attack lands. The slot is only
    *  spent inside the hit branch below, so a miss never costs anything. */
   smiteSlotLevel?: number;
+  /** Great Weapon Fighting: reroll individual 1s/2s on the weapon damage dice, keeping the
+   *  new roll. An automatic rider (not a CombatChoice) -- see the P2 plan's KTD5. */
+  greatWeaponFighting?: boolean;
+  /** The weapon's die size (from parseNotation), needed to reroll individual dice at the
+   *  correct size for greatWeaponFighting. */
+  weaponDieSides?: number;
 }
 
 function runAttack(
@@ -202,6 +208,16 @@ function runAttack(
       if (c.deathSaveFailures >= 3) log.push({ kind: 'dead', who: c.name });
     } else {
       const dmgRoll = rollDamage(shape.damageDice, isCrit);
+      // Great Weapon Fighting: reroll each individual 1 or 2, keeping the new roll even if
+      // it's also a 1 or 2 (unlike Savage Attacker's roll-twice-keep-higher below, this
+      // mutates the dice actually rolled, not a second independent roll).
+      if (shape.greatWeaponFighting && shape.weaponDieSides) {
+        for (let i = 0; i < dmgRoll.rolls.length; i++) {
+          if (dmgRoll.rolls[i] <= 2) dmgRoll.rolls[i] = rollDie(shape.weaponDieSides);
+        }
+        dmgRoll.total =
+          dmgRoll.rolls.reduce((sum, r) => sum + r, 0) + dmgRoll.modifier + dmgRoll.flatBonus;
+      }
       damage = Math.max(0, dmgRoll.total);
       if (shape.savageAttacker) {
         // Roll the weapon dice a second time and keep the better total. Approximated as
@@ -375,6 +391,10 @@ export function resolvePcAttack(
   // Bard Bardic Inspiration: an unspent die on this attacker is consumed on their own attack
   // roll, whichever character granted it.
   const inspiration = pc.consumeBardicInspiration();
+  // Great Weapon Fighting: automatic, no scarce resource -- gated on the build (fighting
+  // style) and the weapon actually being wielded two-handed this swing.
+  const greatWeaponFighting =
+    !weapon.stats.ranged && feat.fightingStyle === 'great-weapon' && weapon.wieldedTwoHanded;
 
   const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery + inspiration;
   const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
@@ -397,6 +417,8 @@ export function resolvePcAttack(
       savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
       giantBoon: giantBoonOf(pc),
       smiteSlotLevel: opts?.smiteSlotLevel,
+      greatWeaponFighting,
+      weaponDieSides: greatWeaponFighting ? parseNotation(weapon.dice).sides : undefined,
     },
     log,
     opts,

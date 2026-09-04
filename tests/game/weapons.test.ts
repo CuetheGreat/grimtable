@@ -3,7 +3,12 @@ import { WEAPON_STATS, weaponRange, resolvePrimaryWeapon } from '../../src/game/
 import { Character } from '../../src/engine/character';
 import { applyClassFeatures } from '../../src/game/progression/classFeatures';
 
-function bare(cls: string, level: number, feats: string[] = []): Character {
+function bare(
+  cls: string,
+  level: number,
+  feats: string[] = [],
+  opts?: { inventory?: { name: string; equipped: boolean }[]; fightingStyle?: string },
+): Character {
   const c = new Character({
     name: cls,
     abilityScores: { str: 16, dex: 16, con: 14, int: 10, wis: 12, cha: 10 },
@@ -12,6 +17,8 @@ function bare(cls: string, level: number, feats: string[] = []): Character {
     level,
     characterClass: cls,
     feats,
+    inventory: opts?.inventory ?? [],
+    featureState: opts?.fightingStyle ? { fightingStyle: opts.fightingStyle } : undefined,
   });
   applyClassFeatures(c);
   return c;
@@ -64,5 +71,24 @@ describe('resolvePrimaryWeapon — unarmed strikes', () => {
   test('a non-Monk with Tavern Brawler still resolves 1d4 (regression guard)', () => {
     const rogue = bare('Rogue', 5, ['Tavern Brawler']);
     expect(resolvePrimaryWeapon(rogue).dice).toBe('1d4');
+  });
+});
+
+describe('resolvePrimaryWeapon — wieldedTwoHanded', () => {
+  test('an inherently two-handed weapon (Greatsword) is wieldedTwoHanded', () => {
+    const fighter = bare('Fighter', 5, [], { inventory: [{ name: 'Greatsword', equipped: true }] });
+    expect(resolvePrimaryWeapon(fighter).wieldedTwoHanded).toBe(true);
+  });
+
+  test('a versatile weapon (Longsword) resolves to its two-handed die and is wieldedTwoHanded', () => {
+    const fighter = bare('Fighter', 5, [], { inventory: [{ name: 'Longsword', equipped: true }] });
+    const weapon = resolvePrimaryWeapon(fighter);
+    expect(weapon.dice).toBe('1d10'); // the versatile (two-handed) die
+    expect(weapon.wieldedTwoHanded).toBe(true);
+  });
+
+  test('a one-handed-only weapon (Rapier) is not wieldedTwoHanded', () => {
+    const fighter = bare('Fighter', 5, [], { inventory: [{ name: 'Rapier', equipped: true }] });
+    expect(resolvePrimaryWeapon(fighter).wieldedTwoHanded).toBe(false);
   });
 });

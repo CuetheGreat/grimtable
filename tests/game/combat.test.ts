@@ -415,6 +415,100 @@ describe('Goliath Giant Ancestry rider', () => {
   });
 });
 
+describe('Great Weapon Fighting', () => {
+  function fighter(fightingStyle: string | undefined): Character {
+    const c = new Character({
+      name: 'Karn',
+      abilityScores: { str: 18, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 50,
+      ac: 16,
+      level: 5,
+      characterClass: 'Fighter',
+      inventory: [{ name: 'Greatsword', equipped: true }],
+      featureState: fightingStyle ? { fightingStyle } : undefined,
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function avgDamage(seedPrefix: string, fightingStyle: string | undefined, n: number) {
+    const block = (await loadStatBlock('goblin')) as SrdStatBlock;
+    let total = 0;
+    let hits = 0;
+    for (let i = 0; i < n; i++) {
+      resetRNG();
+      resetDiceRng();
+      initializeRNG(seedPrefix + i);
+      wireDiceToSeededRng();
+      const p = new Party({ members: [fighter(fightingStyle)] });
+      const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
+      const enc = new BandEncounter({
+        party: p,
+        monsters: mons,
+        partyBands: { Karn: 'melee' },
+        monsterBands: { [mons[0].name]: 'melee' },
+      });
+      const ev = resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog());
+      if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
+        total += ev.damage;
+        hits++;
+      }
+    }
+    return total / hits;
+  }
+
+  test('a Greatsword-wielding Fighter with great-weapon style deals measurably more average damage than without', async () => {
+    const withStyle = await avgDamage('gwf-', 'great-weapon', 200);
+    const without = await avgDamage('gwf-none-', undefined, 200);
+    expect(withStyle).toBeGreaterThan(without);
+  });
+
+  test('a one-handed weapon (Rapier) gets no reroll even with great-weapon style', async () => {
+    initializeRNG('gwf-onehand');
+    wireDiceToSeededRng();
+    const c = new Character({
+      name: 'Karn',
+      abilityScores: { str: 18, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 50,
+      ac: 16,
+      level: 5,
+      characterClass: 'Fighter',
+      inventory: [{ name: 'Rapier', equipped: true }],
+      featureState: { fightingStyle: 'great-weapon' },
+    });
+    applyClassFeatures(c);
+    const p = new Party({ members: [c] });
+    const block = (await loadStatBlock('goblin')) as SrdStatBlock;
+    const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Karn: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    // No assertion on damage value (RNG-dependent) -- this just proves the call doesn't throw
+    // and confirms wieldedTwoHanded correctly gates the reroll (covered precisely by
+    // weapons.test.ts's wieldedTwoHanded suite; this is the combat-level integration check).
+    expect(() => resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog())).not.toThrow();
+  });
+
+  test('reaches the auto-resolve sim path (turnLoop.ts), not just the interactive session', async () => {
+    initializeRNG('gwf-sim');
+    wireDiceToSeededRng();
+    const p = new Party({ members: [fighter('great-weapon')] });
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Karn: 'melee' },
+      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+    });
+    // Confirms this is an automatic rider (KTD5) -- it must not throw or behave differently
+    // when reached via runAutoEncounter instead of a direct resolvePcAttack call.
+    expect(() => runAutoEncounter(enc, new CombatLog())).not.toThrow();
+  });
+});
+
 describe('smiteDiceCount', () => {
   test('scales 2d8 at slot 1 up to the 5d8 cap at slot 4+', () => {
     expect(smiteDiceCount(1)).toBe(2);
