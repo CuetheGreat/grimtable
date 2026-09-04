@@ -3,11 +3,11 @@
  * slot and XP tables). `applyClassFeatures` rebuilds a Character's `featureState` from scratch
  * for its current level + subclass, so it is safe to call after every level-up. The combat
  * resolvers read `featureState` (Extra Attack count, Fighting Style, crit range, Sneak Attack
- * dice, Rage damage, Martial Arts die, Divine Smite flag, Bardic die).
+ * dice, Rage damage, Martial Arts die, Stunning Strike flag, Divine Smite flag, Bardic die).
  *
- * Depth: "chassis + signature feature" — the defining mechanic per class. Wild Shape, Metamagic
- * detail, Eldritch Invocations, and the level-20 capstones are tracked as coverage gaps in
- * featureCoverage.md, not yet mechanical.
+ * Depth: "chassis + signature feature" — the defining mechanic per class. Sorcerer Metamagic,
+ * Wild Shape, Eldritch Invocations, and the level-20 capstones are tracked as coverage gaps in
+ * classFeatureCoverage.md (this folder) and featureCoverage.md, not yet mechanical.
  *
  * @module game/progression/classFeatures
  */

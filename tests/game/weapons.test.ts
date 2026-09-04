@@ -1,5 +1,21 @@
 import { describe, test, expect } from 'vitest';
-import { WEAPON_STATS, weaponRange } from '../../src/game/combat/weapons';
+import { WEAPON_STATS, weaponRange, resolvePrimaryWeapon } from '../../src/game/combat/weapons';
+import { Character } from '../../src/engine/character';
+import { applyClassFeatures } from '../../src/game/progression/classFeatures';
+
+function bare(cls: string, level: number, feats: string[] = []): Character {
+  const c = new Character({
+    name: cls,
+    abilityScores: { str: 16, dex: 16, con: 14, int: 10, wis: 12, cha: 10 },
+    maxHP: 10 * level,
+    ac: 14,
+    level,
+    characterClass: cls,
+    feats,
+  });
+  applyClassFeatures(c);
+  return c;
+}
 
 describe('weaponRange — a normal attack, not a throw', () => {
   test('a thrown melee weapon strikes at 5 ft, not its throw range', () => {
@@ -21,5 +37,32 @@ describe('weaponRange — a normal attack, not a throw', () => {
   test('a plain melee weapon with no range property is 5 ft', () => {
     expect(weaponRange(WEAPON_STATS['longsword'])).toEqual([5, 5]);
     expect(weaponRange(WEAPON_STATS['greatsword'])).toEqual([5, 5]);
+  });
+});
+
+describe('resolvePrimaryWeapon — unarmed strikes', () => {
+  test('a level-1 Monk with no weapon resolves 1d6, not the default 1d2', () => {
+    const monk = bare('Monk', 1);
+    expect(resolvePrimaryWeapon(monk).dice).toBe('1d6');
+  });
+
+  test('a level-11 Monk resolves 1d10', () => {
+    const monk = bare('Monk', 11);
+    expect(resolvePrimaryWeapon(monk).dice).toBe('1d10');
+  });
+
+  test('a level-5 Monk with Tavern Brawler still resolves the Martial Arts die (1d8), not 1d4', () => {
+    const monk = bare('Monk', 5, ['Tavern Brawler']);
+    expect(resolvePrimaryWeapon(monk).dice).toBe('1d8');
+  });
+
+  test('a non-Monk with no weapon still resolves the default 1d2 unarmed strike', () => {
+    const fighter = bare('Fighter', 5);
+    expect(resolvePrimaryWeapon(fighter).dice).toBe('1d2');
+  });
+
+  test('a non-Monk with Tavern Brawler still resolves 1d4 (regression guard)', () => {
+    const rogue = bare('Rogue', 5, ['Tavern Brawler']);
+    expect(resolvePrimaryWeapon(rogue).dice).toBe('1d4');
   });
 });

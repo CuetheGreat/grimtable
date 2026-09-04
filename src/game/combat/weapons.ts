@@ -7,6 +7,7 @@
  */
 
 import type { Ability, Character } from '../../engine/character';
+import { featureState } from '../progression/classFeatures';
 
 export interface WeaponStats {
   name: string;
@@ -136,9 +137,16 @@ function finishWeapon(stats: WeaponStats, character: Character): ResolvedWeapon 
 export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
   let stats = weaponCandidates(character)[0] ?? UNARMED;
 
-  // Tavern Brawler: an unarmed strike deals 1d4 instead of the default flat 1.
-  if (stats === UNARMED && (character.feats ?? []).includes('Tavern Brawler')) {
-    stats = { ...UNARMED, dice: '1d4' };
+  if (stats === UNARMED) {
+    // Monk: unarmed strikes use the level-scaled Martial Arts die (never smaller than Tavern
+    // Brawler's 1d4, so a Monk with both always uses the class die).
+    const martialArtsDie = featureState(character).martialArtsDie;
+    if (character.characterClass === 'Monk' && martialArtsDie) {
+      stats = { ...UNARMED, dice: martialArtsDie };
+    } else if ((character.feats ?? []).includes('Tavern Brawler')) {
+      // Tavern Brawler: an unarmed strike deals 1d4 instead of the default 1d2.
+      stats = { ...UNARMED, dice: '1d4' };
+    }
   }
 
   return finishWeapon(stats, character);
