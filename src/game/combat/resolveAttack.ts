@@ -103,6 +103,9 @@ interface AttackShape {
   savageAttacker?: boolean;
   /** Goliath Giant Ancestry rider, spent from "Giant's Might" on a damaging hit. */
   giantBoon?: 'fire' | 'frost' | 'hill';
+  /** Paladin Divine Smite: the slot level to expend if this attack lands. The slot is only
+   *  spent inside the hit branch below, so a miss never costs anything. */
+  smiteSlotLevel?: number;
 }
 
 function runAttack(
@@ -249,6 +252,32 @@ function runAttack(
         mon.takeDamage(damage);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
       }
+      // Paladin Divine Smite: expend a spell slot on a confirmed hit for bonus radiant damage.
+      // Slot consumption lives here (not before the roll) so a chosen-but-missed Smite costs
+      // nothing -- SRD timing is "when you hit", decided after the attack roll.
+      if (
+        shape.smiteSlotLevel &&
+        attackerSlot.ref instanceof Character &&
+        attackerSlot.ref.expendSlot(shape.smiteSlotLevel)
+      ) {
+        const targetType =
+          targetSlot.ref instanceof Monster ? targetSlot.ref.block.type?.toLowerCase() : undefined;
+        const dice = smiteDiceCount(shape.smiteSlotLevel, targetType);
+        const smiteDamage = Math.max(0, rollDamage(`${dice}d8`, isCrit).total);
+        damage += smiteDamage;
+        if (targetSlot.ref instanceof Character) targetSlot.ref.takeDamage(smiteDamage);
+        else (targetSlot.ref as Monster).takeDamage(smiteDamage);
+        log.push({
+          kind: 'save',
+          who: attackerSlot.ref.name,
+          ability: 'smite',
+          dc: 0,
+          natural: 0,
+          total: smiteDamage,
+          success: true,
+          effect: `Divine Smite (+${smiteDamage} radiant)`,
+        });
+      }
       // Monk Stunning Strike: a melee hit can spend 1 Focus Point to force a CON save or stun.
       // Lives here (not caller-supplied like sneakDice) so it fires from both the interactive
       // CombatSession and the auto-resolve turnLoop, which calls resolvePcAttack with no opts.
@@ -313,6 +342,17 @@ function runAttack(
  * damage with a one-handed melee weapon), Champion crit range, and an optional Sneak Attack
  * rider (`sneakDice`, e.g. "3d6") when the caller has established the once-per-turn condition.
  */
+/**
+ * Divine Smite's radiant dice: 2d8 at a 1st-level slot, +1d8 per slot level above 1st (capped
+ * at 5d8 from slot scaling), plus a separate +1d8 if the target is a fiend or undead (not
+ * subject to the 5d8 cap, per SRD).
+ */
+export function smiteDiceCount(slotLevel: number, targetType?: string): number {
+  let dice = Math.min(2 + (slotLevel - 1), 5);
+  if (targetType === 'fiend' || targetType === 'undead') dice += 1;
+  return dice;
+}
+
 /** The Goliath rider `kind` from a `Giant Ancestry: <boon>` trait, or undefined. */
 function giantBoonOf(pc: Character): 'fire' | 'frost' | 'hill' | undefined {
   const name = pc.traits.find((t) => t.name.startsWith('Giant Ancestry: '))?.name ?? '';
@@ -327,7 +367,7 @@ export function resolvePcAttack(
   pcId: string,
   targetId: string,
   log: CombatLog,
-  opts?: AdvState & { sneakDice?: string; weapon?: ResolvedWeapon },
+  opts?: AdvState & { sneakDice?: string; weapon?: ResolvedWeapon; smiteSlotLevel?: number },
 ): CombatEvent {
   const pc = enc.slot(pcId)!.ref as Character;
   const weapon = opts?.weapon ?? resolvePrimaryWeapon(pc);
@@ -359,6 +399,7 @@ export function resolvePcAttack(
       bonusDamageDice: opts?.sneakDice,
       savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
       giantBoon: giantBoonOf(pc),
+      smiteSlotLevel: opts?.smiteSlotLevel,
     },
     log,
     opts,

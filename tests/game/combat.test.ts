@@ -10,7 +10,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { BandEncounter } from '../../src/game/combat/BandEncounter';
 import { CombatLog } from '../../src/game/combat/events';
-import { resolvePcAttack } from '../../src/game/combat/resolveAttack';
+import { resolvePcAttack, smiteDiceCount } from '../../src/game/combat/resolveAttack';
 import { runAutoEncounter, resolveDeathSaveTurn } from '../../src/game/combat/turnLoop';
 import { Party } from '../../src/game/party/Party';
 import { Character } from '../../src/engine/character';
@@ -412,6 +412,23 @@ describe('Goliath Giant Ancestry rider', () => {
     expect(landed).toBe(true);
     // The first landed hit spent one charge of Giant's Might.
     expect(karn.getResource("Giant's Might")!.current).toBe(might.max - 1);
+  });
+});
+
+describe('smiteDiceCount', () => {
+  test('scales 2d8 at slot 1 up to the 5d8 cap at slot 4+', () => {
+    expect(smiteDiceCount(1)).toBe(2);
+    expect(smiteDiceCount(2)).toBe(3);
+    expect(smiteDiceCount(3)).toBe(4);
+    expect(smiteDiceCount(4)).toBe(5);
+    expect(smiteDiceCount(5)).toBe(5);
+  });
+
+  test('adds +1d8 against a fiend or undead target, unaffected by the slot-scaling cap', () => {
+    expect(smiteDiceCount(1, 'undead')).toBe(3);
+    expect(smiteDiceCount(1, 'fiend')).toBe(3);
+    expect(smiteDiceCount(4, 'undead')).toBe(6);
+    expect(smiteDiceCount(1, 'beast')).toBe(2);
   });
 });
 

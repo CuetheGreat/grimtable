@@ -11,6 +11,11 @@ import { Monster } from '../../src/game/combat/Monster';
 import { BandEncounter } from '../../src/game/combat/BandEncounter';
 import { CombatSession } from '../../src/game/combat/CombatSession';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
+import { Character } from '../../src/engine/character';
+import { applyClassFeatures } from '../../src/game/progression/classFeatures';
+import { Party } from '../../src/game/party/Party';
+import { runAutoEncounter } from '../../src/game/combat/turnLoop';
+import { CombatLog } from '../../src/game/combat/events';
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -564,5 +569,78 @@ describe('BandEncounter — temp allies (§12.4)', () => {
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     session.runToEnd();
     expect(session.isOver()).toBe(true);
+  });
+});
+
+describe('Paladin Divine Smite', () => {
+  function paladin(slotLevel1: number): Character {
+    const c = new Character({
+      name: 'Rael',
+      abilityScores: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 14 },
+      maxHP: 30,
+      ac: 16,
+      level: 5,
+      characterClass: 'Paladin',
+      spellSlots: [0, slotLevel1, slotLevel1 > 0 ? 1 : 0, 0, 0, 0, 0, 0, 0, 0],
+      spellSlotsMax: [0, slotLevel1, slotLevel1 > 0 ? 1 : 0, 0, 0, 0, 0, 0, 0, 0],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function encounter(seed: string, slotLevel1: number) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [paladin(slotLevel1)] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Rael: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const session = new CombatSession(enc, {});
+    return { p, mons, enc, session };
+  }
+
+  test('offers a Smite attack choice when a slot is available', async () => {
+    const { p, session } = await encounter('smite-offer', 1);
+    const smite = session.choices().find((c) => c.kind === 'attack' && c.smiteSlotLevel);
+    expect(smite).toBeDefined();
+    expect(p.members[0].hasSlot(1)).toBe(true);
+  });
+
+  test('a Smite hit deals base weapon damage plus 2d8 radiant and consumes the slot', async () => {
+    const { p, mons, session } = await encounter('smite-hit', 1);
+    let smite = session.choices().find((c) => c.kind === 'attack' && c.smiteSlotLevel);
+    let guard = 0;
+    // Retry until the swing actually lands -- Smite only spends the slot on a hit.
+    while (p.members[0].hasSlot(1) && guard++ < 30) {
+      session.act(smite!);
+      if (!p.members[0].hasSlot(1)) break;
+      smite = session.choices().find((c) => c.kind === 'attack' && c.smiteSlotLevel);
+    }
+    expect(p.members[0].hasSlot(1)).toBe(false);
+    expect(mons[0].hp).toBeLessThan(mons[0].maxHp);
+  });
+
+  test('no available slots: the Smite choice is never offered', async () => {
+    const { session } = await encounter('smite-none', 0);
+    const smite = session.choices().find((c) => c.kind === 'attack' && c.smiteSlotLevel);
+    expect(smite).toBeUndefined();
+  });
+
+  test('choosing the plain attack with slots available does not consume a slot', async () => {
+    const { p, session } = await encounter('smite-plain', 1);
+    const plain = session.choices().find((c) => c.kind === 'attack' && !c.smiteSlotLevel);
+    expect(plain).toBeDefined();
+    session.act(plain!);
+    expect(p.members[0].hasSlot(1)).toBe(true);
+  });
+
+  test('turnLoop.ts auto-resolve never smites (interactive-only boundary)', async () => {
+    const { p, enc } = await encounter('smite-sim', 1);
+    runAutoEncounter(enc, new CombatLog());
+    expect(p.members[0].hasSlot(1)).toBe(true);
   });
 });

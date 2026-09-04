@@ -38,6 +38,10 @@ export type CombatChoice =
       ranged: boolean;
       label: string;
       preview?: string;
+      /** Paladin Divine Smite: the slot level to spend if this swing lands. The slot is only
+       *  expended on a confirmed hit (see resolveAttack.ts), so choosing this and missing costs
+       *  nothing. */
+      smiteSlotLevel?: number;
     }
   | {
       kind: 'cast';
@@ -224,6 +228,10 @@ export class CombatSession {
       const { melee, ranged } = resolveWeapons(pc);
       const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
       const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
+      const smiteSlot =
+        pc.characterClass === 'Paladin' && featureState(pc).divineSmite
+          ? pc.lowestAvailableSlot(1)
+          : 0;
       for (const weapon of ranged ? [melee, ranged] : [melee]) {
         const [, longRange] = weaponRange(weapon.stats);
         const isRanged = !!weapon.stats.ranged;
@@ -238,6 +246,20 @@ export class CombatSession {
               label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
               preview: atkPreview,
             });
+            // Divine Smite: melee only, and only when a slot is available. A separate choice
+            // (not an automatic rider) since it spends a scarce resource the player may want
+            // to save for an actual spell.
+            if (!isRanged && smiteSlot > 0) {
+              out.push({
+                kind: 'attack',
+                targetId: e.id,
+                weaponName: weapon.stats.name,
+                ranged: isRanged,
+                label: `Attack ${e.id} (${weapon.stats.name}, Smite)${suffix}`,
+                preview: atkPreview,
+                smiteSlotLevel: smiteSlot,
+              });
+            }
           }
         }
       }
@@ -451,6 +473,7 @@ export class CombatSession {
           ...this.dodgeMod(choice.targetId),
           sneakDice,
           weapon,
+          smiteSlotLevel: choice.smiteSlotLevel,
         });
         if (sneakDice) this.turn.sneakUsed = true;
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
