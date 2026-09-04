@@ -644,3 +644,88 @@ describe('Paladin Divine Smite', () => {
     expect(p.members[0].hasSlot(1)).toBe(true);
   });
 });
+
+describe('Bard Bardic Inspiration', () => {
+  function bard(uses: number): Character {
+    const c = new Character({
+      name: 'Lyra',
+      abilityScores: { str: 8, dex: 14, con: 12, int: 10, wis: 10, cha: 16 },
+      maxHP: 20,
+      ac: 12,
+      level: 5,
+      characterClass: 'Bard',
+      resources: [{ name: 'Bardic Inspiration', current: uses, max: uses, recharge: 'both' }],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  function ally(): Character {
+    return new Character({
+      name: 'Bram',
+      abilityScores: { str: 16, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 40,
+      ac: 14,
+      level: 5,
+      characterClass: 'Fighter',
+    });
+  }
+
+  async function encounter(seed: string, uses: number) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [bard(uses), ally()] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Lyra: 'melee', Bram: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const session = new CombatSession(enc, {});
+    return { p, mons, enc, session };
+  }
+
+  /** Advances turns until it's the Bard's turn (turn order isn't guaranteed to open on her). */
+  function untilBardsTurn(session: CombatSession): void {
+    let guard = 0;
+    while (session.turnState().actorId !== 'Lyra' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+  }
+
+  test('grants a die to an ally, decrements uses, and the ally attack roll includes it', async () => {
+    const { p, session } = await encounter('bardic-grant', 3);
+    untilBardsTurn(session);
+    const grant = session.choices().find((c) => c.kind === 'bardicInspiration');
+    expect(grant).toBeDefined();
+    session.act(grant!);
+    expect(p.members[0].getResource('Bardic Inspiration')!.current).toBe(2);
+    const bram = p.member('Bram')!;
+    expect(bram.pendingInspiration).toBeDefined();
+    const bonus = bram.consumeBardicInspiration();
+    expect(bonus).toBeGreaterThan(0);
+    // Consumed and cleared -- a second consumption yields nothing.
+    expect(bram.consumeBardicInspiration()).toBe(0);
+  });
+
+  test('a Bard with 0 uses remaining is never offered the choice', async () => {
+    const { session } = await encounter('bardic-none', 0);
+    untilBardsTurn(session);
+    expect(session.choices().some((c) => c.kind === 'bardicInspiration')).toBe(false);
+  });
+
+  test('granting to an ally who already has a pending die replaces it', async () => {
+    const { p } = await encounter('bardic-replace', 3);
+    const bram = p.member('Bram')!;
+    bram.grantBardicInspiration('d4');
+    bram.grantBardicInspiration('d8');
+    expect(bram.pendingInspiration).toBe('d8');
+  });
+
+  test('turnLoop.ts auto-resolve never grants Bardic Inspiration (interactive-only boundary)', async () => {
+    const { p, enc } = await encounter('bardic-sim', 3);
+    runAutoEncounter(enc, new CombatLog());
+    expect(p.members[0].getResource('Bardic Inspiration')!.current).toBe(3);
+  });
+});

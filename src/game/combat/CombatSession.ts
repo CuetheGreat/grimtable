@@ -62,6 +62,7 @@ export type CombatChoice =
   | { kind: 'secondWind'; label: string }
   | { kind: 'breathWeapon'; label: string }
   | { kind: 'healKit'; targetId: string; label: string }
+  | { kind: 'bardicInspiration'; targetId: string; label: string }
   | { kind: 'endTurn'; label: string };
 
 /**
@@ -291,6 +292,19 @@ export class CombatSession {
           if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
           if (m.name !== pc.name && this.enc.bandOf(m.name) !== band) continue;
           out.push({ kind: 'healKit', targetId: m.name, label: `Healer's Kit → ${m.name}` });
+        }
+      }
+      // Bard Bardic Inspiration: grant a die to any other conscious ally in reach.
+      const inspiration = pc.getResource('Bardic Inspiration');
+      if (pc.characterClass === 'Bard' && (inspiration?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.name === pc.name || m.isDead() || m.isUnconscious()) continue;
+          if (this.enc.bandOf(m.name) !== band) continue;
+          out.push({
+            kind: 'bardicInspiration',
+            targetId: m.name,
+            label: `Bardic Inspiration → ${m.name}`,
+          });
         }
       }
       // Spells.
@@ -562,6 +576,23 @@ export class CombatSession {
             total: healed,
             success: true,
             effect: `Healer's Kit (+${healed} HP)`,
+          });
+        }
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        break;
+      }
+      case 'bardicInspiration': {
+        const bard = this.enc.slot(actorId)!.ref as Character;
+        const target = this.enc.slot(choice.targetId)?.ref;
+        if (bard.useResource('Bardic Inspiration') && target instanceof Character) {
+          const die = featureState(bard).bardicDie ?? 'd6';
+          target.grantBardicInspiration(die);
+          this.log.push({
+            kind: 'condition',
+            who: target.name,
+            condition: `Inspired (${die})`,
+            applied: true,
           });
         }
         this.turn.hasActed = true;

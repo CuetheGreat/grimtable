@@ -344,7 +344,17 @@ export async function buildCharacterFromSRD(
       if (KIT_BODY_ARMOR.has(n)) return { name, equipped: true, slot: 'armor' as const };
       return { name, equipped: true };
     }),
-    resources: seededResource ? [{ ...seededResource, current: seededResource.max }] : [],
+    resources: [
+      ...(seededResource ? [{ ...seededResource, current: seededResource.max }] : []),
+      ...(classData.name === 'Bard'
+        ? [
+            {
+              ...bardicInspirationResource(finalScores.cha),
+              current: Math.max(1, abilityModifier(finalScores.cha)),
+            },
+          ]
+        : []),
+    ],
   };
 }
 
@@ -400,6 +410,20 @@ const CLASS_RESOURCES: Record<
     recharge: 'longRest',
   },
 };
+
+/**
+ * Bard Bardic Inspiration: uses = CHA modifier (minimum 1). Unlike every other CLASS_RESOURCES
+ * entry, this isn't a CLASS_TABLE_DATA column in the SRD data (Bard's table only carries the
+ * Bardic Die size, not a use count) -- it's ability-score-driven, so it's seeded separately from
+ * seedClassResource() at both creation and every level-up (a CHA-boosting ASI raises the max).
+ */
+function bardicInspirationResource(chaScore: number): {
+  name: string;
+  max: number;
+  recharge: Resource['recharge'];
+} {
+  return { name: 'Bardic Inspiration', max: Math.max(1, abilityModifier(chaScore)), recharge: 'both' };
+}
 
 /** Resolves a class's spendable resource pool (name, max, recharge) at a level, or undefined. Takes records. */
 export async function seedClassResource(
@@ -685,6 +709,10 @@ export async function resolveLevelUp(
   const seededResource = await seedClassResource(classData, summary.newLevel, subclassData);
   if (seededResource) {
     character.addResource(seededResource.name, seededResource.max, seededResource.recharge);
+  }
+  if (classData.name === 'Bard') {
+    const r = bardicInspirationResource(character.abilityScores.cha);
+    character.addResource(r.name, r.max, r.recharge);
   }
 
   return { ...summary, newLevelFeatures, classFeatureProgressions };

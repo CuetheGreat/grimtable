@@ -378,8 +378,11 @@ export function resolvePcAttack(
   const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile;
   const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
   const rage = !weapon.stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
+  // Bard Bardic Inspiration: an unspent die on this attacker is consumed on their own attack
+  // roll, whichever character granted it.
+  const inspiration = pc.consumeBardicInspiration();
 
-  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery;
+  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery + inspiration;
   const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
 
   return runAttack(

@@ -68,7 +68,14 @@ export function targetSave(
   const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
   // Species traits (Fey Ancestry vs Charmed, Dwarven Resilience vs Poisoned, …).
   const advantage = !!condition && ref.hasSaveAdvantageAgainst(condition);
-  const check = ref.rollAbilityCheck(ability, dc, { isSavingThrow: true, proficient, advantage });
+  // Bard Bardic Inspiration: an unspent die on this character is consumed on their own save.
+  const bonus = ref.consumeBardicInspiration();
+  const check = ref.rollAbilityCheck(ability, dc, {
+    isSavingThrow: true,
+    proficient,
+    advantage,
+    bonus,
+  });
   return { natural: check.roll.chosen, total: check.roll.total, success: check.success };
 }
 

@@ -353,6 +353,10 @@ export interface CharacterOptions {
    */
   featureState?: Record<string, unknown>;
   hasInspiration?: boolean;
+  /** Bard Bardic Inspiration die notation (e.g. "d8") granted to this character, unconsumed.
+   *  Rolled and cleared by consumeBardicInspiration() the next time this character makes an
+   *  attack roll or saving throw. */
+  pendingInspiration?: string;
   /** Orc Relentless Endurance: spent for the current long-rest cycle. */
   relentlessEnduranceUsed?: boolean;
   gold?: number;
@@ -406,6 +410,7 @@ export class Character {
   concentratingOn?: { spell: string; roundsRemaining?: number };
   featureState: Record<string, unknown>;
   hasInspiration: boolean;
+  pendingInspiration?: string;
   relentlessEnduranceUsed: boolean;
   gold: number;
   persona?: CharacterPersona;
@@ -463,6 +468,7 @@ export class Character {
     this.concentratingOn = params.concentratingOn;
     this.featureState = params.featureState ?? {};
     this.hasInspiration = params.hasInspiration ?? false;
+    this.pendingInspiration = params.pendingInspiration;
     this.relentlessEnduranceUsed = params.relentlessEnduranceUsed ?? false;
     this.gold = params.gold ?? 0;
     this.persona = params.persona;
@@ -1088,6 +1094,21 @@ export class Character {
     return this.resources.find((r) => r.name === name);
   }
 
+  /** Bard Bardic Inspiration: grants (or replaces) a pending die for this character's next
+   *  attack roll or saving throw. Distinct from grantInspiration() above, which is Heroic
+   *  Inspiration (Human Resourceful) -- a d20 reroll, not a bonus die. */
+  grantBardicInspiration(die: string): void {
+    this.pendingInspiration = die;
+  }
+
+  /** Rolls and clears the pending Bardic Inspiration die, returning its value (0 if none). */
+  consumeBardicInspiration(): number {
+    if (!this.pendingInspiration) return 0;
+    const sides = parseInt(this.pendingInspiration.replace(/^d/, ''), 10);
+    this.pendingInspiration = undefined;
+    return Number.isFinite(sides) ? rollDie(sides) : 0;
+  }
+
   addGold(amount: number): void {
     if (amount < 0) {
       throw new Error(`addGold amount must be non-negative, got ${amount}.`);
@@ -1279,6 +1300,7 @@ export class Character {
       concentratingOn: this.concentratingOn,
       featureState: this.featureState,
       hasInspiration: this.hasInspiration,
+      pendingInspiration: this.pendingInspiration,
       relentlessEnduranceUsed: this.relentlessEnduranceUsed,
       gold: this.gold,
       persona: this.persona,
