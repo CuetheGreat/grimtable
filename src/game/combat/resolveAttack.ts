@@ -17,6 +17,7 @@ import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapon
 import { featureState } from '../progression/classFeatures';
 import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
 import { TUNING } from '../config/tuning';
+import { targetSave } from './resolveSpell';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
 export function withMod(dice: string, mod: number): string {
@@ -247,6 +248,45 @@ function runAttack(
         const mon = targetSlot.ref as Monster;
         mon.takeDamage(damage);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
+      }
+      // Monk Stunning Strike: a melee hit can spend 1 Focus Point to force a CON save or stun.
+      // Lives here (not caller-supplied like sneakDice) so it fires from both the interactive
+      // CombatSession and the auto-resolve turnLoop, which calls resolvePcAttack with no opts.
+      if (
+        !shape.ranged &&
+        attackerSlot.ref instanceof Character &&
+        attackerSlot.ref.characterClass === 'Monk' &&
+        featureState(attackerSlot.ref).stunningStrike &&
+        !(targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious()) &&
+        !(targetSlot.ref instanceof Monster && targetSlot.ref.isDown()) &&
+        attackerSlot.ref.useResource('Focus Points')
+      ) {
+        const dc = 8 + attackerSlot.ref.proficiencyBonus + attackerSlot.ref.abilityModifier('wis');
+        const save = targetSave(targetSlot.ref, 'con', dc);
+        if (!save.success) {
+          targetSlot.ref.addCondition('Stunned', { roundsRemaining: 1 });
+          log.push({
+            kind: 'save',
+            who: targetSlot.ref.name,
+            ability: 'con',
+            dc,
+            natural: save.natural,
+            total: save.total,
+            success: false,
+            effect: 'Stunning Strike',
+          });
+        } else {
+          log.push({
+            kind: 'save',
+            who: targetSlot.ref.name,
+            ability: 'con',
+            dc,
+            natural: save.natural,
+            total: save.total,
+            success: true,
+            effect: 'Stunning Strike (resisted)',
+          });
+        }
       }
     }
   }

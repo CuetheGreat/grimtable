@@ -52,7 +52,8 @@ function targetAC(ref: Character | Monster): number {
   return ref instanceof Character ? ref.effectiveAC() : ref.ac;
 }
 
-function targetSave(
+/** Exported for resolveAttack.ts's Stunning Strike save — same save-resolution shape spells use. */
+export function targetSave(
   ref: Character | Monster,
   ability: SpellEffect['saveAbility'],
   dc: number,

@@ -12,7 +12,9 @@ import { BandEncounter } from '../../src/game/combat/BandEncounter';
 import { CombatLog } from '../../src/game/combat/events';
 import { resolvePcAttack } from '../../src/game/combat/resolveAttack';
 import { runAutoEncounter, resolveDeathSaveTurn } from '../../src/game/combat/turnLoop';
-import type { Party } from '../../src/game/party/Party';
+import { Party } from '../../src/game/party/Party';
+import { Character } from '../../src/engine/character';
+import { applyClassFeatures } from '../../src/game/progression/classFeatures';
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -410,5 +412,102 @@ describe('Goliath Giant Ancestry rider', () => {
     expect(landed).toBe(true);
     // The first landed hit spent one charge of Giant's Might.
     expect(karn.getResource("Giant's Might")!.current).toBe(might.max - 1);
+  });
+});
+
+describe('Monk Stunning Strike', () => {
+  function monk(level: number, focusPoints: number): Character {
+    const c = new Character({
+      name: 'Grip',
+      abilityScores: { str: 10, dex: 16, con: 14, int: 8, wis: 16, cha: 8 },
+      maxHP: 10 * level,
+      ac: 14,
+      level,
+      characterClass: 'Monk',
+      resources: [{ name: 'Focus Points', current: focusPoints, max: focusPoints, recharge: 'both' }],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function encounter(seed: string, level: number, focusPoints: number) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [monk(level, focusPoints)] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Grip: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    return { p, mons, enc, log: new CombatLog() };
+  }
+
+  test('a failed CON save stuns the target and spends 1 Focus Point', async () => {
+    const { p, mons, enc, log } = await encounter('stun-17', 5, 1);
+    const ev = resolvePcAttack(enc, 'Grip', mons[0].name, log);
+    expect(ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')).toBe(true);
+    expect(mons[0].hasCondition('Stunned')).toBe(true);
+    expect(p.members[0].getResource('Focus Points')!.current).toBe(0);
+  });
+
+  test('a successful CON save resists the stun but still spends the Focus Point', async () => {
+    const { p, mons, enc, log } = await encounter('stun-31', 5, 1);
+    const ev = resolvePcAttack(enc, 'Grip', mons[0].name, log);
+    expect(ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')).toBe(true);
+    expect(mons[0].hasCondition('Stunned')).toBe(false);
+    expect(p.members[0].getResource('Focus Points')!.current).toBe(0);
+  });
+
+  test('no Focus Points available: no save is attempted, no resource error', async () => {
+    const { mons, enc, log } = await encounter('stun-17', 5, 0);
+    expect(() => resolvePcAttack(enc, 'Grip', mons[0].name, log)).not.toThrow();
+    expect(mons[0].hasCondition('Stunned')).toBe(false);
+  });
+
+  test('a non-Monk hit never attempts Stunning Strike (regression guard)', async () => {
+    initializeRNG('stun-17');
+    wireDiceToSeededRng();
+    const fighter = new Character({
+      name: 'Bram',
+      abilityScores: { str: 16, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 50,
+      ac: 14,
+      level: 5,
+      characterClass: 'Fighter',
+      resources: [{ name: 'Focus Points', current: 1, max: 1, recharge: 'both' }],
+    });
+    applyClassFeatures(fighter);
+    const p = new Party({ members: [fighter] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Bram: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    resolvePcAttack(enc, 'Bram', mons[0].name, new CombatLog());
+    expect(mons[0].hasCondition('Stunned')).toBe(false);
+    // A Fighter has no Focus Points resource in real play; the stray one seeded here for the
+    // test must be untouched since Stunning Strike is Monk-gated, not resource-gated alone.
+    expect(p.members[0].getResource('Focus Points')!.current).toBe(1);
+  });
+
+  test('reaches the auto-resolve sim path (turnLoop.ts), not just the interactive session', async () => {
+    initializeRNG('stun-sim');
+    wireDiceToSeededRng();
+    const p = new Party({ members: [monk(5, 3)] });
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Grip: 'melee' },
+      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+    });
+    runAutoEncounter(enc, new CombatLog());
+    // turnLoop.ts calls resolvePcAttack with no CombatSession — Focus Points only move if the
+    // Stunning Strike rider lives inside resolvePcAttack itself, not a CombatSession-only rider.
+    expect(p.members[0].getResource('Focus Points')!.current).toBeLessThan(3);
   });
 });
