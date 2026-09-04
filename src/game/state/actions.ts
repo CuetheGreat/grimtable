@@ -43,6 +43,8 @@ export type GameAction =
   | { type: 'leaveShop' }
   | { type: 'eventChoose'; index: number } // resolve an event-room option
   | { type: 'leaveEvent' }
+  | { type: 'godAssign'; pcName: string } // divine trial: send a PC at the current obstacle
+  | { type: 'godResolveTrial' } // divine trial: auto-resolve the remaining obstacles
   | { type: 'godChoose'; index: number } // take an offered Blessing
   | { type: 'godTakeFavor' } // take the trial's Favor instead of a Blessing
   | { type: 'godPetition' } // spend Favor for a random lesser Blessing

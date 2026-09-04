@@ -24,7 +24,7 @@ import {
 } from '../loot/generate';
 import { consumeFromParty, applyConsumable } from '../loot/consumables';
 import { MAGIC_ITEMS, type Rarity } from '../loot/magicItems';
-import type { Character } from '../../engine/character';
+import type { Ability, Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
 import {
   actOf,
@@ -39,6 +39,7 @@ import {
   angeredBy,
   buildGodTrial,
   godById,
+  godThematic,
   pickGod,
   type GodId,
   type GodView,
@@ -56,11 +57,15 @@ import {
 } from '../rooms/blessings';
 import { offerRelics, relicById, relicView, type RelicView } from '../rooms/relics';
 import {
+  bestFitPcName,
   dcFor,
+  displayCheckModifier,
+  isSkillProficient,
   resolveAssignedCheck,
-  resolveSkillChallenge,
   resolveSoloCheck,
+  SKILL_ABILITY,
   type ChallengeResult,
+  type CheckResultView,
   type Obstacle,
 } from '../rooms/skillCheck';
 import {
@@ -333,6 +338,22 @@ export class GameStateManager {
   /** id of the event offered in the current `event` room, if any. */
   private pendingEventId: string | null = null;
 
+  /** The in-progress Divine Trial for the current `god` room — the per-obstacle assignment
+   *  loop, parallel to `pendingPuzzle`. Transient; `canSave()` blocks the whole `god` phase. */
+  private pendingGodTrial: {
+    godId: GodId;
+    /** `buildGodTrial` output — obstacles already `dcDelta`-stamped. */
+    obstacles: Obstacle[];
+    cursor: number;
+    successes: number;
+    failures: number;
+    successesNeeded: number;
+    failuresAllowed: number;
+    steps: CheckResultView[];
+    /** `${this.seed}:${roomId}:god` — the per-obstacle roll seed base. */
+    seed: string;
+  } | null = null;
+
   /** The resolved god trial for the current `god` room, if any. */
   private pendingGod: {
     godId: GodId;
@@ -435,7 +456,14 @@ export class GameStateManager {
         this.phase === 'event' && this.pendingEventId
           ? eventView(eventById(this.pendingEventId)!, this.party)
           : null,
-      god: this.phase === 'god' && this.pendingGod ? this.godViewOf(this.pendingGod) : null,
+      god:
+        this.phase !== 'god'
+          ? null
+          : this.pendingGodTrial
+            ? this.godTrialViewOf(this.pendingGodTrial)
+            : this.pendingGod
+              ? this.godViewOf(this.pendingGod)
+              : null,
       shrine: this.phase === 'shrine' ? this.shrineView() : null,
       emberstone: this.emberstone,
       forge: this.phase === 'forge' ? this.forgeView() : null,
@@ -498,9 +526,58 @@ export class GameStateManager {
     };
   }
 
+  /** In-progress trial → the `stage: 'trial'` view: current obstacle, running tally, and one
+   *  candidate row per PC (mirrors `puzzleView`). */
+  private godTrialViewOf(t: NonNullable<GameStateManager['pendingGodTrial']>): GodView {
+    const god = godById(t.godId);
+    const L = this.partyLevel();
+    const ob: Obstacle | undefined =
+      t.cursor < t.obstacles.length ? t.obstacles[t.cursor] : undefined;
+    const abilityOf = (o: Obstacle): Ability =>
+      o.ability ?? (o.skill ? SKILL_ABILITY[o.skill] : undefined) ?? 'wis';
+    return {
+      stage: 'trial',
+      id: god.id,
+      name: god.name,
+      domain: god.domain,
+      blurb: god.blurb,
+      current: ob
+        ? {
+            skill: ob.skill,
+            ability: abilityOf(ob),
+            dc: Math.max(5, dcFor(ob.tier, L) + (ob.dcDelta ?? 0)),
+            index: t.cursor,
+          }
+        : undefined,
+      tally: {
+        successes: t.successes,
+        successesNeeded: t.successesNeeded,
+        failures: t.failures,
+        failuresAllowed: t.failuresAllowed,
+      },
+      steps: t.steps.map((s) => ({
+        who: s.who,
+        skill: s.skill,
+        ability: s.ability,
+        dc: s.dc,
+        total: s.roll.total,
+        success: s.success,
+      })),
+      candidates: ob
+        ? this.party.members.map((m) => ({
+            name: m.name,
+            modifier: displayCheckModifier(m, abilityOf(ob), ob.skill),
+            proficient: isSkillProficient(m, ob.skill),
+            downed: m.hp <= 0 || m.isDead(),
+          }))
+        : [],
+    };
+  }
+
   private godViewOf(p: NonNullable<GameStateManager['pendingGod']>): GodView {
     const god = godById(p.godId);
     return {
+      stage: 'choice',
       id: god.id,
       name: god.name,
       domain: god.domain,
@@ -831,6 +908,12 @@ export class GameStateManager {
         ];
       }
       case 'god': {
+        if (this.pendingGodTrial) {
+          const up = this.party.members.filter((m) => m.hp > 0 && !m.isDead());
+          const acts: GameAction[] = up.map((m) => ({ type: 'godAssign' as const, pcName: m.name }));
+          acts.push({ type: 'godResolveTrial' as const });
+          return acts;
+        }
         if (!this.pendingGod) return [{ type: 'leaveGod' as const }];
         const acts: GameAction[] = this.pendingGod.offer.map((_, index) => ({
           type: 'godChoose' as const,
@@ -1039,6 +1122,10 @@ export class GameStateManager {
         this.phase = 'exploration';
         this.pendingEventId = null;
         return { ok: true, notes: ['You move on.'] };
+      case 'godAssign':
+        return this.godAssign(action.pcName);
+      case 'godResolveTrial':
+        return this.godResolveTrial();
       case 'godChoose':
         return this.godChoose(action.index);
       case 'godTakeFavor':
@@ -1048,6 +1135,7 @@ export class GameStateManager {
       case 'leaveGod':
         this.phase = 'exploration';
         this.pendingGod = null;
+        this.pendingGodTrial = null;
         return { ok: true, notes: ['You leave the chamber.'] };
       case 'shrineChoose':
         return this.shrineChoose(action.choice, action.pay);
@@ -1302,22 +1390,21 @@ export class GameStateManager {
       const seed = `${this.seed}:${roomId}:god`;
       const god = pickGod(seed, actOf(next.floor, this.map.floors.length));
       const trial = buildGodTrial(god, this.partyLevel(), this.mods.checkDcDelta);
-      const result = resolveSkillChallenge(this.party, trial, seed);
-      const angered = angeredBy(result);
-      const atCap = this.blessingIds.length >= TUNING.BLESSING_CAP_PER_RUN;
-      const offer = atCap
-        ? []
-        : offerBlessings(god.id, result.outcome, this.blessingIds, seed).map((b) => b.id);
-      // Favor payout by outcome; always at least 1 when there is no Blessing to give.
-      const favorOffer =
-        result.outcome === 'full' ? 2 : result.outcome === 'partial' ? 1 : offer.length === 0 ? 1 : 0;
-      if (angered) this.applyCurse(god.id);
-      this.pendingGod = { godId: god.id, result, angered, offer, favorOffer };
+      // The trial is now stepped — the player assigns a PC per obstacle. `finalizeGodTrial`
+      // (via godAssign / godResolveTrial) builds `pendingGod` from the outcome.
+      this.pendingGodTrial = {
+        godId: god.id,
+        obstacles: trial.obstacles,
+        cursor: 0,
+        successes: 0,
+        failures: 0,
+        successesNeeded: trial.successesNeeded,
+        failuresAllowed: trial.failuresAllowed,
+        steps: [],
+        seed,
+      };
       this.phase = 'god';
-      notes.push(
-        `${god.name} — ${god.blurb} The trial: ${result.successes}/${result.successesNeeded} ` +
-          `(${result.outcome}${angered ? ', angered' : ''}).`,
-      );
+      notes.push(`${god.name} — ${god.blurb} The trial begins: 3 successes before 3 failures.`);
     } else if (next.kind === 'event') {
       next.hydrated = true;
       const ev = pickEvent(
@@ -1582,6 +1669,106 @@ export class GameStateManager {
     const label = OATH_LABELS[this.oath.kind];
     this.oath = null;
     return [`Your oath is kept — ${label}.`];
+  }
+
+  /* -- Divine Trial (stepped) ------------------------------------------------ */
+
+  private godTrialDone(t: NonNullable<GameStateManager['pendingGodTrial']>): boolean {
+    // `failures > failuresAllowed` mirrors resolveSkillChallenge's guard exactly, so the
+    // stepped and auto paths walk the same number of obstacles for a given seed.
+    return (
+      t.successes >= t.successesNeeded ||
+      t.failures > t.failuresAllowed ||
+      t.cursor >= t.obstacles.length
+    );
+  }
+
+  /** Resolve the current obstacle for `pcName` (player-assigned or auto-picked) and advance the
+   *  cursor. Returns the one-line log note. Assumes the caller has a live trial + valid PC. */
+  private stepGodTrial(
+    t: NonNullable<GameStateManager['pendingGodTrial']>,
+    pcName: string,
+  ): string[] {
+    const ob = t.obstacles[t.cursor];
+    const pc = this.party.members.find((m) => m.name === pcName)!;
+    const thematic = godThematic(t.godId, pc, ob) ?? ob.thematic;
+    const step = resolveAssignedCheck(
+      this.party,
+      { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic, dcDelta: ob.dcDelta, tags: ob.tags },
+      pcName,
+      `${t.seed}:ob${t.cursor}`,
+      this.partyLevel(),
+    );
+    t.steps.push(step);
+    t.cursor += 1;
+    if (step.success) t.successes += 1;
+    else t.failures += 1;
+    return [
+      `${step.who} — ${step.skill ?? step.ability} ${step.roll.total} vs DC ${step.dc}: ${
+        step.success ? 'clear' : 'fail'
+      }.`,
+    ];
+  }
+
+  private resultFromSteps(t: NonNullable<GameStateManager['pendingGodTrial']>): ChallengeResult {
+    const outcome: ChallengeResult['outcome'] =
+      t.successes >= t.successesNeeded ? 'full' : t.successes > 0 ? 'partial' : 'zero';
+    return {
+      successes: t.successes,
+      failures: t.failures,
+      successesNeeded: t.successesNeeded,
+      failuresAllowed: t.failuresAllowed,
+      outcome,
+      steps: t.steps,
+    };
+  }
+
+  /** Player assigns a living PC to the current obstacle. */
+  private godAssign(pcName: string): ActionResult {
+    const t = this.pendingGodTrial;
+    if (this.phase !== 'god' || !t) return { ok: false, error: 'not at a god trial' };
+    const pc = this.party.members.find((m) => m.name === pcName);
+    if (!pc || pc.hp <= 0 || pc.isDead()) return { ok: false, error: 'that PC cannot face the trial' };
+    const notes = this.stepGodTrial(t, pcName);
+    if (this.godTrialDone(t)) notes.push(...this.finalizeGodTrial(this.resultFromSteps(t)));
+    return { ok: true, notes };
+  }
+
+  /** Auto-resolve the remaining obstacles with best-fit picks — the "resolve automatically"
+   *  control, and the soft-lock guard (R7) when no PC is left standing. */
+  private godResolveTrial(): ActionResult {
+    const t = this.pendingGodTrial;
+    if (this.phase !== 'god' || !t) return { ok: false, error: 'not at a god trial' };
+    const notes: string[] = [];
+    while (!this.godTrialDone(t)) {
+      const pick = bestFitPcName(this.party, t.obstacles[t.cursor]);
+      if (!pick) break; // whole party down — finalize with whatever we have
+      notes.push(...this.stepGodTrial(t, pick));
+    }
+    notes.push(...this.finalizeGodTrial(this.resultFromSteps(t)));
+    return { ok: true, notes };
+  }
+
+  /** Turn a finished trial into the blessing / Favor / petition offer (the block that used to
+   *  live inline in `move()`), and hand off to the existing `pendingGod` chooser. */
+  private finalizeGodTrial(result: ChallengeResult): string[] {
+    const t = this.pendingGodTrial!;
+    const god = godById(t.godId);
+    const angered = angeredBy(result);
+    const atCap = this.blessingIds.length >= TUNING.BLESSING_CAP_PER_RUN;
+    const offer = atCap
+      ? []
+      : offerBlessings(god.id, result.outcome, this.blessingIds, t.seed).map((b) => b.id);
+    // Favor payout by outcome; always at least 1 when there is no Blessing to give.
+    const favorOffer =
+      result.outcome === 'full' ? 2 : result.outcome === 'partial' ? 1 : offer.length === 0 ? 1 : 0;
+    if (angered) this.applyCurse(god.id);
+    this.pendingGod = { godId: god.id, result, angered, offer, favorOffer };
+    this.pendingGodTrial = null;
+    return [
+      `${god.name}'s trial: ${result.successes}/${result.successesNeeded} ` +
+        `(${result.outcome}${angered ? ', angered' : ''}).`,
+    ];
   }
 
   private async godChoose(index: number): Promise<ActionResult> {

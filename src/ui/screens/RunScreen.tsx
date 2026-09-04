@@ -1263,11 +1263,7 @@ function EventView() {
   );
 }
 
-function GodTrialView() {
-  const { snapshot, execute } = useGame();
-  if (!snapshot || !snapshot.god) return null;
-  const g = snapshot.god;
-  const passed = g.steps.filter((s) => s.success).length;
+function GodFrame({ name, domain, blurb, children }: { name: string; domain: string; blurb: string; children: ReactNode }) {
   return (
     <div
       className="gt-frame"
@@ -1285,44 +1281,123 @@ function GodTrialView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('god') }}>
           <RoomGlyph kind="god" size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            {g.name} — {g.domain}
+            {name} — {domain}
           </span>
         </div>
-        <p style={S.shopNote}>{g.blurb}</p>
-        <p style={S.shopNote}>
-          The trial: {passed}/{g.steps.length} passed — <b>{g.outcome}</b>
-          {g.angered ? '. The god is angered — you leave cursed.' : '.'}
-        </p>
-
-        {g.offer.map((b, i) => (
-          <button
-            key={b.id}
-            style={S.restChoice}
-            onClick={() => execute({ type: 'godChoose', index: i })}
-          >
-            <span style={S.restChoiceName}>
-              {b.name} <span style={{ color: 'var(--bone-dim)' }}>({b.rarity})</span>
-            </span>
-            <span style={S.restChoiceDesc}>{b.desc}</span>
-          </button>
-        ))}
-
-        {(g.favorOffer > 0 || g.offer.length === 0) && (
-          <button style={S.restChoice} onClick={() => execute({ type: 'godTakeFavor' })}>
-            <span style={S.restChoiceName}>Take {g.favorOffer} Favor</span>
-          </button>
-        )}
-        {g.canPetition && (
-          <button style={S.restChoice} onClick={() => execute({ type: 'godPetition' })}>
-            <span style={S.restChoiceName}>Petition (2 Favor)</span>
-            <span style={S.restChoiceDesc}>Beg a random lesser blessing of this god.</span>
-          </button>
-        )}
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGod' })}>
-          Leave
-        </button>
+        <p style={S.shopNote}>{blurb}</p>
+        {children}
       </div>
     </div>
+  );
+}
+
+/** The step log, newest first so an assignment's result reads before the next obstacle. */
+function GodStepLog({ steps }: { steps: Array<{ who: string; skill?: string; ability: string; dc: number; total: number; success: boolean }> }) {
+  if (steps.length === 0) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {[...steps].reverse().map((s, i) => (
+        <span key={steps.length - 1 - i} style={{ ...S.restChoiceDesc, opacity: i === 0 ? 1 : 0.65 }}>
+          {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} — {s.success ? 'clear' : 'fail'}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function GodTrialView() {
+  const { snapshot, execute } = useGame();
+  const autoResolved = useRef(false);
+  const g = snapshot?.god ?? null;
+  const allDown = !!g && g.stage === 'trial' && g.candidates.length > 0 && g.candidates.every((c) => c.downed);
+
+  useEffect(() => {
+    if (allDown && !autoResolved.current) {
+      autoResolved.current = true;
+      execute({ type: 'godResolveTrial' });
+    }
+  }, [allDown, execute]);
+
+  if (!g) return null;
+
+  if (g.stage === 'trial') {
+    const t = g.tally;
+    return (
+      <GodFrame name={g.name} domain={g.domain} blurb={g.blurb}>
+        <p style={S.shopNote}>
+          {t.successes}/{t.successesNeeded} cleared · {t.failures}/{t.failuresAllowed} failed
+        </p>
+        {g.current && (
+          <p style={S.shopNote}>
+            Next: <b>{g.current.skill ?? g.current.ability}</b> — DC {g.current.dc}
+          </p>
+        )}
+
+        <GodStepLog steps={g.steps} />
+
+        {allDown ? (
+          <p style={S.shopNote}>The party is in no state to face the trial — the god judges you as you are.</p>
+        ) : (
+          g.candidates.map((c, i) => (
+            <button
+              key={i}
+              style={{ ...S.restChoice, opacity: c.downed ? 0.4 : 1 }}
+              disabled={c.downed}
+              onClick={() => execute({ type: 'godAssign', pcName: c.name })}
+            >
+              <span style={S.restChoiceName}>
+                {c.name} — {g.current?.skill ?? g.current?.ability} {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
+                {c.proficient ? ' ·prof' : ''}
+                {c.downed ? ' ·down' : ''}
+              </span>
+            </button>
+          ))
+        )}
+
+        <button style={S.restChoice} onClick={() => execute({ type: 'godResolveTrial' })}>
+          <span style={S.restChoiceName}>Resolve automatically</span>
+          <span style={S.restChoiceDesc}>Let the best-suited PC take each remaining obstacle.</span>
+        </button>
+      </GodFrame>
+    );
+  }
+
+  const passed = g.steps.filter((s) => s.success).length;
+  return (
+    <GodFrame name={g.name} domain={g.domain} blurb={g.blurb}>
+      <p style={S.shopNote}>
+        The trial: {passed}/{g.steps.length} passed — <b>{g.outcome}</b>
+        {g.angered ? '. The god is angered — you leave cursed.' : '.'}
+      </p>
+
+      {g.offer.map((b, i) => (
+        <button
+          key={b.id}
+          style={S.restChoice}
+          onClick={() => execute({ type: 'godChoose', index: i })}
+        >
+          <span style={S.restChoiceName}>
+            {b.name} <span style={{ color: 'var(--bone-dim)' }}>({b.rarity})</span>
+          </span>
+          <span style={S.restChoiceDesc}>{b.desc}</span>
+        </button>
+      ))}
+
+      {(g.favorOffer > 0 || g.offer.length === 0) && (
+        <button style={S.restChoice} onClick={() => execute({ type: 'godTakeFavor' })}>
+          <span style={S.restChoiceName}>Take {g.favorOffer} Favor</span>
+        </button>
+      )}
+      {g.canPetition && (
+        <button style={S.restChoice} onClick={() => execute({ type: 'godPetition' })}>
+          <span style={S.restChoiceName}>Petition (2 Favor)</span>
+          <span style={S.restChoiceDesc}>Beg a random lesser blessing of this god.</span>
+        </button>
+      )}
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveGod' })}>
+        Leave
+      </button>
+    </GodFrame>
   );
 }
 

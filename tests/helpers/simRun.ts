@@ -178,8 +178,11 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       await gsm.execute({ type: 'leaveEvent' });
     } else if (snap.phase === 'god') {
       const acts = gsm.availableActions();
+      // Interactive Divine Trial: the naive player lets it auto-resolve, then takes a blessing.
+      const resolve = acts.find((a) => a.type === 'godResolveTrial');
       const choose = acts.find((a) => a.type === 'godChoose');
-      await gsm.execute(choose ?? { type: 'leaveGod' });
+      const favor = acts.find((a) => a.type === 'godTakeFavor');
+      await gsm.execute(resolve ?? choose ?? favor ?? { type: 'leaveGod' });
     } else if (snap.phase === 'shrine') {
       await gsm.execute({ type: 'shrineChoose', choice: 'mend' });
     } else if (snap.phase === 'forge') {

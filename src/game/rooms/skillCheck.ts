@@ -276,6 +276,22 @@ export function displayCheckModifier(m: Character, ability: Ability, skill?: str
   return m.abilityModifier(ability) + (isProficient(m, skill) ? m.proficiencyBonus : 0);
 }
 
+/**
+ * The living PC `resolveSoloCheck` would send at `obstacle` — the best-fit member by
+ * `selectionScore`, ties broken by party order. Exposed so a stepped challenge (god trial) can
+ * auto-resolve with the same picks `resolveSkillChallenge` would make. Null when no PC is up.
+ */
+export function bestFitPcName(party: Party, obstacle: Obstacle): string | null {
+  const ability = abilityOf(obstacle);
+  const pool = living(party);
+  if (pool.length === 0) return null;
+  return [...pool].sort(
+    (a, b) =>
+      selectionScore(b, ability, isProficient(b, obstacle.skill)) -
+      selectionScore(a, ability, isProficient(a, obstacle.skill)),
+  )[0].name;
+}
+
 /** Public form of the in-file `isProficient` helper — for a room's candidate list. */
 export function isSkillProficient(m: Character, skill?: string): boolean {
   return isProficient(m, skill);

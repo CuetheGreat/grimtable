@@ -7,7 +7,14 @@ import { resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
-import { PANTHEON, godById, pickGod, buildGodTrial, angeredBy } from '../../src/game/rooms/pantheon';
+import {
+  PANTHEON,
+  godById,
+  godThematic,
+  pickGod,
+  buildGodTrial,
+  angeredBy,
+} from '../../src/game/rooms/pantheon';
 import { BLESSINGS } from '../../src/game/rooms/blessings';
 import { resolveSkillChallenge, type ChallengeResult } from '../../src/game/rooms/skillCheck';
 
@@ -130,5 +137,46 @@ describe('angeredBy', () => {
     expect(angeredBy(mk('zero', 1))).toBe(false);
     expect(angeredBy(mk('partial', 3))).toBe(false);
     expect(angeredBy(mk('full', 3))).toBe(false);
+  });
+});
+
+describe('godThematic', () => {
+  const pc = (over: Partial<{ characterClass: string; mods: Record<string, number>; proficiencies: string[] }>) =>
+    ({
+      characterClass: over.characterClass,
+      proficiencies: over.proficiencies ?? [],
+      abilityModifier: (a: string) => over.mods?.[a] ?? 0,
+    }) as unknown as Parameters<typeof godThematic>[1];
+
+  const strAthletics = { skill: 'Athletics', ability: 'str', tier: 'hard' } as const;
+  const intArcana = { skill: 'Arcana', ability: 'int', tier: 'hard' } as const;
+
+  test('perfect when the PC’s class matches the god’s domain and its ability', () => {
+    expect(godThematic('warlord', pc({ characterClass: 'Fighter', mods: { str: 3 } }), strAthletics)).toBe(
+      'perfect',
+    );
+    expect(godThematic('keeper-of-doors', pc({ characterClass: 'Wizard', mods: { int: 4 } }), intArcana)).toBe(
+      'perfect',
+    );
+  });
+
+  test('perfect via a proficient themed skill even off the god’s favoured ability', () => {
+    // Rogue is in the Keeper's domain; a proficient Arcana Rogue still reads as a fit.
+    expect(
+      godThematic('keeper-of-doors', pc({ characterClass: 'Rogue', mods: { int: 0 }, proficiencies: ['Arcana'] }), intArcana),
+    ).toBe('perfect');
+  });
+
+  test('nonsense for an off-domain class with a negative modifier and no proficiency', () => {
+    expect(godThematic('warlord', pc({ characterClass: 'Wizard', mods: { str: -1 } }), strAthletics)).toBe(
+      'nonsense',
+    );
+  });
+
+  test('undefined (keep the authored fit) for an in-between pick', () => {
+    // Off-domain but not negative at the ability → neither perfect nor nonsense.
+    expect(
+      godThematic('warlord', pc({ characterClass: 'Cleric', mods: { str: 0 } }), strAthletics),
+    ).toBeUndefined();
   });
 });

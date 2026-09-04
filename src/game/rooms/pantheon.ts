@@ -1,7 +1,8 @@
 /**
  * The pantheon behind God Rooms (docs/core-gameplay-design.md §5). Each god is an SRD-safe
  * archetype with a themed skill-challenge trial and a pool of Blessings (see `blessings.ts`).
- * Entering a God Room auto-resolves the trial via `resolveSkillChallenge`; the outcome decides
+ * The trial is resolved one obstacle at a time — the player assigns a PC to each — with a
+ * retained auto path (`resolveSkillChallenge`) for a wholly-downed party; the outcome decides
  * what the room offers.
  *
  * @module game/rooms/pantheon
@@ -9,8 +10,9 @@
 
 import { Seed } from '../rng/seed';
 import { weightedPick } from '../../utils/weightedPick';
+import type { Ability, Character } from '../../engine/character';
 import type { Act } from './events';
-import type { ChallengeResult, Obstacle } from './skillCheck';
+import { SKILL_ABILITY, type ChallengeResult, type Obstacle, type Thematic } from './skillCheck';
 
 export type GodId =
   | 'warlord'
@@ -166,19 +168,92 @@ export function angeredBy(result: ChallengeResult): boolean {
   );
 }
 
-/** Serializable projection for the UI. */
-export interface GodView {
-  id: GodId;
-  name: string;
-  domain: string;
-  blurb: string;
-  outcome: ChallengeResult['outcome'];
-  angered: boolean;
-  atCap: boolean;
-  /** Trial steps, log-friendly. */
-  steps: Array<{ who: string; skill?: string; ability: string; dc: number; total: number; success: boolean }>;
-  /** Offered Blessings (empty when at the cap). */
-  offer: Array<{ id: string; name: string; rarity: 'lesser' | 'greater'; desc: string }>;
-  favorOffer: number;
-  canPetition: boolean;
+/**
+ * Per-god "who belongs here" hints, used by {@link godThematic} to rate a player's assignment.
+ * A domain-class PC leaning on the god's ability (or a proficient themed skill) rolls with
+ * advantage; a poor-fit class that is also weak at the obstacle's ability rolls with
+ * disadvantage. Anything in between falls through to the obstacle's authored `thematic`.
+ */
+const GOD_DOMAIN_FIT: Record<GodId, { classes: string[]; abilities: Ability[] }> = {
+  warlord: { classes: ['Fighter', 'Barbarian', 'Paladin'], abilities: ['str'] },
+  'veiled-lady': { classes: ['Rogue', 'Bard'], abilities: ['dex', 'cha'] },
+  dawnfather: { classes: ['Cleric', 'Paladin'], abilities: ['wis'] },
+  'deep-mother': { classes: ['Druid', 'Ranger', 'Barbarian'], abilities: ['con'] },
+  stormcaller: { classes: ['Monk', 'Barbarian', 'Ranger'], abilities: ['dex'] },
+  'keeper-of-doors': { classes: ['Wizard', 'Rogue'], abilities: ['int'] },
+};
+
+function abilityOfObstacle(ob: Obstacle): Ability {
+  return ob.ability ?? (ob.skill ? SKILL_ABILITY[ob.skill] : undefined) ?? 'wis';
 }
+
+/**
+ * How well `pc` fits `obstacle` in `godId`'s trial. Mirrors `puzzleThematic`: `'perfect'` when
+ * the PC's class matches the god's domain and they are strong at the obstacle (its ability is
+ * one the god favours, or they are proficient in its skill); `'nonsense'` for a clearly wrong
+ * pick (off-domain class, a negative modifier at the obstacle's ability, no proficiency);
+ * otherwise `undefined` so the caller keeps the obstacle's authored fit.
+ */
+export function godThematic(
+  godId: GodId,
+  pc: Character,
+  obstacle: Obstacle,
+): Thematic | undefined {
+  const ability = abilityOfObstacle(obstacle);
+  const fit = GOD_DOMAIN_FIT[godId];
+  const classMatch = !!pc.characterClass && fit.classes.includes(pc.characterClass);
+  const abilityMatch = fit.abilities.includes(ability);
+  const skillProf = !!obstacle.skill && (pc.proficiencies?.includes(obstacle.skill) ?? false);
+
+  if (classMatch && (abilityMatch || skillProf)) return 'perfect';
+  if (!classMatch && !skillProf && pc.abilityModifier(ability) < 0) return 'nonsense';
+  return undefined;
+}
+
+/** One resolved obstacle, log-friendly. */
+export interface GodStepView {
+  who: string;
+  skill?: string;
+  ability: string;
+  dc: number;
+  total: number;
+  success: boolean;
+}
+
+/**
+ * Serializable projection for the UI. `stage: 'trial'` is the in-progress assignment loop;
+ * `stage: 'choice'` is the finished trial's blessing / Favor / petition offer.
+ */
+export type GodView =
+  | {
+      stage: 'trial';
+      id: GodId;
+      name: string;
+      domain: string;
+      blurb: string;
+      /** The obstacle awaiting an assignment, or absent once every obstacle is spent. */
+      current?: { skill?: string; ability: string; dc: number; index: number };
+      tally: {
+        successes: number;
+        successesNeeded: number;
+        failures: number;
+        failuresAllowed: number;
+      };
+      steps: GodStepView[];
+      candidates: Array<{ name: string; modifier: number; proficient: boolean; downed: boolean }>;
+    }
+  | {
+      stage: 'choice';
+      id: GodId;
+      name: string;
+      domain: string;
+      blurb: string;
+      outcome: ChallengeResult['outcome'];
+      angered: boolean;
+      atCap: boolean;
+      steps: GodStepView[];
+      /** Offered Blessings (empty when at the cap). */
+      offer: Array<{ id: string; name: string; rarity: 'lesser' | 'greater'; desc: string }>;
+      favorOffer: number;
+      canPetition: boolean;
+    };
