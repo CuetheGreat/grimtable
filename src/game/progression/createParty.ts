@@ -51,6 +51,9 @@ export interface PartyMemberChoice {
   versatileMagicList?: string;
   /** Three skill picks for a Versatile → Skilled pick. */
   versatileSkillChoices?: string[];
+  /** Fighter/Paladin/Ranger Fighting Style. Unset falls back to applyClassFeatures's hardcoded
+   *  default ('defense' for Fighter/Paladin, 'archery' for Ranger). */
+  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon';
 }
 
 /** Builds one Character's CharacterOptions from a choice + its rolled base ability scores. */
@@ -76,7 +79,17 @@ export async function createPartyMember(
     },
     srd,
   );
-  return { ...options, isPlayerCharacter: true };
+  // Fighting Style: seed featureState before applyClassFeatures runs (in hydrateMember) --
+  // applyClassFeatures preserves an existing featureState.fightingStyle rather than
+  // overwriting it (regardless of class), and only assigns its hardcoded default when unset.
+  // Gate on class here too, defensively -- the wizard only offers the picker to these three,
+  // but nothing downstream re-checks class before consuming featureState.fightingStyle.
+  const styleEligible = ['Fighter', 'Paladin', 'Ranger'].includes(choice.class);
+  const withStyle =
+    choice.fightingStyle && styleEligible
+      ? { ...options, featureState: { ...options.featureState, fightingStyle: choice.fightingStyle } }
+      : options;
+  return { ...withStyle, isPlayerCharacter: true };
 }
 
 /**

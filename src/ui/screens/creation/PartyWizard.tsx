@@ -96,6 +96,8 @@ interface DraftPC {
   versatileMagicList: string;
   /** Versatile → Skilled: three skill picks. */
   versatileSkillChoices: string[];
+  /** Fighter/Paladin/Ranger Fighting Style. '' = unset (falls back to the class's default). */
+  fightingStyle: '' | 'defense' | 'dueling' | 'archery' | 'great-weapon';
 }
 
 /** Everything derived from a PC's chosen class + background + species records. */
@@ -300,6 +302,7 @@ function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'backgr
     versatileFeat: '',
     versatileMagicList: '',
     versatileSkillChoices: [],
+    fightingStyle: '',
   };
 }
 
@@ -331,6 +334,7 @@ function draftToChoice(pc: DraftPC): PartyMemberChoice {
     versatileFeat: pc.versatileFeat || undefined,
     versatileMagicList: pc.versatileMagicList || undefined,
     versatileSkillChoices: pc.versatileSkillChoices.length ? pc.versatileSkillChoices : undefined,
+    fightingStyle: (pc.fightingStyle || undefined) as PartyMemberChoice['fightingStyle'],
   };
 }
 
@@ -1139,6 +1143,16 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       options={['', ...armorNames]}
                       onChange={(v) => patch(active, { armor: v })}
                     />
+                    {['Fighter', 'Paladin', 'Ranger'].includes(draft.className) && (
+                      <Select
+                        label="Fighting Style (optional)"
+                        value={draft.fightingStyle}
+                        options={['', 'defense', 'dueling', 'archery', 'great-weapon']}
+                        onChange={(v) =>
+                          patch(active, { fightingStyle: v as DraftPC['fightingStyle'] })
+                        }
+                      />
+                    )}
                   </div>
                   <div style={S.field}>
                     <span style={S.label}>Off-hand</span>

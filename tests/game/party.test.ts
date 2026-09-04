@@ -9,6 +9,7 @@ import {
   type PartyMemberChoice,
 } from '../../src/game/progression/createParty';
 import { Party } from '../../src/game/party/Party';
+import { resolveLevelUp } from '../../src/engine/characterBuilder';
 
 beforeAll(() => __setSrdFetch(srdFsFetch));
 afterAll(() => __setSrdFetch(null));
@@ -171,6 +172,79 @@ describe('createParty', () => {
     expect(party.gold).toBe(95);
     expect(party.members.every((m) => m.gold === 0)).toBe(true);
     expect(party.members.every((m) => !m.inventory.some((i) => /\bGP\b/i.test(i.name)))).toBe(true);
+  });
+});
+
+describe('Fighting Style selection (createPartyMember → featureState)', () => {
+  test('a chosen Fighting Style is threaded onto the character', async () => {
+    const scores = rollAndAssignAbilityScores('style-gwf', 0, 0, {
+      name: 'Fighter',
+      saving_throws: [],
+    }).scores;
+    const choice: PartyMemberChoice = { ...CHOICES[0], fightingStyle: 'great-weapon' };
+    const c = await hydrateMember(choice, scores, srdFinders);
+    expect((c.featureState as { fightingStyle?: string }).fightingStyle).toBe('great-weapon');
+  });
+
+  test('reachable on Paladin and Ranger too, not just Fighter', async () => {
+    const paladinScores = rollAndAssignAbilityScores('style-paladin', 0, 0, {
+      name: 'Paladin',
+      saving_throws: [],
+    }).scores;
+    const paladinChoice: PartyMemberChoice = {
+      ...CHOICES[0],
+      class: 'Paladin',
+      skillProficiencies: ['Athletics', 'Religion'],
+      fightingStyle: 'dueling',
+    };
+    const paladin = await hydrateMember(paladinChoice, paladinScores, srdFinders);
+    expect((paladin.featureState as { fightingStyle?: string }).fightingStyle).toBe('dueling');
+
+    const rangerScores = rollAndAssignAbilityScores('style-ranger', 0, 0, {
+      name: 'Ranger',
+      saving_throws: [],
+    }).scores;
+    const rangerChoice: PartyMemberChoice = {
+      ...CHOICES[0],
+      class: 'Ranger',
+      skillProficiencies: ['Athletics', 'Perception', 'Stealth'],
+      fightingStyle: 'defense',
+    };
+    const ranger = await hydrateMember(rangerChoice, rangerScores, srdFinders);
+    expect((ranger.featureState as { fightingStyle?: string }).fightingStyle).toBe('defense');
+  });
+
+  test('no Fighting Style chosen falls back to the existing hardcoded default', async () => {
+    const scores = rollAndAssignAbilityScores('style-none', 0, 0, {
+      name: 'Fighter',
+      saving_throws: [],
+    }).scores;
+    const c = await hydrateMember(CHOICES[0], scores, srdFinders); // CHOICES[0] has no fightingStyle
+    expect((c.featureState as { fightingStyle?: string }).fightingStyle).toBe('defense');
+  });
+
+  test('a Fighting Style choice on a non-Fighter/Paladin/Ranger class is ignored', async () => {
+    const scores = rollAndAssignAbilityScores('style-wizard', 0, 0, {
+      name: 'Wizard',
+      saving_throws: [],
+    }).scores;
+    const choice: PartyMemberChoice = {
+      ...CHOICES[2],
+      fightingStyle: 'great-weapon' as PartyMemberChoice['fightingStyle'],
+    };
+    const c = await hydrateMember(choice, scores, srdFinders);
+    expect((c.featureState as { fightingStyle?: string }).fightingStyle).toBeUndefined();
+  });
+
+  test('the picked style survives a level-up', async () => {
+    const scores = rollAndAssignAbilityScores('style-levelup', 0, 0, {
+      name: 'Fighter',
+      saving_throws: [],
+    }).scores;
+    const choice: PartyMemberChoice = { ...CHOICES[0], fightingStyle: 'great-weapon' };
+    const c = await hydrateMember(choice, scores, srdFinders);
+    await resolveLevelUp(c, { roll: false }, srdFinders);
+    expect((c.featureState as { fightingStyle?: string }).fightingStyle).toBe('great-weapon');
   });
 });
 
