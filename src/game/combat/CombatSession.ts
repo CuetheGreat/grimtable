@@ -24,7 +24,7 @@ import {
 import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveDeathSaveTurn } from './turnLoop';
 import { BANDS, bandMoveBudget, bandsBetween, reaches, type Band } from './bands';
-import { resolveWeapons, weaponRange } from './weapons';
+import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
@@ -64,6 +64,7 @@ export type CombatChoice =
   | { kind: 'healKit'; targetId: string; label: string }
   | { kind: 'bardicInspiration'; targetId: string; label: string }
   | { kind: 'divineSpark'; targetId: string; heal: boolean; label: string }
+  | { kind: 'flurryOfBlows'; targetId: string; label: string }
   | { kind: 'endTurn'; label: string };
 
 /**
@@ -98,6 +99,11 @@ export interface TurnState {
   dodging: boolean;
   /** Sneak Attack already applied this turn. */
   sneakUsed: boolean;
+  /** The Attack action specifically (not just any action) has been taken this turn -- gates
+   *  Flurry of Blows, which is offered after attacking, not after any other action. */
+  tookAttackAction: boolean;
+  /** Flurry of Blows already used this turn. */
+  flurryUsed: boolean;
 }
 
 export interface CombatOptions {
@@ -345,6 +351,23 @@ export class CombatSession {
       }
     }
 
+    // Monk Flurry of Blows: offered *after* the Attack action specifically (not gated by
+    // hasActed generally -- a Monk who cast a spell or Dodged instead never gets it), once per
+    // turn, while a Focus Point remains. One choice per reachable enemy, same fan-out shape as
+    // a plain attack.
+    const focusPoints = pc.getResource('Focus Points');
+    if (
+      pc.characterClass === 'Monk' &&
+      this.turn.tookAttackAction &&
+      !this.turn.flurryUsed &&
+      (focusPoints?.current ?? 0) > 0
+    ) {
+      for (const e of enemies) {
+        if (e.band !== band) continue;
+        out.push({ kind: 'flurryOfBlows', targetId: e.id, label: `Flurry of Blows → ${e.id}` });
+      }
+    }
+
     if (this.turn.bandStepsLeft > 0) {
       if (band !== 'melee') out.push({ kind: 'move', direction: 'in', label: 'Move toward melee' });
       if (band !== 'far') out.push({ kind: 'move', direction: 'out', label: 'Move back' });
@@ -519,6 +542,7 @@ export class CombatSession {
         if (sneakDice) this.turn.sneakUsed = true;
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
         this.turn.hasActed = true;
+        this.turn.tookAttackAction = true;
         break;
       }
       case 'cast': {
@@ -672,6 +696,18 @@ export class CombatSession {
         this.turn.attacksLeft = 0;
         break;
       }
+      case 'flurryOfBlows': {
+        const monk = this.enc.slot(actorId)!.ref as Character;
+        if (monk.useResource('Focus Points')) {
+          const unarmed = resolveUnarmedStrike(monk);
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
+        }
+        this.turn.flurryUsed = true;
+        // Flurry is a bonus action -- it doesn't spend the Action, so hasActed/attacksLeft are
+        // left as they were (already spent by the Attack action that unlocked this choice).
+        break;
+      }
       case 'dash': {
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;
@@ -736,6 +772,8 @@ export class CombatSession {
       bandStepsLeft: steps,
       dodging: false,
       sneakUsed: false,
+      tookAttackAction: false,
+      flurryUsed: false,
     };
   }
 

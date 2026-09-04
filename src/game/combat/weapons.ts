@@ -138,27 +138,34 @@ function finishWeapon(stats: WeaponStats, character: Character): ResolvedWeapon 
   return { stats, ability, dice, wieldedTwoHanded };
 }
 
+/** The unarmed strike stats for `character` -- Monk Martial Arts die, else Tavern Brawler's
+ *  1d4, else the default 1d2. Shared by resolvePrimaryWeapon (inventory fallback) and Flurry
+ *  of Blows (which always strikes unarmed, regardless of what's equipped). */
+function unarmedStats(character: Character): WeaponStats {
+  const martialArtsDie = featureState(character).martialArtsDie;
+  if (character.characterClass === 'Monk' && martialArtsDie) {
+    return { ...UNARMED, dice: martialArtsDie };
+  }
+  if ((character.feats ?? []).includes('Tavern Brawler')) {
+    return { ...UNARMED, dice: '1d4' };
+  }
+  return UNARMED;
+}
+
 /**
  * Picks a Character's primary weapon: the best-tier weapon in their inventory that resolves to a
  * known SRD weapon, falling back to an unarmed strike. Chooses DEX for finesse/ranged weapons
  * when DEX exceeds STR.
  */
 export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
-  let stats = weaponCandidates(character)[0] ?? UNARMED;
-
-  if (stats === UNARMED) {
-    // Monk: unarmed strikes use the level-scaled Martial Arts die (never smaller than Tavern
-    // Brawler's 1d4, so a Monk with both always uses the class die).
-    const martialArtsDie = featureState(character).martialArtsDie;
-    if (character.characterClass === 'Monk' && martialArtsDie) {
-      stats = { ...UNARMED, dice: martialArtsDie };
-    } else if ((character.feats ?? []).includes('Tavern Brawler')) {
-      // Tavern Brawler: an unarmed strike deals 1d4 instead of the default 1d2.
-      stats = { ...UNARMED, dice: '1d4' };
-    }
-  }
-
+  const stats = weaponCandidates(character)[0] ?? unarmedStats(character);
   return finishWeapon(stats, character);
+}
+
+/** Resolves an unarmed strike specifically, regardless of what the character has equipped --
+ *  used by Monk Flurry of Blows, which always strikes unarmed. */
+export function resolveUnarmedStrike(character: Character): ResolvedWeapon {
+  return finishWeapon(unarmedStats(character), character);
 }
 
 export interface ResolvedWeapons {

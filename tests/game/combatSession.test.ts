@@ -844,3 +844,107 @@ describe('Cleric Channel Divinity: Divine Spark', () => {
     expect(p.member('Piety')!.getResource('Channel Divinity')!.current).toBe(2);
   });
 });
+
+describe('Monk Flurry of Blows', () => {
+  function monk(focusPoints: number): Character {
+    const c = new Character({
+      name: 'Grip',
+      abilityScores: { str: 10, dex: 16, con: 14, int: 8, wis: 14, cha: 8 },
+      maxHP: 30,
+      ac: 14,
+      level: 5,
+      characterClass: 'Monk',
+      resources: [{ name: 'Focus Points', current: focusPoints, max: focusPoints, recharge: 'both' }],
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function encounter(seed: string, focusPoints: number) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [monk(focusPoints)] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Grip: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    const session = new CombatSession(enc, {});
+    return { p, mons, enc, session };
+  }
+
+  test('offered after the Attack action, spends 1 Focus Point for 2 unarmed strikes', async () => {
+    const { p, mons, session } = await encounter('flurry-0', 3);
+    expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
+    const attack = session.choices().find((c) => c.kind === 'attack')!;
+    session.act(attack);
+    const flurry = session.choices().find((c) => c.kind === 'flurryOfBlows');
+    expect(flurry).toBeDefined();
+    const hpBefore = mons[0].hp;
+    session.act(flurry!);
+    // At least 1 Focus Point is spent on Flurry itself; a landed strike can also trigger the
+    // P1 plan's Stunning Strike off the same resource pool, so don't assert an exact count.
+    expect(p.members[0].getResource('Focus Points')!.current).toBeLessThan(3);
+    // 2 unarmed strikes at the Martial Arts die -- seeded so at least one lands.
+    expect(mons[0].hp).toBeLessThan(hpBefore);
+  });
+
+  test('never offered before the Monk has taken the Attack action this turn', async () => {
+    const { session } = await encounter('flurry-none', 3);
+    expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
+  });
+
+  test('not offered after acting via a different action (Dodge), not the Attack action', async () => {
+    const { session } = await encounter('flurry-dodge', 3);
+    const dodge = session.choices().find((c) => c.kind === 'dodge')!;
+    session.act(dodge);
+    expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
+  });
+
+  test('never offered with 0 Focus Points, even after attacking', async () => {
+    const { session } = await encounter('flurry-nofp', 0);
+    const attack = session.choices().find((c) => c.kind === 'attack')!;
+    session.act(attack);
+    expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
+  });
+
+  test('can only be used once per turn', async () => {
+    const { p, session } = await encounter('flurry-once', 3);
+    const attack = session.choices().find((c) => c.kind === 'attack')!;
+    session.act(attack);
+    const flurry = session.choices().find((c) => c.kind === 'flurryOfBlows')!;
+    session.act(flurry);
+    expect(p.members[0].getResource('Focus Points')!.current).toBeLessThan(3);
+    expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
+  });
+
+  test("turnLoop.ts's auto-resolve path never uses Flurry of Blows (interactive-only)", async () => {
+    // Level 1 -- no Stunning Strike (requires level 5+) -- isolates this check to Flurry
+    // specifically; a level-5+ Monk's Focus Points can legitimately drop from Stunning
+    // Strike alone in auto-resolve, which would make this assertion meaningless.
+    const level1 = new Character({
+      name: 'Grip',
+      abilityScores: { str: 10, dex: 16, con: 14, int: 8, wis: 14, cha: 8 },
+      maxHP: 10,
+      ac: 14,
+      level: 1,
+      characterClass: 'Monk',
+      resources: [{ name: 'Focus Points', current: 3, max: 3, recharge: 'both' }],
+    });
+    applyClassFeatures(level1);
+    initializeRNG('flurry-sim');
+    wireDiceToSeededRng();
+    const p = new Party({ members: [level1] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Grip: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    runAutoEncounter(enc, new CombatLog());
+    expect(p.members[0].getResource('Focus Points')!.current).toBe(3);
+  });
+});
