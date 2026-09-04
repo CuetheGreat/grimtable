@@ -63,7 +63,11 @@ describe('applyClassFeatures', () => {
     expect(featureState(bare('Fighter', 15, 'Champion')).critRange).toBe(18);
   });
 
-  test('Barbarian rage damage, Monk martial-arts die, Paladin smite, Bard die', () => {
+  // This test checks only that applyClassFeatures computes the right *values* per level -- it
+  // is not behavioral coverage for the mechanics themselves. Those live in
+  // tests/game/weapons.test.ts (Martial Arts die) and tests/game/combat.test.ts /
+  // tests/game/combatSession.test.ts (Stunning Strike, Divine Smite, Bardic Inspiration).
+  test('feature-state values are computed correctly per level (data only, not behavioral)', () => {
     expect(featureState(bare('Barbarian', 8)).rageDamage).toBe(2);
     expect(featureState(bare('Barbarian', 16)).rageDamage).toBe(4);
     expect(featureState(bare('Monk', 5)).martialArtsDie).toBe('1d8');
