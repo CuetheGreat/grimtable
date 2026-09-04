@@ -796,8 +796,11 @@ interface TrayAction {
 
 const uniq = (xs: string[]) => [...new Set(xs)];
 
-/** Collapse `combat.choices` (one per action×target) to one entry per action for the tray. */
-function groupByAction(choices: CombatChoice[]): Array<{ title: string; actions: TrayAction[] }> {
+/** Collapse `combat.choices` (one per action×target) to one entry per action for the tray.
+ *  Exported for unit testing -- pure function, no React/DOM needed. */
+export function groupByAction(
+  choices: CombatChoice[],
+): Array<{ title: string; actions: TrayAction[] }> {
   const attacks = choices.filter(
     (c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack',
   );
@@ -818,16 +821,23 @@ function groupByAction(choices: CombatChoice[]): Array<{ title: string; actions:
     }));
 
   // One tray action per weapon, so a bow-carrier can pick "Shoot" instead of the melee swing.
+  // Smite variants get their own group key (not just weaponName) -- they share a targetId with
+  // the plain attack on the same weapon, so folding them into one group would make selectTarget's
+  // first-match lookup always resolve to the plain attack and Smite would never be reachable.
   const attackActions: TrayAction[] = [];
   const attacksByWeapon = new Map<string, Extract<CombatChoice, { kind: 'attack' }>[]>();
   for (const c of attacks) {
-    attacksByWeapon.set(c.weaponName, [...(attacksByWeapon.get(c.weaponName) ?? []), c]);
+    const key = c.smiteSlotLevel ? `${c.weaponName}::smite` : c.weaponName;
+    attacksByWeapon.set(key, [...(attacksByWeapon.get(key) ?? []), c]);
   }
   for (const subs of attacksByWeapon.values()) {
     const marker = /\[\+\d+\]/.exec(subs[0].label)?.[0];
+    const isSmite = !!subs[0].smiteSlotLevel;
     attackActions.push({
-      key: `attack-${subs[0].weaponName}`,
-      label: `${subs[0].ranged ? 'Shoot' : 'Attack'} (${subs[0].weaponName})`,
+      key: `attack-${subs[0].weaponName}${isSmite ? '-smite' : ''}`,
+      label: isSmite
+        ? `${subs[0].ranged ? 'Shoot' : 'Attack'} (${subs[0].weaponName}, Smite)`
+        : `${subs[0].ranged ? 'Shoot' : 'Attack'} (${subs[0].weaponName})`,
       marker,
       preview: subs[0].preview,
       subChoices: subs,
@@ -850,9 +860,33 @@ function groupByAction(choices: CombatChoice[]): Array<{ title: string; actions:
     }));
   };
 
+  // One tray action for Bardic Inspiration, one sub-choice per eligible ally (same
+  // one-action-many-targets shape as attacks/casts).
+  const bardicInspirations = choices.filter(
+    (c): c is Extract<CombatChoice, { kind: 'bardicInspiration' }> =>
+      c.kind === 'bardicInspiration',
+  );
+  const bardicInspirationActions: TrayAction[] = bardicInspirations.length
+    ? [
+        {
+          key: 'bardicInspiration',
+          label: 'Bardic Inspiration',
+          subChoices: bardicInspirations,
+          targetIds: uniq(bardicInspirations.flatMap(targetsOf)),
+          noTarget: false,
+        },
+      ]
+    : [];
+
   return [
     { title: 'Attack', actions: attackActions },
-    { title: 'Support', actions: castActions(casts.filter((c) => c.castKind === 'support')) },
+    {
+      title: 'Support',
+      actions: [
+        ...castActions(casts.filter((c) => c.castKind === 'support')),
+        ...bardicInspirationActions,
+      ],
+    },
     { title: 'Spells', actions: castActions(casts.filter((c) => c.castKind === 'attack')) },
     { title: 'Move', actions: asFlat(flat) },
     { title: '', actions: asFlat(endTurn) },
@@ -865,6 +899,7 @@ const EMPTY_PREVIEW: string[] = [];
 function targetsOf(choice: CombatChoice): string[] {
   if (choice.kind === 'attack') return [choice.targetId];
   if (choice.kind === 'cast') return choice.targetIds;
+  if (choice.kind === 'bardicInspiration') return [choice.targetId];
   return [];
 }
 

@@ -267,16 +267,10 @@ function runAttack(
         damage += smiteDamage;
         if (targetSlot.ref instanceof Character) targetSlot.ref.takeDamage(smiteDamage);
         else (targetSlot.ref as Monster).takeDamage(smiteDamage);
-        log.push({
-          kind: 'save',
-          who: attackerSlot.ref.name,
-          ability: 'smite',
-          dc: 0,
-          natural: 0,
-          total: smiteDamage,
-          success: true,
-          effect: `Divine Smite (+${smiteDamage} radiant)`,
-        });
+        // No separate log entry: the smite dice are already folded into `damage` above, so the
+        // 'attack' event pushed below reports the combined total. A standalone entry would need
+        // to misuse the 'save' event shape (no real DC/roll exists for a smite), which renders
+        // as a malformed line in the UI log.
       }
       // Monk Stunning Strike: a melee hit can spend 1 Focus Point to force a CON save or stun.
       // Lives here (not caller-supplied like sneakDice) so it fires from both the interactive

@@ -585,7 +585,9 @@ export class CombatSession {
       case 'bardicInspiration': {
         const bard = this.enc.slot(actorId)!.ref as Character;
         const target = this.enc.slot(choice.targetId)?.ref;
-        if (bard.useResource('Bardic Inspiration') && target instanceof Character) {
+        // Check the target is valid *before* spending the resource -- a stale choice acted on
+        // after its target left the encounter must not burn a limited per-rest use for nothing.
+        if (target instanceof Character && bard.useResource('Bardic Inspiration')) {
           const die = featureState(bard).bardicDie ?? 'd6';
           target.grantBardicInspiration(die);
           this.log.push({

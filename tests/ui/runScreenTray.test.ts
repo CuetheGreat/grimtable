@@ -1,0 +1,76 @@
+import { describe, test, expect } from 'vitest';
+import { groupByAction } from '../../src/ui/screens/RunScreen';
+import type { CombatChoice } from '../../src/game/combat/CombatSession';
+
+/**
+ * Tray-grouping regression coverage for the two new attack-adjacent choice kinds this session
+ * added (Divine Smite, Bardic Inspiration). A prior version silently made both unreachable in
+ * the real game UI even though CombatSession.choices()/act() worked correctly in isolation --
+ * groupByAction folded the Smite variant into the same tray button as the plain attack (so
+ * clicking a target always resolved the non-smite choice), and Bardic Inspiration wasn't
+ * whitelisted in any group at all.
+ */
+describe('groupByAction — Divine Smite reachability', () => {
+  const plain: CombatChoice = {
+    kind: 'attack',
+    targetId: 'Goblin 1',
+    weaponName: 'Longsword',
+    ranged: false,
+    label: 'Attack Goblin 1 (Longsword)',
+  };
+  const smite: CombatChoice = {
+    kind: 'attack',
+    targetId: 'Goblin 1',
+    weaponName: 'Longsword',
+    ranged: false,
+    label: 'Attack Goblin 1 (Longsword, Smite)',
+    smiteSlotLevel: 1,
+  };
+
+  test('the plain attack and the Smite attack land in two distinct tray actions', () => {
+    const groups = groupByAction([plain, smite]);
+    const attackActions = groups.find((g) => g.title === 'Attack')!.actions;
+    expect(attackActions).toHaveLength(2);
+    expect(attackActions.some((a) => a.label.includes('Smite'))).toBe(true);
+    expect(attackActions.some((a) => !a.label.includes('Smite'))).toBe(true);
+  });
+
+  test('each tray action carries only its own variant as a sub-choice, not both', () => {
+    const groups = groupByAction([plain, smite]);
+    const attackActions = groups.find((g) => g.title === 'Attack')!.actions;
+    const smiteAction = attackActions.find((a) => a.label.includes('Smite'))!;
+    const plainAction = attackActions.find((a) => !a.label.includes('Smite'))!;
+    expect(smiteAction.subChoices).toEqual([smite]);
+    expect(plainAction.subChoices).toEqual([plain]);
+  });
+
+  test('no Smite choices offered: only the plain attack tray action exists', () => {
+    const groups = groupByAction([plain]);
+    const attackActions = groups.find((g) => g.title === 'Attack')!.actions;
+    expect(attackActions).toHaveLength(1);
+  });
+});
+
+describe('groupByAction — Bardic Inspiration reachability', () => {
+  const grant: CombatChoice = {
+    kind: 'bardicInspiration',
+    targetId: 'Bram',
+    label: 'Bardic Inspiration → Bram',
+  };
+
+  test('a bardicInspiration choice is surfaced in the Support tray group', () => {
+    const groups = groupByAction([grant]);
+    const support = groups.find((g) => g.title === 'Support');
+    expect(support).toBeDefined();
+    const action = support!.actions.find((a) => a.key === 'bardicInspiration');
+    expect(action).toBeDefined();
+    expect(action!.subChoices).toEqual([grant]);
+    expect(action!.targetIds).toEqual(['Bram']);
+  });
+
+  test('no bardicInspiration choices offered: no Support group is produced from it', () => {
+    const groups = groupByAction([]);
+    const support = groups.find((g) => g.title === 'Support');
+    expect(support).toBeUndefined();
+  });
+});
