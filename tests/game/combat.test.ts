@@ -415,6 +415,57 @@ describe('Goliath Giant Ancestry rider', () => {
   });
 });
 
+describe('Dueling fighting style — two-handed weapon exclusion (review fix)', () => {
+  function fighter(fightingStyle: string | undefined): Character {
+    const c = new Character({
+      name: 'Karn',
+      abilityScores: { str: 18, dex: 12, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 50,
+      ac: 16,
+      level: 5,
+      characterClass: 'Fighter',
+      inventory: [{ name: 'Greatsword', equipped: true }],
+      featureState: fightingStyle ? { fightingStyle } : undefined,
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function avgDamage(seedPrefix: string, fightingStyle: string | undefined, n: number) {
+    const block = (await loadStatBlock('goblin')) as SrdStatBlock;
+    let total = 0;
+    let hits = 0;
+    for (let i = 0; i < n; i++) {
+      resetRNG();
+      resetDiceRng();
+      initializeRNG(seedPrefix + i);
+      wireDiceToSeededRng();
+      const p = new Party({ members: [fighter(fightingStyle)] });
+      const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
+      const enc = new BandEncounter({
+        party: p,
+        monsters: mons,
+        partyBands: { Karn: 'melee' },
+        monsterBands: { [mons[0].name]: 'melee' },
+      });
+      const ev = resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog());
+      if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
+        total += ev.damage;
+        hits++;
+      }
+    }
+    return total / hits;
+  }
+
+  test('a Greatsword-wielding Fighter with dueling style deals the same average damage as no style', async () => {
+    // Dueling's +2 only applies to a one-handed melee weapon; a Greatsword is inherently
+    // two-handed. If the two-handed exclusion regresses, this average would be ~2 higher.
+    const withDueling = await avgDamage('dueling-yes-', 'dueling', 200);
+    const withoutStyle = await avgDamage('dueling-no-', undefined, 200);
+    expect(Math.abs(withDueling - withoutStyle)).toBeLessThan(0.5);
+  });
+});
+
 describe('Great Weapon Fighting', () => {
   function fighter(fightingStyle: string | undefined): Character {
     const c = new Character({

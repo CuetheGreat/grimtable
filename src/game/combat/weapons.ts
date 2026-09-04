@@ -132,8 +132,10 @@ function finishWeapon(stats: WeaponStats, character: Character): ResolvedWeapon 
   const dexMod = character.abilityModifier('dex');
   const useDex = (stats.finesse || stats.ranged) && dexMod > strMod;
   const ability: Ability = useDex ? 'dex' : 'str';
-  // Assume a free hand -> use the versatile two-handed die when available.
-  const dice = stats.versatile ?? stats.dice;
+  // A shield occupies the off hand -- a versatile weapon resolves to its one-handed die when
+  // one is equipped, its two-handed die otherwise (free hand assumed).
+  const hasShield = character.inventory.some((i) => i.slot === 'shield' && i.equipped);
+  const dice = stats.versatile && !hasShield ? stats.versatile : stats.dice;
   const wieldedTwoHanded = !!stats.twoHanded || dice === stats.versatile;
   return { stats, ability, dice, wieldedTwoHanded };
 }

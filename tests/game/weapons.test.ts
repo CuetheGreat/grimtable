@@ -7,7 +7,10 @@ function bare(
   cls: string,
   level: number,
   feats: string[] = [],
-  opts?: { inventory?: { name: string; equipped: boolean }[]; fightingStyle?: string },
+  opts?: {
+    inventory?: { name: string; equipped: boolean; slot?: 'weapon' | 'armor' | 'shield' }[];
+    fightingStyle?: string;
+  },
 ): Character {
   const c = new Character({
     name: cls,
@@ -90,5 +93,17 @@ describe('resolvePrimaryWeapon — wieldedTwoHanded', () => {
   test('a one-handed-only weapon (Rapier) is not wieldedTwoHanded', () => {
     const fighter = bare('Fighter', 5, [], { inventory: [{ name: 'Rapier', equipped: true }] });
     expect(resolvePrimaryWeapon(fighter).wieldedTwoHanded).toBe(false);
+  });
+
+  test('a versatile weapon with a shield equipped resolves to its one-handed die, not two-handed', () => {
+    const fighter = bare('Fighter', 5, [], {
+      inventory: [
+        { name: 'Longsword', equipped: true },
+        { name: 'Shield', equipped: true, slot: 'shield' },
+      ],
+    });
+    const weapon = resolvePrimaryWeapon(fighter);
+    expect(weapon.dice).toBe('1d8'); // one-handed die, not the versatile 1d10
+    expect(weapon.wieldedTwoHanded).toBe(false);
   });
 });

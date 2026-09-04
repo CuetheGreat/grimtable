@@ -385,7 +385,7 @@ export function resolvePcAttack(
   const abilityMod = pc.abilityModifier(weapon.ability);
 
   const archery = weapon.stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
-  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile;
+  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile && !weapon.stats.twoHanded;
   const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
   const rage = !weapon.stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
   // Bard Bardic Inspiration: an unspent die on this attacker is consumed on their own attack
