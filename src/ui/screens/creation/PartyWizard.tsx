@@ -28,7 +28,13 @@ import {
   gnomishLineageOptions,
   giantAncestryOptions,
 } from '../../../game/progression/speciesTraits';
-import { ORIGIN_FEATS } from '../../../game/progression/originFeats';
+import {
+  ORIGIN_FEATS,
+  FEAT_CHOICES,
+  ARTISANS_TOOLS,
+  MUSICAL_INSTRUMENTS,
+} from '../../../game/progression/originFeats';
+import { listSpells2024 } from '../../../data/srdSource';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import {
   createParty,
@@ -78,6 +84,12 @@ interface DraftPC {
   speciesSkillChoice: string;
   /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
   originSkillChoices: string[];
+  /** Magic Initiate (background feat OR Versatile pick): 2 cantrip slugs + 1 level-1 slug + ability. */
+  magicInitiateCantrips: string[];
+  magicInitiateLevel1Spell: string;
+  magicInitiateAbility: Ability | '';
+  /** Crafter / Musician: 3 tool / instrument proficiencies (background feat OR Versatile pick). */
+  featToolChoices: string[];
   /** Human Versatile: a second Origin feat of choice. */
   versatileFeat: string;
   /** Versatile → Magic Initiate spell list. */
@@ -116,6 +128,15 @@ interface DraftContext {
   originSkillOptions: string[];
   /** Origin feats a Human's Versatile trait may pick, or [] if the species has no such trait. */
   versatileFeatOptions: string[];
+  /** Magic Initiate: the list fixed by a background feat ("Magic Initiate (Cleric)" → "Cleric"). */
+  magicInitiateFixedList?: string;
+  /** Cantrip / level-1 spell options per spell list, for whichever Magic Initiate lists are in play. */
+  magicInitiateSpells: Record<string, { cantrips: SpellOpt[]; level1: SpellOpt[] }>;
+}
+
+interface SpellOpt {
+  slug: string;
+  name: string;
 }
 
 /** Resolves the SRD-derived choice context for one PC's class/species/background. Pure. */
@@ -189,6 +210,33 @@ async function resolveContext(
   const featBenefit = background.benefits.find((b) => b.type === 'feat');
   const featRaw = featBenefit?.desc ?? '';
   const featName = featRaw.replace(/\s*\(.*\)\s*$/, '').trim();
+
+  // Magic Initiate spell menus: a background feat fixes the list; Versatile lets the player pick
+  // one of Cleric/Druid/Wizard — fetch whichever lists could be in play here.
+  const magicInitiateFixedList =
+    featName === 'Magic Initiate'
+      ? (/\(([^)]+)\)\s*$/.exec(featRaw)?.[1]?.trim() ?? undefined)
+      : undefined;
+  const miLists =
+    featName === 'Magic Initiate'
+      ? magicInitiateFixedList
+        ? [magicInitiateFixedList]
+        : []
+      : hasVersatile
+        ? (FEAT_CHOICES['Magic Initiate'].spellLists ?? [])
+        : [];
+  const magicInitiateSpells: Record<string, { cantrips: SpellOpt[]; level1: SpellOpt[] }> = {};
+  await Promise.all(
+    miLists.map(async (cls) => {
+      const spells = await listSpells2024({ className: cls });
+      magicInitiateSpells[cls] = {
+        cantrips: spells
+          .filter((s) => s.level === 0)
+          .map((s) => ({ slug: s.slug, name: s.name })),
+        level1: spells.filter((s) => s.level === 1).map((s) => ({ slug: s.slug, name: s.name })),
+      };
+    }),
+  );
   let originFeatDesc = featRaw;
   if (featName) {
     try {
@@ -218,6 +266,8 @@ async function resolveContext(
     originSkillCount: featName === 'Skilled' ? 3 : 0,
     originSkillOptions: [...SKILL_NAMES],
     versatileFeatOptions,
+    magicInitiateFixedList,
+    magicInitiateSpells,
   };
 }
 
@@ -243,6 +293,10 @@ function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'backgr
     lineageSpellAbility: '',
     speciesSkillChoice: '',
     originSkillChoices: [],
+    magicInitiateCantrips: [],
+    magicInitiateLevel1Spell: '',
+    magicInitiateAbility: '',
+    featToolChoices: [],
     versatileFeat: '',
     versatileMagicList: '',
     versatileSkillChoices: [],
@@ -270,6 +324,10 @@ function draftToChoice(pc: DraftPC): PartyMemberChoice {
     lineageSpellAbility: pc.lineageSpellAbility || undefined,
     speciesSkillChoice: pc.speciesSkillChoice || undefined,
     originSkillChoices: pc.originSkillChoices.length ? pc.originSkillChoices : undefined,
+    magicInitiateCantrips: pc.magicInitiateCantrips.length ? pc.magicInitiateCantrips : undefined,
+    magicInitiateLevel1Spell: pc.magicInitiateLevel1Spell || undefined,
+    magicInitiateAbility: pc.magicInitiateAbility || undefined,
+    featToolChoices: pc.featToolChoices.length ? pc.featToolChoices : undefined,
     versatileFeat: pc.versatileFeat || undefined,
     versatileMagicList: pc.versatileMagicList || undefined,
     versatileSkillChoices: pc.versatileSkillChoices.length ? pc.versatileSkillChoices : undefined,
@@ -401,8 +459,14 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
   // genuinely depends on it.
   const setClass = (className: string) =>
     patch(active, { className, skillProficiencies: [], scores: null, rerollCount: 0 });
+  const CLEARED_FEAT_PICKS = {
+    magicInitiateCantrips: [] as string[],
+    magicInitiateLevel1Spell: '',
+    magicInitiateAbility: '' as Ability | '',
+    featToolChoices: [] as string[],
+  };
   const setBackground = (background: string) =>
-    patch(active, { background, asi: {}, originSkillChoices: [] });
+    patch(active, { background, asi: {}, originSkillChoices: [], ...CLEARED_FEAT_PICKS });
   const setSpecies = (species: string) =>
     patch(active, {
       species,
@@ -412,6 +476,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       versatileFeat: '',
       versatileMagicList: '',
       versatileSkillChoices: [],
+      ...CLEARED_FEAT_PICKS,
     });
 
   const rerollsLeft = maxRerolls - draft.rerollCount;
@@ -447,6 +512,121 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       ...(draft.speciesSkillChoice ? [draft.speciesSkillChoice] : []),
     ]);
 
+  /* -- Magic Initiate / Crafter+Musician sub-choice pickers (background feat OR Versatile) -- */
+
+  /** Active spell list for this PC's Magic Initiate: fixed by the background feat, else the Versatile pick. */
+  const magicInitiateList = (c: DraftContext | undefined): string =>
+    c?.magicInitiateFixedList || draft.versatileMagicList || '';
+  /** A background feat that is Crafter or Musician (its 3 tool picks are owed). */
+  const backgroundToolFeat = (c: DraftContext | undefined): 'Crafter' | 'Musician' | null => {
+    const bg = c?.originFeatName ?? '';
+    if (bg.startsWith('Crafter')) return 'Crafter';
+    if (bg.startsWith('Musician')) return 'Musician';
+    return null;
+  };
+
+  const renderMagicInitiatePicker = (c: DraftContext) => {
+    const list = magicInitiateList(c);
+    if (!list) return <p style={S.dim}>Choose a spell list first.</p>;
+    const menu = c.magicInitiateSpells[list];
+    if (!menu) return null;
+    return (
+      <div style={{ marginTop: 6 }}>
+        <span style={S.label}>Cantrips — pick 2 ({draft.magicInitiateCantrips.length}/2)</span>
+        <div style={{ ...S.skillGrid, marginTop: 4 }}>
+          {menu.cantrips.map((s) => {
+            const on = draft.magicInitiateCantrips.includes(s.slug);
+            return (
+              <button
+                key={s.slug}
+                aria-pressed={on}
+                onClick={() =>
+                  patch(active, {
+                    magicInitiateCantrips: on
+                      ? draft.magicInitiateCantrips.filter((x) => x !== s.slug)
+                      : draft.magicInitiateCantrips.length < 2
+                        ? [...draft.magicInitiateCantrips, s.slug]
+                        : draft.magicInitiateCantrips,
+                  })
+                }
+                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+              >
+                {s.name}
+              </button>
+            );
+          })}
+        </div>
+        <span style={{ ...S.label, marginTop: 6, display: 'block' }}>
+          Level-1 spell{draft.magicInitiateLevel1Spell ? '' : ' — pick one'}
+        </span>
+        <div style={{ ...S.skillGrid, marginTop: 4 }}>
+          {menu.level1.map((s) => {
+            const on = draft.magicInitiateLevel1Spell === s.slug;
+            return (
+              <button
+                key={s.slug}
+                aria-pressed={on}
+                onClick={() => patch(active, { magicInitiateLevel1Spell: on ? '' : s.slug })}
+                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+              >
+                {s.name}
+              </button>
+            );
+          })}
+        </div>
+        <span style={{ ...S.label, marginTop: 6, display: 'block' }}>Spellcasting ability</span>
+        <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+          {(['int', 'wis', 'cha'] as Ability[]).map((a) => (
+            <button
+              key={a}
+              type="button"
+              aria-pressed={draft.magicInitiateAbility === a}
+              onClick={() => patch(active, { magicInitiateAbility: a })}
+              style={{ ...S.chip, ...(draft.magicInitiateAbility === a ? S.chipOn : null) }}
+            >
+              {ABILITY_LABEL[a]}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderToolPicker = (feat: 'Crafter' | 'Musician') => {
+    const options = feat === 'Crafter' ? ARTISANS_TOOLS : MUSICAL_INSTRUMENTS;
+    return (
+      <div style={{ marginTop: 6 }}>
+        <span style={S.label}>
+          {feat === 'Crafter' ? "Artisan's Tools" : 'Musical Instruments'} — pick 3 (
+          {draft.featToolChoices.length}/3)
+        </span>
+        <div style={{ ...S.skillGrid, marginTop: 4 }}>
+          {options.map((tool) => {
+            const on = draft.featToolChoices.includes(tool);
+            return (
+              <button
+                key={tool}
+                aria-pressed={on}
+                onClick={() =>
+                  patch(active, {
+                    featToolChoices: on
+                      ? draft.featToolChoices.filter((t) => t !== tool)
+                      : draft.featToolChoices.length < 3
+                        ? [...draft.featToolChoices, tool]
+                        : draft.featToolChoices,
+                  })
+                }
+                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+              >
+                {tool}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   // Party lookups and combat slots key on the (sanitized) PC name, so it must be non-empty and
   // unique across the four PCs.
   const cleanNames = drafts.map((pc) => sanitizeName(pc.name).toLowerCase());
@@ -458,6 +638,29 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
   };
 
   const asiTotal = Object.values(draft.asi).reduce((a, b) => a + (b ?? 0), 0);
+
+  /** Every "choose" a sub-choice feat (background OR Versatile) still owes this PC is filled in. */
+  const featPicksComplete = (pc: DraftPC, c: DraftContext): boolean => {
+    const miActive =
+      c.originFeatName.startsWith('Magic Initiate') || pc.versatileFeat === 'Magic Initiate';
+    const miList = c.magicInitiateFixedList || pc.versatileMagicList;
+    const miOk =
+      !miActive ||
+      (!!miList &&
+        pc.magicInitiateCantrips.length === 2 &&
+        new Set(pc.magicInitiateCantrips).size === 2 &&
+        !!pc.magicInitiateLevel1Spell &&
+        !!pc.magicInitiateAbility);
+    const toolActive =
+      /^(Crafter|Musician)/.test(c.originFeatName) ||
+      pc.versatileFeat === 'Crafter' ||
+      pc.versatileFeat === 'Musician';
+    const toolsOk =
+      !toolActive ||
+      (pc.featToolChoices.length === 3 && new Set(pc.featToolChoices).size === 3);
+    return miOk && toolsOk;
+  };
+
   const pcValid = (pc: DraftPC, c: DraftContext | undefined, i: number): boolean =>
     !!c &&
     !!pc.scores &&
@@ -470,9 +673,9 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       !!pc.lineageSpellAbility) &&
     (c.speciesSkillOptions.length === 0 || !!pc.speciesSkillChoice) &&
     (c.versatileFeatOptions.length === 0 || !!pc.versatileFeat) &&
-    (pc.versatileFeat !== 'Magic Initiate' || !!pc.versatileMagicList) &&
     (pc.versatileFeat !== 'Skilled' || pc.versatileSkillChoices.length === 3) &&
-    pc.originSkillChoices.length === c.originSkillCount;
+    pc.originSkillChoices.length === c.originSkillCount &&
+    featPicksComplete(pc, c);
 
   function asiTotalOf(pc: DraftPC) {
     return Object.values(pc.asi).reduce((a, b) => a + (b ?? 0), 0);
@@ -725,19 +928,32 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                     </select>
 
                     {draft.versatileFeat === 'Magic Initiate' && (
-                      <select
-                        value={draft.versatileMagicList}
-                        onChange={(e) => patch(active, { versatileMagicList: e.target.value })}
-                        style={{ ...S.input, marginTop: 4 }}
-                      >
-                        <option value="">— spell list —</option>
-                        {['Cleric', 'Druid', 'Wizard'].map((l) => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
+                      <>
+                        <select
+                          value={draft.versatileMagicList}
+                          onChange={(e) =>
+                            patch(active, {
+                              versatileMagicList: e.target.value,
+                              magicInitiateCantrips: [],
+                              magicInitiateLevel1Spell: '',
+                            })
+                          }
+                          style={{ ...S.input, marginTop: 4 }}
+                        >
+                          <option value="">— spell list —</option>
+                          {(FEAT_CHOICES['Magic Initiate'].spellLists ?? []).map((l) => (
+                            <option key={l} value={l}>
+                              {l}
+                            </option>
+                          ))}
+                        </select>
+                        {renderMagicInitiatePicker(ctx)}
+                      </>
                     )}
+
+                    {(draft.versatileFeat === 'Crafter' ||
+                      draft.versatileFeat === 'Musician') &&
+                      renderToolPicker(draft.versatileFeat)}
 
                     {draft.versatileFeat === 'Skilled' && (
                       <div style={{ marginTop: 6 }}>
@@ -779,6 +995,8 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                 </h3>
                 <p style={S.traitName}>{ctx.originFeatName}</p>
                 <p style={S.traitDesc}>{ctx.originFeatDesc}</p>
+                {ctx.originFeatName.startsWith('Magic Initiate') && renderMagicInitiatePicker(ctx)}
+                {backgroundToolFeat(ctx) && renderToolPicker(backgroundToolFeat(ctx)!)}
                 {ctx.originSkillCount > 0 && (
                   <div style={{ marginTop: 'var(--space-sm)' }}>
                     <span style={S.label}>

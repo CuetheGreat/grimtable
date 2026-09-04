@@ -135,6 +135,28 @@ describe('applyOriginFeat', () => {
     pc.inventory = []; // fight bare-handed
     expect(resolvePrimaryWeapon(pc).dice).toBe('1d4');
   });
+
+  test('Magic Initiate honours explicit cantrip / spell / ability picks over the auto-picker', async () => {
+    const fighter = await buildOne({
+      background: 'Acolyte', // Magic Initiate (Cleric)
+      magicInitiateCantrips: ['guidance', 'resistance'],
+      magicInitiateLevel1Spell: 'bless',
+      magicInitiateAbility: 'cha',
+    });
+    expect(fighter.cantripsKnown).toEqual(expect.arrayContaining(['guidance', 'resistance']));
+    expect(fighter.cantripsKnown).toHaveLength(2);
+    expect(fighter.spellsPrepared).toEqual(['bless']);
+    // the chosen casting ability is recorded on a trait resolveSpell reads for non-class casters
+    expect(
+      fighter.traits.find((t) => t.spellcastingAbility)?.spellcastingAbility,
+    ).toBe('cha');
+  });
+
+  test('Magic Initiate without picks still falls back to the auto-picker (old saves)', async () => {
+    const fighter = await buildOne({ background: 'Acolyte' });
+    expect(fighter.cantripsKnown).toHaveLength(2);
+    expect(fighter.spellsPrepared).toHaveLength(1);
+  });
 });
 
 describe('applyVersatileFeat (Human Versatile)', () => {
@@ -159,5 +181,34 @@ describe('applyVersatileFeat (Human Versatile)', () => {
     expect(pc.feats.filter((f) => f === 'Tough')).toHaveLength(1);
     const conMod = Math.floor((pc.abilityScores.con - 10) / 2);
     expect(pc.maxHP).toBe(10 + conMod + 2); // applied once, not twice
+  });
+
+  test('Versatile → Crafter records the 3 chosen Artisan\'s Tools as proficiencies', async () => {
+    const pc = await buildOne({
+      species: 'Human',
+      background: 'Guard', // Alert
+      versatileFeat: 'Crafter',
+      featToolChoices: ["Smith's Tools", "Tinker's Tools", "Mason's Tools"],
+    });
+    expect(pc.feats).toEqual(expect.arrayContaining(['Alert', 'Crafter']));
+    expect(pc.proficiencies).toEqual(
+      expect.arrayContaining(["Smith's Tools", "Tinker's Tools", "Mason's Tools"]),
+    );
+  });
+
+  test('Versatile → Magic Initiate uses the picked list + spells', async () => {
+    const pc = await buildOne({
+      species: 'Human',
+      background: 'Guard', // Alert (no spell grant)
+      versatileFeat: 'Magic Initiate',
+      versatileMagicList: 'Wizard',
+      magicInitiateCantrips: ['fire-bolt', 'light'],
+      magicInitiateLevel1Spell: 'magic-missile',
+      magicInitiateAbility: 'int',
+    });
+    expect(pc.feats).toEqual(expect.arrayContaining(['Alert', 'Magic Initiate']));
+    expect(pc.cantripsKnown).toEqual(expect.arrayContaining(['fire-bolt', 'light']));
+    expect(pc.spellsPrepared).toEqual(['magic-missile']);
+    expect(pc.spellSlotsMax).toEqual([0, 1]); // non-caster gets the one free slot
   });
 });

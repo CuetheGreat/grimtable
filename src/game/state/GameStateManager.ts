@@ -74,6 +74,7 @@ import {
   type PuzzleView,
 } from '../rooms/puzzles';
 import { Seed } from '../rng/seed';
+import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
@@ -1169,7 +1170,7 @@ export class GameStateManager {
       } else {
         this.pendingGateRoomId = roomId;
         this.phase = 'gate';
-        return { ok: true, notes: [`The way to the ${target.kind} is locked.`] };
+        return { ok: true, notes: [`The way to the ${roomLabel(target.kind)} is locked.`] };
       }
     }
 
@@ -1178,7 +1179,7 @@ export class GameStateManager {
     if (room.guardedExits?.includes(roomId) && this.tollTarget !== roomId) {
       this.pendingTollRoomId = roomId;
       this.phase = 'toll';
-      return { ok: true, notes: [`An elite warband holds the way to the ${target.kind}.`] };
+      return { ok: true, notes: [`An elite warband holds the way to the ${roomLabel(target.kind)}.`] };
     }
     this.tollTarget = null;
 
@@ -1411,7 +1412,7 @@ export class GameStateManager {
       notes.push('The roof is coming down. Brace and clear a path — fast — or be buried and dropped.');
     } else {
       next.hydrated = true;
-      notes.push(`Entered a ${next.kind} room. Nothing of note.`);
+      notes.push(`Entered a ${roomLabel(next.kind)} room. Nothing of note.`);
     }
 
     if (this.phase === 'exploration') notes.push(...this.maybeRevealShortcut(roomId));
@@ -2588,11 +2589,20 @@ export class GameStateManager {
       return { ok: true, notes: ['The party has fallen.'] };
     }
 
+    // The fight is won — any PC still down stops bleeding out (death saves don't tick between
+    // rooms). They stay unconscious at 0 HP until a heal or a rest brings them back.
+    const stabilized = this.party.members.filter((m) => m.stabilize());
+    const stabilizeNote =
+      stabilized.length > 0
+        ? [`The wounded are stabilized: ${stabilized.map((m) => m.name).join(', ')}.`]
+        : [];
+
     // Bank the *display-scaled* XP, not the raw DMG sum: `bonusLevelCost` (and the
     // "~4-6 bonus levels over a run" target it's fitted to) are calibrated against the scaled
     // number. Banking `rawXp` here made a single deadly fight worth 1-3 bonus levels and the
     // party hit L20 by floor ~10. See tests/playthrough.sim.test.ts.
     const levelNotes = await this.bankXp(xp);
+    levelNotes.unshift(...stabilizeNote);
 
     if (hadMeleeOath) {
       const oathNotes = meleeOathBroke

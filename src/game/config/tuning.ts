@@ -131,6 +131,15 @@ export const TUNING = {
   /** Rounds a Barbarian's Rage lasts (5e: 1 minute = 10 rounds). */
   RAGE_ROUNDS: 10,
 
+  /**
+   * The presentational "Peril" meter (`computeDread`, RunScreen). Purely cosmetic — no engine
+   * or save state. `raw = WOUND_AVG·(1-avgHP) + WOUND_LOW·(1-lowestHP) + DEPTH·(depth^DEPTH_GAMMA)`,
+   * clamped to [0,1]. Gamma > 1 keeps early floors calm (the linear `0.2·depth` had the meter at
+   * ~12% on an untouched floor 2); the wound weights are lower than the old 0.5/0.3 so a
+   * lightly-scratched party reads amber, not near-red.
+   */
+  PERIL: { WOUND_AVG: 0.4, WOUND_LOW: 0.25, DEPTH: 0.2, DEPTH_GAMMA: 1.8 },
+
   /** Probability of an extra cross-connection between same-width floors is unaffected; this
    * biases the room-type bag: a kind not placed on a floor accrues debt = its base weight, and
    * its next-floor pick weight is `base * (1 + debt * ROOM_DEBT_GAIN)`. Placement resets debt. */

@@ -29,6 +29,38 @@ export type RoomKind =
   | 'collapsingCavern'
   | 'cartographer';
 
+/** Curated display names for room kinds — the raw enum leaks camelCase into the UI otherwise. */
+const ROOM_LABELS: Record<RoomKind, string> = {
+  entrance: 'Entrance',
+  combat: 'Combat',
+  elite: 'Elite',
+  boss: 'Boss',
+  rest: 'Rest',
+  treasure: 'Treasure',
+  shop: 'Shop',
+  event: 'Event',
+  puzzle: 'Puzzle',
+  shrine: 'Shrine',
+  god: 'Divine Trial',
+  forge: 'Forge',
+  bloodAltar: 'Blood Altar',
+  quietRoom: 'Quiet Room',
+  stash: 'Stash',
+  reliquary: 'Reliquary',
+  boundAlly: 'Bound Ally',
+  mercCamp: 'Mercenary Camp',
+  gauntlet: 'Gauntlet',
+  trappedCorridor: 'Trapped Corridor',
+  arenaEchoes: 'Arena of Echoes',
+  collapsingCavern: 'Collapsing Cavern',
+  cartographer: 'Cartographer',
+};
+
+/** Human-readable label for a room kind (falls back to the raw kind for anything unmapped). */
+export function roomLabel(kind: RoomKind): string {
+  return ROOM_LABELS[kind] ?? kind;
+}
+
 export type RoomState = 'locked' | 'available' | 'active' | 'cleared';
 
 /** A landmark room gated behind a Force/Pick check (docs/core-gameplay-design.md §9). */

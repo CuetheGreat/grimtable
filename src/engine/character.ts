@@ -508,6 +508,18 @@ export class Character {
   }
 
   /**
+   * Stop a downed character from bleeding out: clears both death-save counters but leaves them
+   * unconscious at 0 HP until something heals them. Used at combat end and by out-of-combat
+   * first aid. No-op (returns false) if the character is conscious or already dead.
+   */
+  stabilize(): boolean {
+    if (!this.isUnconscious()) return false;
+    this.deathSaveSuccesses = 0;
+    this.deathSaveFailures = 0;
+    return true;
+  }
+
+  /**
    * Rolls a flat d20 death saving throw (DC 10, no modifiers). A nat 20 revives to 1 hp and
    * resets both counters; a nat 1 counts as two failures. Both counters cap at 3. Throws if the
    * character isn't currently unconscious, or is already dead.

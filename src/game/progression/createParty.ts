@@ -38,6 +38,13 @@ export interface PartyMemberChoice {
   speciesSkillChoice?: string;
   /** Extra skill picks from an origin feat that grants them (Skilled: 3). */
   originSkillChoices?: string[];
+  /** Magic Initiate (from a background feat OR the Versatile pick): 2 cantrips + 1 level-1 spell +
+   * the ability its spells use. Falls back to an auto-picker when absent (old saves). */
+  magicInitiateCantrips?: string[];
+  magicInitiateLevel1Spell?: string;
+  magicInitiateAbility?: Ability;
+  /** Crafter's 3 Artisan's Tools / Musician's 3 Musical Instruments (background OR Versatile). */
+  featToolChoices?: string[];
   /** Human's Versatile trait: a second Origin feat of choice. */
   versatileFeat?: string;
   /** Spell list for a Versatile → Magic Initiate pick (Cleric | Druid | Wizard). */
@@ -94,6 +101,12 @@ export async function hydrateMember(
   await applyVersatileFeat(c, choice.versatileFeat, {
     magicInitiateList: choice.versatileMagicList,
     skillChoices: choice.versatileSkillChoices,
+    picks: {
+      magicInitiateCantrips: choice.magicInitiateCantrips,
+      magicInitiateLevel1Spell: choice.magicInitiateLevel1Spell,
+      magicInitiateAbility: choice.magicInitiateAbility,
+      toolChoices: choice.featToolChoices,
+    },
   });
   return c;
 }

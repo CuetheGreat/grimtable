@@ -12,7 +12,7 @@ import type { BandEncounter } from './BandEncounter';
 import { Monster } from './Monster';
 import type { CombatLog } from './events';
 import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
-import { spellcastingAbility } from '../progression/spellSlots';
+import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
 
 export interface CastOptions {
@@ -28,8 +28,12 @@ export interface CastResult {
 }
 
 function spellMod(caster: Character): number {
-  const ability = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
-  return caster.abilityModifier(ability);
+  const classAbility = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
+  // A character who casts via a feat or a species lineage rather than a class (Magic Initiate on a
+  // Fighter, an Elf's lineage spells) uses the ability chosen for it at creation.
+  const isClassCaster = casterTier(caster.characterClass ?? '', caster.subclass) !== 'none';
+  const traitAbility = caster.traits.find((t) => t.spellcastingAbility)?.spellcastingAbility;
+  return caster.abilityModifier(!isClassCaster && traitAbility ? traitAbility : classAbility);
 }
 
 function spellAttackBonus(caster: Character): number {

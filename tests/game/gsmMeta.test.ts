@@ -81,6 +81,34 @@ describe('GameStateManager — meta rooms (§12.6)', () => {
     expect(party.gold).toBe(before - 100 + Math.round(100 * 1.05));
   });
 
+  test('a PC still down when the fight ends is stabilized, not left bleeding', async () => {
+    const { gsm, party, targetId } = await fixture('stab', 'combat');
+    await gsm.execute({ type: 'move', roomId: targetId });
+
+    const sable = party.member('Sable')!;
+    sable.takeDamage(sable.hp + 5); // to 0 -> unconscious
+    sable.deathSaveFailures = 2; // mid-bleed
+    expect(sable.isUnconscious()).toBe(true);
+
+    // @ts-expect-error — private
+    gsm.phase = 'combat';
+    // prettier-ignore
+    // @ts-expect-error — a finished, won combat
+    gsm.combat = { isOver: () => true, outcome: () => 'party-victory', xpEarned: () => 0, turnState: () => ({ round: 3 }), autoStabilizeUsed: () => 0, pcUsedRangedOrSpell: () => false };
+    // @ts-expect-error — private
+    const res = await gsm.settleCombatIfOver();
+
+    expect(sable.isUnconscious()).toBe(true); // still down...
+    expect(sable.deathSaveFailures).toBe(0); // ...but no longer bleeding out
+    expect(sable.isDead()).toBe(false);
+    expect(res?.notes?.some((n: string) => /stabiliz/i.test(n))).toBe(true);
+
+    // and a rest brings them back from there
+    party.longRestAll();
+    expect(sable.hp).toBeGreaterThan(0);
+    expect(sable.isUnconscious()).toBe(false);
+  });
+
   test('Reliquary: choosing a relic moves a mods field and survives serialize/restore', async () => {
     const { gsm, targetId } = await fixture('rel', 'reliquary');
     await gsm.execute({ type: 'move', roomId: targetId });

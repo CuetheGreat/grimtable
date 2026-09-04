@@ -5,6 +5,7 @@
  * @module ui/art/RoomGlyph
  */
 
+import { roomLabel } from '../../game/dungeon/types';
 import type { RoomKind } from '../../game/dungeon/types';
 
 const PATHS: Record<RoomKind, React.ReactNode> = {
@@ -164,7 +165,7 @@ export function RoomGlyph({ kind, size = 22, weight = 1.9, style }: RoomGlyphPro
       strokeLinejoin="round"
       strokeLinecap="round"
       role="img"
-      aria-label={`${kind} room`}
+      aria-label={`${roomLabel(kind)} room`}
       style={{ flex: 'none', display: 'block', ...style }}
     >
       {PATHS[kind] ?? PATHS.combat}

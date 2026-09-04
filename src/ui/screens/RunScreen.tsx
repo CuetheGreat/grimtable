@@ -16,9 +16,11 @@ import type { GameAction } from '../../game/state/actions';
 import type { CombatChoice, MonsterIntent } from '../../game/combat/CombatSession';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
+import { roomLabel } from '../../game/dungeon/types';
 import type { RoomNode, RoomKind } from '../../game/dungeon/types';
 import type { Party } from '../../game/party/Party';
 import { MAGIC_ITEMS, type Rarity } from '../../game/loot/magicItems';
+import { TUNING } from '../../game/config/tuning';
 import { Sigil } from '../art/Sigil';
 import { RoomGlyph, roomAccent } from '../art/RoomGlyph';
 import { RoomBand } from '../art/RoomBand';
@@ -70,6 +72,22 @@ export function RunScreen() {
   const inCombat = snapshot.phase === 'combat' && combat;
   const roster = !inCombat ? (snapshot.pendingEncounter?.monsters ?? []) : [];
   const dread = computeDread(party, snapshot.floor, map.floors.length);
+
+  // During a toll / gate prompt the party hasn't advanced into the room yet — the header must
+  // name the room being decided on, not the just-cleared room they're standing in.
+  const headerKind: RoomKind =
+    snapshot.phase === 'toll' && snapshot.toll
+      ? snapshot.toll.kind
+      : snapshot.phase === 'gate' && snapshot.gate
+        ? snapshot.gate.kind
+        : room.kind;
+  const headerTitle = inCombat
+    ? `Combat — round ${combat!.turn?.round ?? '—'}`
+    : snapshot.phase === 'toll'
+      ? 'Elite Toll'
+      : snapshot.phase === 'gate'
+        ? 'Locked Door'
+        : roomLabel(room.kind);
 
   return (
     <div
@@ -137,10 +155,7 @@ export function RunScreen() {
           className={narrow ? undefined : 'gt-scroll'}
           style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
         >
-          <RoomBand
-            kind={room.kind}
-            title={inCombat ? `Combat — round ${combat!.turn?.round ?? '—'}` : room.kind}
-          />
+          <RoomBand kind={headerKind} title={headerTitle} />
 
           <NotesFeed
             notes={notes}
@@ -262,7 +277,8 @@ function computeDread(party: Party, floor: number, totalFloors: number): number 
   const avg = pcts.reduce((a, b) => a + b, 0) / pcts.length;
   const lowest = Math.min(...pcts);
   const depth = totalFloors > 0 ? floor / totalFloors : 0;
-  const raw = 0.5 * (1 - avg) + 0.3 * (1 - lowest) + 0.2 * depth;
+  const { WOUND_AVG, WOUND_LOW, DEPTH, DEPTH_GAMMA } = TUNING.PERIL;
+  const raw = WOUND_AVG * (1 - avg) + WOUND_LOW * (1 - lowest) + DEPTH * depth ** DEPTH_GAMMA;
   return Math.max(0, Math.min(1, raw));
 }
 
@@ -801,16 +817,21 @@ function groupByAction(choices: CombatChoice[]): Array<{ title: string; actions:
       noTarget: true,
     }));
 
+  // One tray action per weapon, so a bow-carrier can pick "Shoot" instead of the melee swing.
   const attackActions: TrayAction[] = [];
-  if (attacks.length) {
-    const m = /\(([^)]+)\)(\s*\[\+\d+\])?/.exec(attacks[0].label);
+  const attacksByWeapon = new Map<string, Extract<CombatChoice, { kind: 'attack' }>[]>();
+  for (const c of attacks) {
+    attacksByWeapon.set(c.weaponName, [...(attacksByWeapon.get(c.weaponName) ?? []), c]);
+  }
+  for (const subs of attacksByWeapon.values()) {
+    const marker = /\[\+\d+\]/.exec(subs[0].label)?.[0];
     attackActions.push({
-      key: 'attack',
-      label: `Attack (${m?.[1] ?? 'weapon'})`,
-      marker: m?.[2]?.trim() || undefined,
-      preview: attacks[0].preview,
-      subChoices: attacks,
-      targetIds: uniq(attacks.flatMap(targetsOf)),
+      key: `attack-${subs[0].weaponName}`,
+      label: `${subs[0].ranged ? 'Shoot' : 'Attack'} (${subs[0].weaponName})`,
+      marker,
+      preview: subs[0].preview,
+      subChoices: subs,
+      targetIds: uniq(subs.flatMap(targetsOf)),
       noTarget: false,
     });
   }
@@ -1596,7 +1617,7 @@ function GateRoomView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(g.kind) }}>
           <RoomGlyph kind={g.kind} size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            A locked {g.kind} — {g.tier} lock
+            A locked {roomLabel(g.kind)} — {g.tier} lock
           </span>
         </div>
         {g.sealed && !g.hasKey && (
@@ -1658,7 +1679,7 @@ function TollRoomView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--oxblood-lit)' }}>
           <RoomGlyph kind={t.kind} size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            An elite warband guards the {t.kind}
+            An elite warband guards the {roomLabel(t.kind)}
           </span>
         </div>
         <p style={S.shopNote}>
@@ -1987,6 +2008,14 @@ function MapView() {
     return { stroke: 'var(--line)', width: 1, op: 0.4 };
   };
 
+  // Foresight (§9.2): the same per-cell predicate used in the room grid below — a room more than
+  // one floor out that hasn't been scouted or cleared. Edges into fog are dimmed; a guarded
+  // (elite-toll) edge into fog is hidden outright so it can't telegraph the fight.
+  const foggedId = (id: string) => {
+    const r = map.rooms[id];
+    return !!r && r.floor > snapshot.floor + 1 && !r.revealed && r.state !== 'cleared';
+  };
+
   return (
     <div className="gt-frame" style={{ ...S.map, position: 'relative' }}>
       <div
@@ -2009,6 +2038,9 @@ function MapView() {
           style={{ display: 'block', overflow: 'visible' }}
         >
           {edges.map((e, i) => {
+            const intoFog = foggedId(e.from) || foggedId(e.to);
+            // A guarded edge into unscouted territory is content, not structure — drop it.
+            if (e.guarded && intoFog) return null;
             const t = edgeTone(e.from);
             const stroke = e.guarded ? 'var(--oxblood-lit)' : t.stroke;
             return (
@@ -2019,27 +2051,13 @@ function MapView() {
                 x2={cx(e.to)}
                 y2={cy(e.to)}
                 stroke={stroke}
-                strokeWidth={e.guarded ? 1.6 : t.width}
-                strokeOpacity={e.guarded ? 0.95 : t.op}
-                strokeDasharray={e.guarded ? '2 2' : undefined}
+                strokeWidth={e.guarded ? 2.4 : t.width}
+                strokeOpacity={intoFog ? 0.12 : e.guarded ? 1 : t.op}
+                strokeDasharray={e.guarded ? '3 2' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
             );
           })}
-          {edges
-            .filter((e) => e.guarded)
-            .map((e, i) => (
-              <text
-                key={`g${i}`}
-                x={(cx(e.from) + cx(e.to)) / 2}
-                y={(cy(e.from) + cy(e.to)) / 2}
-                fontSize={5}
-                textAnchor="middle"
-                dominantBaseline="central"
-              >
-                ⚔️
-              </text>
-            ))}
         </svg>
       </div>
 
@@ -2062,7 +2080,7 @@ function MapView() {
                   content={
                     fogged
                       ? 'unscouted'
-                      : `${r.kind}${here ? ' — you are here' : cleared ? ' — cleared' : locked ? (sealed ? ' — sealed' : ' — locked') : ''}`
+                      : `${roomLabel(r.kind)}${here ? ' — you are here' : cleared ? ' — cleared' : locked ? (sealed ? ' — sealed' : ' — locked') : ''}`
                   }
                   style={{
                     ...S.mapCell,
@@ -2130,6 +2148,20 @@ function MapLegend() {
           {label}
         </span>
       ))}
+      <span style={S.legendItem}>
+        <svg width={16} height={12} style={{ display: 'flex', flex: 'none' }} aria-hidden>
+          <line
+            x1={0}
+            y1={6}
+            x2={16}
+            y2={6}
+            stroke="var(--oxblood-lit)"
+            strokeWidth={2.4}
+            strokeDasharray="3 2"
+          />
+        </svg>
+        elite toll
+      </span>
     </div>
   );
 }
@@ -2274,12 +2306,12 @@ function explorationActions(
         : '';
     return {
       action: { type: 'move', roomId: id } as GameAction,
-      label: `Go to ${rooms[id].kind} (floor ${rooms[id].floor})${suffix}`,
+      label: `Go to ${roomLabel(rooms[id].kind)} (floor ${rooms[id].floor})${suffix}`,
     };
   });
   const shortcuts = (room.shortcut ?? []).map((id) => ({
     action: { type: 'shortcutDrop', roomId: id } as GameAction,
-    label: `Drop to ${rooms[id].kind} (floor ${rooms[id].floor}) — one-way`,
+    label: `Drop to ${roomLabel(rooms[id].kind)} (floor ${rooms[id].floor}) — one-way`,
   }));
   return [...moves, ...shortcuts];
 }

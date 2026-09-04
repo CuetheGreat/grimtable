@@ -8,6 +8,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { generateDungeon, validateConnectivity } from '../../src/game/dungeon/generator';
+import { roomLabel } from '../../src/game/dungeon/types';
 import { PUZZLE_VARIANTS } from '../../src/game/rooms/puzzles';
 import { actOf } from '../../src/game/rooms/events';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../src/game/dungeon/config';
@@ -78,6 +79,23 @@ async function makeParty(seed = 'dungeon') {
   );
   return createParty(CHOICES, scores, srdFinders);
 }
+
+describe('roomLabel', () => {
+  test('turns camelCase room kinds into readable titles', () => {
+    expect(roomLabel('trappedCorridor')).toBe('Trapped Corridor');
+    expect(roomLabel('bloodAltar')).toBe('Blood Altar');
+    expect(roomLabel('mercCamp')).toBe('Mercenary Camp');
+    expect(roomLabel('arenaEchoes')).toBe('Arena of Echoes');
+    expect(roomLabel('god')).toBe('Divine Trial');
+    // no raw camelCase leaks for any kind a generated map can produce
+    for (const seed of ['a', 'grimtable', 'xyz']) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const r of Object.values(map.rooms)) {
+        expect(roomLabel(r.kind)).not.toMatch(/[a-z][A-Z]/);
+      }
+    }
+  });
+});
 
 describe('generateDungeon', () => {
   test('is deterministic and structurally valid for many seeds (15-floor)', () => {

@@ -24,13 +24,21 @@ import {
 import { resolveSpell } from './resolveSpell';
 import { resolveDeathSaveTurn } from './turnLoop';
 import { BANDS, bandMoveBudget, bandsBetween, reaches, type Band } from './bands';
-import { resolvePrimaryWeapon, weaponRange } from './weapons';
+import { resolveWeapons, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
 
 export type CombatChoice =
-  | { kind: 'attack'; targetId: string; label: string; preview?: string }
+  | {
+      kind: 'attack';
+      targetId: string;
+      /** Which weapon this swing uses — lets a bow-carrier pick ranged over their melee weapon. */
+      weaponName: string;
+      ranged: boolean;
+      label: string;
+      preview?: string;
+    }
   | {
       kind: 'cast';
       spellSlug: string;
@@ -209,22 +217,28 @@ export class CombatSession {
     const enemies = this.enc.enemiesOf(this.turn.actorId);
 
     // Weapon attacks: available for the first attack (uses the action) and any Extra Attacks.
-    const canAttack =
-      (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
+    // `attacksLeft` is authoritative — any action that spends the Action (cast / dodge / dash /
+    // disengage / breath / heal-kit) zeroes it, so a post-spell weapon swing is no longer offered.
+    const canAttack = this.turn.attacksLeft > 0;
     if (canAttack) {
-      const weapon = resolvePrimaryWeapon(pc);
-      const [, longRange] = weaponRange(weapon.stats);
+      const { melee, ranged } = resolveWeapons(pc);
       const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
       const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
-      const atkPreview = `${withMod(weapon.dice, pc.abilityModifier(weapon.ability))} ${weapon.stats.type}`;
-      for (const e of enemies) {
-        if (reaches(band, e.band as Band, longRange)) {
-          out.push({
-            kind: 'attack',
-            targetId: e.id,
-            label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
-            preview: atkPreview,
-          });
+      for (const weapon of ranged ? [melee, ranged] : [melee]) {
+        const [, longRange] = weaponRange(weapon.stats);
+        const isRanged = !!weapon.stats.ranged;
+        const atkPreview = `${withMod(weapon.dice, pc.abilityModifier(weapon.ability))} ${weapon.stats.type}`;
+        for (const e of enemies) {
+          if (reaches(band, e.band as Band, longRange)) {
+            out.push({
+              kind: 'attack',
+              targetId: e.id,
+              weaponName: weapon.stats.name,
+              ranged: isRanged,
+              label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
+              preview: atkPreview,
+            });
+          }
         }
       }
     }
@@ -426,13 +440,17 @@ export class CombatSession {
 
     switch (choice.kind) {
       case 'attack': {
+        const attacker = this.enc.slot(actorId)!.ref as Character;
+        const { melee, ranged } = resolveWeapons(attacker);
+        const weapon = ranged && ranged.stats.name === choice.weaponName ? ranged : melee;
         const sneakDice = this.sneakAttackDice(actorId, choice.targetId);
-        if (this.enc.bandOf(actorId) !== this.enc.slot(choice.targetId)?.band) {
-          this.pcRangedOrSpell = true; // a cross-band swing is a ranged attack
+        if (choice.ranged || this.enc.bandOf(actorId) !== this.enc.slot(choice.targetId)?.band) {
+          this.pcRangedOrSpell = true; // a bow shot or any cross-band swing is a ranged attack
         }
         resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
           ...this.dodgeMod(choice.targetId),
           sneakDice,
+          weapon,
         });
         if (sneakDice) this.turn.sneakUsed = true;
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
@@ -452,6 +470,7 @@ export class CombatSession {
           );
         }
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0; // casting a spell spends the Action — no weapon attack this turn
         break;
       }
       case 'move': {
@@ -471,6 +490,7 @@ export class CombatSession {
         this.dodgers.add(actorId);
         this.turn.dodging = true;
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Dodging', applied: true });
         break;
       case 'rage': {
@@ -502,6 +522,7 @@ export class CombatSession {
         this.pcRangedOrSpell = true;
         resolveBreathWeapon(this.enc, actorId, this.log);
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         break;
       case 'healKit': {
         const medic = this.enc.slot(actorId)!.ref as Character;
@@ -521,11 +542,13 @@ export class CombatSession {
           });
         }
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         break;
       }
       case 'dash': {
         this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         // Orc Adrenaline Rush: Dashing grants temp HP equal to Proficiency Bonus.
         const dasher = this.enc.slot(actorId)!.ref as Character;
         if (dasher.traits.some((t) => t.name === 'Adrenaline Rush')) {
@@ -546,6 +569,7 @@ export class CombatSession {
       case 'disengage':
         this.dodgers.add(`disengage:${actorId}`);
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Disengaging', applied: true });
         break;
       case 'endTurn':
@@ -814,9 +838,11 @@ export class CombatSession {
       }
     }
 
-    // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack.
+    // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack. Prefer a
+    // melee swing while something is in the band; fall back to the ranged option otherwise.
     if (attacks.length > 0) {
-      return [...attacks].sort(
+      const preferred = enemyInBand ? attacks.filter((a) => !a.ranged) : attacks;
+      return [...(preferred.length ? preferred : attacks)].sort(
         (a, b) =>
           (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
       )[0];

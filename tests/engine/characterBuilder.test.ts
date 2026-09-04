@@ -60,9 +60,26 @@ describe('buildCharacterFromSRD', () => {
     expect(dwarf.maxHP).toBe(13); // Dwarven Toughness +1 at creation
   });
 
-  test('unarmored AC is 10 + Dex modifier', async () => {
-    const built = await buildCharacterFromSRD(base, srdFinders); // Dex 14 -> +2
+  test('class-kit armor is worn: Fighter choice A (Chain Mail) enters at AC 16', async () => {
+    const built = await buildCharacterFromSRD(base, srdFinders);
+    expect(built.ac).toBe(16); // Chain Mail is a flat 16, no Dex
+    // and the kit row is tagged so it counts toward effectiveAC / can be swapped by loot
+    expect(built.inventory).toEqual(
+      expect.arrayContaining([{ name: 'Chain Mail', equipped: true, slot: 'armor' }]),
+    );
+  });
+
+  test('unarmored AC (10 + Dex) when the kit is all cash — Fighter choice C', async () => {
+    const built = await buildCharacterFromSRD(
+      { ...base, classEquipmentChoice: 'C' },
+      srdFinders,
+    ); // Dex 14 -> +2
     expect(built.ac).toBe(12);
+  });
+
+  test('an explicit Armor choice overrides the kit armor', async () => {
+    const built = await buildCharacterFromSRD({ ...base, armor: 'Leather Armor' }, srdFinders);
+    expect(built.ac).toBe(13); // 11 + Dex 2, not Chain Mail's 16
   });
 
   test('armored AC respects the medium-armor Dex cap and a shield', async () => {

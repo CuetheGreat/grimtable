@@ -461,6 +461,80 @@ describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () =
   });
 });
 
+describe('CombatSession — action economy (a spell spends the Action)', () => {
+  test('casting a leveled spell zeroes attacksLeft and removes the weapon-attack choice', async () => {
+    const { session } = await newSession('cast-no-free-swing');
+    let guard = 0;
+    while (session.turnState().actorId !== 'Wren' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId !== 'Wren') return;
+
+    const nuke = session
+      .choices()
+      .find((c) => c.kind === 'cast' && c.castKind === 'attack') as
+      | Extract<ReturnType<CombatSession['choices']>[number], { kind: 'cast' }>
+      | undefined;
+    expect(nuke).toBeTruthy();
+    session.act(nuke!);
+
+    expect(session.turnState().hasActed).toBe(true);
+    expect(session.turnState().attacksLeft).toBe(0);
+    expect(session.choices().some((c) => c.kind === 'attack')).toBe(false);
+  });
+});
+
+describe('CombatSession — ranged weapon option (bug: kiting Rogue had no attack)', () => {
+  test('a bow-carrier in `near` can attack an enemy in `melee` without closing', async () => {
+    initializeRNG('rogue-kite');
+    wireDiceToSeededRng();
+    const p = await party('rogue-kite');
+    p.member('Sable')!.addItem({ name: 'Shortbow' });
+    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+
+    enc.setBand('Sable', 'near');
+    enc.setBand('Goblin 1', 'melee');
+    let guard = 0;
+    while (session.turnState().actorId !== 'Sable' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId !== 'Sable') return;
+
+    const shot = session
+      .choices()
+      .find((c) => c.kind === 'attack' && c.ranged && c.targetId === 'Goblin 1') as
+      | Extract<ReturnType<CombatSession['choices']>[number], { kind: 'attack' }>
+      | undefined;
+    expect(shot).toBeTruthy();
+    expect(shot!.weaponName).toBe('Shortbow');
+
+    session.act(shot!);
+    const last = session.enc === enc; // sanity
+    expect(last).toBe(true);
+    expect(session.pcUsedRangedOrSpell()).toBe(true);
+  });
+
+  test('with no ranged weapon in the pack, no ranged attack is offered', async () => {
+    initializeRNG('no-bow');
+    wireDiceToSeededRng();
+    const p = await party('no-bow');
+    const bram = p.member('Bram')!;
+    bram.inventory = bram.inventory.filter((i) => !/bow|sling|crossbow/i.test(i.name));
+    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    enc.setBand('Bram', 'melee');
+    enc.setBand('Goblin 1', 'melee');
+    let guard = 0;
+    while (session.turnState().actorId !== 'Bram' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId !== 'Bram') return;
+    expect(session.choices().some((c) => c.kind === 'attack')).toBe(true);
+    expect(session.choices().some((c) => c.kind === 'attack' && c.ranged)).toBe(false);
+  });
+});
+
 describe('BandEncounter — temp allies (§12.4)', () => {
   test('an ally Monster joins the party side without affecting win/lose or XP', async () => {
     initializeRNG('ally-band');

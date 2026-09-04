@@ -7,22 +7,24 @@
  *   - Alert           -> +PB to initiative   (read from character.feats where initiative is rolled)
  *   - Savage Attacker -> reroll weapon damage once/turn (read in resolvePcAttack)
  *   - Lucky           -> a "Luck" resource pool of PB, long-rest recharge
- *   - Magic Initiate  -> 2 cantrips + 1 level-1 spell from the chosen list (skipping ones already
- *                        known); non-casters also get a single L1 slot for the free cast
- *   - Skilled         -> 3 chosen skill proficiencies (from the background grant only)
+ *   - Magic Initiate  -> the player's 2 cantrips + 1 level-1 spell + spellcasting ability (or the
+ *                        auto-picker when picks are absent — old saves / headless tests); non-casters
+ *                        also get a single L1 slot for the free cast, and the chosen ability is
+ *                        recorded on a trait `resolveSpell` reads
+ *   - Skilled         -> 3 chosen skill proficiencies
+ *   - Crafter/Musician -> 3 chosen Artisan's Tools / Musical Instruments as proficiencies; Crafter
+ *                        also grants a party-wide 20% shop discount (read in `GameStateManager`)
  *   - Healer          -> a "Healer's Kit" resource (PB uses / long rest) spent by the in-combat
  *                        `healKit` action (`CombatSession`)
- *   - Crafter         -> a party-wide 20% discount on shop stock (applied in `GameStateManager`
- *                        when a shop is rolled)
  *
- * Recorded only (no mechanical hook yet): Musician's non-rest riders, Tavern Brawler's shove, and
- * any of the sub-choice feats (Magic Initiate, Skilled) taken via Versatile where the wizard
- * doesn't collect the sub-choice. See featureCoverage.md.
+ * `FEAT_CHOICES` declares what each sub-choice feat still needs the player to pick; the creation
+ * wizard and its validation both read it. Recorded only (no mechanical hook yet): Musician's
+ * non-rest riders, Tavern Brawler's shove. See featureCoverage.md.
  *
  * @module game/progression/originFeats
  */
 
-import type { Character } from '../../engine/character';
+import type { Ability, Character } from '../../engine/character';
 import type { SrdFinders } from '../../engine/srdTypes';
 import { pickSpells } from './hydrateSpellcasting';
 import type { PartyMemberChoice } from './createParty';
@@ -40,6 +42,74 @@ export const ORIGIN_FEATS = [
   'Tavern Brawler',
   'Tough',
 ] as const;
+
+/** SRD 2024 Artisan's Tools — Crafter picks 3. */
+export const ARTISANS_TOOLS = [
+  "Alchemist's Supplies",
+  "Brewer's Supplies",
+  "Calligrapher's Supplies",
+  "Carpenter's Tools",
+  "Cartographer's Tools",
+  "Cobbler's Tools",
+  "Cook's Utensils",
+  "Glassblower's Tools",
+  "Jeweler's Tools",
+  "Leatherworker's Tools",
+  "Mason's Tools",
+  "Painter's Supplies",
+  "Potter's Tools",
+  "Smith's Tools",
+  "Tinker's Tools",
+  "Weaver's Tools",
+  "Woodcarver's Tools",
+] as const;
+
+/** SRD 2024 Musical Instruments — Musician picks 3. */
+export const MUSICAL_INSTRUMENTS = [
+  'Bagpipes',
+  'Drum',
+  'Dulcimer',
+  'Flute',
+  'Horn',
+  'Lute',
+  'Lyre',
+  'Pan Flute',
+  'Shawm',
+  'Viol',
+] as const;
+
+export interface FeatChoiceSpec {
+  /** Magic Initiate: 2 cantrips + 1 level-1 spell drawn from one of `spellLists`. */
+  cantrips?: number;
+  level1Spells?: number;
+  /** Spell-list options; a background feat fixes the list, Versatile lets the player pick. */
+  spellLists?: string[];
+  /** Magic Initiate lets the player pick which ability the granted spells use. */
+  needsSpellcastingAbility?: boolean;
+  /** Crafter / Musician: N tool proficiencies chosen from `toolOptions`. */
+  tools?: number;
+  toolOptions?: readonly string[];
+}
+
+/** What a feat still needs the player to choose. The wizard and validation both read this. */
+export const FEAT_CHOICES: Record<string, FeatChoiceSpec> = {
+  'Magic Initiate': {
+    cantrips: 2,
+    level1Spells: 1,
+    spellLists: ['Cleric', 'Druid', 'Wizard'],
+    needsSpellcastingAbility: true,
+  },
+  Crafter: { tools: 3, toolOptions: ARTISANS_TOOLS },
+  Musician: { tools: 3, toolOptions: MUSICAL_INSTRUMENTS },
+};
+
+/** Structured picks the player made for a sub-choice feat (background or Versatile path). */
+export interface FeatPicks {
+  magicInitiateCantrips?: string[];
+  magicInitiateLevel1Spell?: string;
+  magicInitiateAbility?: Ability;
+  toolChoices?: string[];
+}
 
 /** "Magic Initiate (Cleric)" -> { feat: "Magic Initiate", list: "Cleric" }. */
 function parseFeatBenefit(desc: string): { feat: string; list?: string } {
@@ -64,23 +134,40 @@ function addProficiency(character: Character, skill: string): void {
  * skipping anything they already know) appended past their class-table caps, but no extra slot —
  * they cast the prepared spell from the slots they already have.
  */
-async function grantMagicInitiate(character: Character, listClass: string): Promise<void> {
+async function grantMagicInitiate(
+  character: Character,
+  listClass: string,
+  picks?: FeatPicks,
+): Promise<void> {
   const isCaster =
     (character.spellSlotsMax ?? []).some((n) => n > 0) ||
     (character.cantripsKnown ?? []).length > 0;
 
-  const [cantrips, lvl1] = await Promise.all([
-    pickSpells(listClass, { level: 0, count: 2, exclude: character.cantripsKnown }),
-    pickSpells(listClass, { level: 1, count: 1, exclude: character.spellsPrepared }),
-  ]);
-  character.cantripsKnown = uniq([...(character.cantripsKnown ?? []), ...cantrips]);
-  character.spellsPrepared = uniq([...(character.spellsPrepared ?? []), ...lvl1]);
+  // Use the player's picks when supplied; fall back to the auto-picker (old saves, headless tests).
+  const chosenCantrips = picks?.magicInitiateCantrips?.length
+    ? picks.magicInitiateCantrips
+    : await pickSpells(listClass, { level: 0, count: 2, exclude: character.cantripsKnown });
+  const chosenLvl1 = picks?.magicInitiateLevel1Spell
+    ? [picks.magicInitiateLevel1Spell]
+    : await pickSpells(listClass, { level: 1, count: 1, exclude: character.spellsPrepared });
+
+  character.cantripsKnown = uniq([...(character.cantripsKnown ?? []), ...chosenCantrips]);
+  character.spellsPrepared = uniq([...(character.spellsPrepared ?? []), ...chosenLvl1]);
 
   if (!isCaster) {
     // A non-caster needs a slot to cast the prepared spell once per long rest.
     character.spellSlotsMax = [0, 1];
     character.spellSlots = [0, 1];
     character.spellSlotRecharge = 'longRest';
+    // Record the ability its attack roll / save DC use — read by resolveSpell for non-class casters
+    // (same trait channel the species lineages use).
+    if (picks?.magicInitiateAbility) {
+      character.addTrait({
+        name: 'Magic Initiate Spellcasting',
+        source: 'feat',
+        spellcastingAbility: picks.magicInitiateAbility,
+      });
+    }
   }
 }
 
@@ -88,7 +175,11 @@ async function grantMagicInitiate(character: Character, listClass: string): Prom
 async function applyFeatMechanics(
   character: Character,
   feat: string,
-  opts: { magicInitiateList?: string; skillChoices?: string[] },
+  opts: {
+    magicInitiateList?: string;
+    skillChoices?: string[];
+    picks?: FeatPicks;
+  },
 ): Promise<void> {
   switch (feat) {
     case 'Tough': {
@@ -102,7 +193,8 @@ async function applyFeatMechanics(
       break;
     }
     case 'Magic Initiate': {
-      if (opts.magicInitiateList) await grantMagicInitiate(character, opts.magicInitiateList);
+      if (opts.magicInitiateList)
+        await grantMagicInitiate(character, opts.magicInitiateList, opts.picks);
       break;
     }
     case 'Skilled': {
@@ -115,9 +207,15 @@ async function applyFeatMechanics(
       character.addResource("Healer's Kit", character.proficiencyBonus, 'longRest');
       break;
     }
+    case 'Crafter':
+    case 'Musician': {
+      // The 20% shop discount (Crafter) is read from character.feats by GameStateManager; here we
+      // record the 3 chosen tool / instrument proficiencies.
+      for (const tool of (opts.picks?.toolChoices ?? []).slice(0, 3)) addProficiency(character, tool);
+      break;
+    }
     // Alert + Savage Attacker are read directly from character.feats by the combat / initiative
-    // code; Crafter is read by GameStateManager when a shop is rolled; Musician / Tavern Brawler
-    // are wired externally (Party rest methods / resolvePrimaryWeapon).
+    // code; Tavern Brawler is wired via resolvePrimaryWeapon.
     default:
       break;
   }
@@ -129,7 +227,15 @@ async function applyFeatMechanics(
  */
 export async function applyOriginFeat(
   character: Character,
-  choice: Pick<PartyMemberChoice, 'background' | 'originSkillChoices'>,
+  choice: Pick<
+    PartyMemberChoice,
+    | 'background'
+    | 'originSkillChoices'
+    | 'magicInitiateCantrips'
+    | 'magicInitiateLevel1Spell'
+    | 'magicInitiateAbility'
+    | 'featToolChoices'
+  >,
   srd: SrdFinders,
 ): Promise<void> {
   const background = await srd.findBackground(choice.background);
@@ -142,6 +248,12 @@ export async function applyOriginFeat(
   await applyFeatMechanics(character, feat, {
     magicInitiateList: list,
     skillChoices: choice.originSkillChoices,
+    picks: {
+      magicInitiateCantrips: choice.magicInitiateCantrips,
+      magicInitiateLevel1Spell: choice.magicInitiateLevel1Spell,
+      magicInitiateAbility: choice.magicInitiateAbility,
+      toolChoices: choice.featToolChoices,
+    },
   });
 }
 
@@ -152,12 +264,13 @@ export async function applyOriginFeat(
 export async function applyVersatileFeat(
   character: Character,
   featName?: string,
-  sub?: { magicInitiateList?: string; skillChoices?: string[] },
+  sub?: { magicInitiateList?: string; skillChoices?: string[]; picks?: FeatPicks },
 ): Promise<void> {
   if (!featName || (character.feats ?? []).includes(featName)) return;
   character.addFeat(featName);
   await applyFeatMechanics(character, featName, {
     magicInitiateList: sub?.magicInitiateList,
     skillChoices: sub?.skillChoices,
+    picks: sub?.picks,
   });
 }

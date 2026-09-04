@@ -158,6 +158,44 @@ function computeArmorClass(
   return ac;
 }
 
+/** SRD 2024 body-armor names (lowercase) that a starting-equipment kit can hand out. */
+const KIT_BODY_ARMOR = new Set([
+  'breastplate',
+  'chain mail',
+  'chain shirt',
+  'half plate armor',
+  'hide armor',
+  'leather armor',
+  'padded armor',
+  'plate armor',
+  'ring mail',
+  'scale mail',
+  'splint armor',
+  'studded leather armor',
+]);
+
+/** Strips a leading article / quantity and a trailing parenthetical, lowercased, for matching. */
+function normaliseKitItem(raw: string): string {
+  return raw
+    .replace(/^\s*(?:a|an|the)\s+/i, '')
+    .replace(/^\s*\d+\s+/, '')
+    .replace(/\s*\(.*\)\s*$/, '')
+    .trim()
+    .toLowerCase();
+}
+
+/** The body-armor name and whether a shield appears among a resolved kit's item strings. */
+function kitArmorPieces(items: string[]): { armorName?: string; hasShield: boolean } {
+  let armorName: string | undefined;
+  let hasShield = false;
+  for (const raw of items) {
+    const n = normaliseKitItem(raw);
+    if (n === 'shield') hasShield = true;
+    else if (!armorName && KIT_BODY_ARMOR.has(n)) armorName = n;
+  }
+  return { armorName, hasShield };
+}
+
 function coreTraitsTable(classData: Open5eClass): Record<string, string> {
   const feature = classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE');
   if (!feature) {
@@ -238,10 +276,6 @@ export async function buildCharacterFromSRD(
   const maxHP = hitDie + abilityModifier(finalScores.con) + speciesHPBonus;
   const savingThrowProficiencies = classData.saving_throws.map((s) => abilityKeyFromName(s.name));
 
-  const armorData = options.armor ? await srd.findArmor(options.armor) : undefined;
-  const shieldData = options.shield ? await srd.findArmor('Shield') : undefined;
-  const ac = computeArmorClass(classData, finalScores, armorData, shieldData);
-
   const traits = coreTraitsTable(classData);
   const skillChoice = parseSkillChoice(traits['Skill Proficiencies']);
   const chosenSkills = resolveSkillProficiencies(options.skillProficiencies, skillChoice);
@@ -280,6 +314,16 @@ export async function buildCharacterFromSRD(
     ...splitEquipmentItems(backgroundEquipment),
   ]);
 
+  // Armor worn: an explicit "Armor (optional)" choice wins; otherwise fall back to whatever body
+  // armor / shield the class or background kit handed out, so a Fighter who took the Chain Mail
+  // kit enters at AC 16 instead of unarmored.
+  const kitArmor = kitArmorPieces(startingItems);
+  const armorName = options.armor ?? kitArmor.armorName;
+  const armorData = armorName ? await srd.findArmor(armorName) : undefined;
+  const shieldData =
+    options.shield || kitArmor.hasShield ? await srd.findArmor('Shield') : undefined;
+  const ac = computeArmorClass(classData, finalScores, armorData, shieldData);
+
   return {
     name: options.name,
     abilityScores: finalScores,
@@ -294,7 +338,12 @@ export async function buildCharacterFromSRD(
     gold: startingGold,
     proficiencies,
     savingThrowProficiencies,
-    inventory: startingItems.map((name) => ({ name, equipped: true })),
+    inventory: startingItems.map((name) => {
+      const n = normaliseKitItem(name);
+      if (n === 'shield') return { name, equipped: true, slot: 'shield' as const };
+      if (KIT_BODY_ARMOR.has(n)) return { name, equipped: true, slot: 'armor' as const };
+      return { name, equipped: true };
+    }),
     resources: seededResource ? [{ ...seededResource, current: seededResource.max }] : [],
   };
 }

@@ -107,25 +107,18 @@ export interface ResolvedWeapon {
   dice: string;
 }
 
-/**
- * Picks a Character's primary weapon: the best-tier weapon in their inventory that resolves to a
- * known SRD weapon, falling back to an unarmed strike. Chooses DEX for finesse/ranged weapons
- * when DEX exceeds STR.
- */
-export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
+/** Every inventory item that maps to a known SRD weapon, best (martial) tier first. */
+function weaponCandidates(character: Character): WeaponStats[] {
   const candidates: WeaponStats[] = [];
   for (const item of character.inventory) {
     const stats = WEAPON_STATS[normaliseItemName(item.name)];
     if (stats) candidates.push(stats);
   }
-  candidates.sort((a, b) => Number(b.martial ?? false) - Number(a.martial ?? false));
-  let stats = candidates[0] ?? UNARMED;
+  return candidates.sort((a, b) => Number(b.martial ?? false) - Number(a.martial ?? false));
+}
 
-  // Tavern Brawler: an unarmed strike deals 1d4 instead of the default flat 1.
-  if (stats === UNARMED && (character.feats ?? []).includes('Tavern Brawler')) {
-    stats = { ...UNARMED, dice: '1d4' };
-  }
-
+/** Attach the attack ability (DEX for finesse/ranged when DEX beats STR) and the dice actually used. */
+function finishWeapon(stats: WeaponStats, character: Character): ResolvedWeapon {
   const strMod = character.abilityModifier('str');
   const dexMod = character.abilityModifier('dex');
   const useDex = (stats.finesse || stats.ranged) && dexMod > strMod;
@@ -133,4 +126,39 @@ export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
   // Assume a free hand -> use the versatile two-handed die when available.
   const dice = stats.versatile ?? stats.dice;
   return { stats, ability, dice };
+}
+
+/**
+ * Picks a Character's primary weapon: the best-tier weapon in their inventory that resolves to a
+ * known SRD weapon, falling back to an unarmed strike. Chooses DEX for finesse/ranged weapons
+ * when DEX exceeds STR.
+ */
+export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
+  let stats = weaponCandidates(character)[0] ?? UNARMED;
+
+  // Tavern Brawler: an unarmed strike deals 1d4 instead of the default flat 1.
+  if (stats === UNARMED && (character.feats ?? []).includes('Tavern Brawler')) {
+    stats = { ...UNARMED, dice: '1d4' };
+  }
+
+  return finishWeapon(stats, character);
+}
+
+export interface ResolvedWeapons {
+  /** Always present — the primary weapon, unarmed strike if the inventory holds none. */
+  melee: ResolvedWeapon;
+  /** The best ranged weapon (bow / crossbow / sling), if the inventory holds one. Ammo not modelled. */
+  ranged?: ResolvedWeapon;
+}
+
+/**
+ * Resolves the primary weapon *and* the best ranged weapon so combat can offer an attack with
+ * either — a Rogue/Ranger carrying a bow can kite instead of being forced into melee. `ranged`
+ * is set only when a distinct `ranged`-flagged weapon exists that isn't already the primary.
+ */
+export function resolveWeapons(character: Character): ResolvedWeapons {
+  const melee = resolvePrimaryWeapon(character);
+  const rangedStats = weaponCandidates(character).find((s) => s.ranged);
+  if (!rangedStats || rangedStats === melee.stats) return { melee };
+  return { melee, ranged: finishWeapon(rangedStats, character) };
 }

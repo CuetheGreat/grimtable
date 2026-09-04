@@ -985,6 +985,30 @@ describe('Character', () => {
     });
   });
 
+  describe('stabilize', () => {
+    test('clears both death-save counters but keeps the character down at 0 hp', () => {
+      const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      c.takeDamage(10);
+      c.deathSaveFailures = 2;
+      c.deathSaveSuccesses = 1;
+      assert.equal(c.stabilize(), true);
+      assert.equal(c.deathSaveFailures, 0);
+      assert.equal(c.deathSaveSuccesses, 0);
+      assert.equal(c.isUnconscious(), true); // still needs a heal / rest
+      assert.equal(c.hp, 0);
+    });
+
+    test('no-op on a conscious or dead character', () => {
+      const conscious = new Character({ name: 'A', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      assert.equal(conscious.stabilize(), false);
+      const dead = new Character({ name: 'B', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      dead.takeDamage(10);
+      dead.deathSaveFailures = 3;
+      assert.equal(dead.stabilize(), false);
+      assert.equal(dead.isDead(), true);
+    });
+  });
+
   describe('effectiveSpeed', () => {
     test('returns undefined when speed was never set', () => {
       const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });

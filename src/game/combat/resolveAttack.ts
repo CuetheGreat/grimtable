@@ -13,7 +13,7 @@ import type { BandEncounter } from './BandEncounter';
 import { bandsBetween, feetToBandSteps, inMeleeReach, reaches } from './bands';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
-import { resolvePrimaryWeapon, weaponRange } from './weapons';
+import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapons';
 import { featureState } from '../progression/classFeatures';
 import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
 import { TUNING } from '../config/tuning';
@@ -287,10 +287,10 @@ export function resolvePcAttack(
   pcId: string,
   targetId: string,
   log: CombatLog,
-  opts?: AdvState & { sneakDice?: string },
+  opts?: AdvState & { sneakDice?: string; weapon?: ResolvedWeapon },
 ): CombatEvent {
   const pc = enc.slot(pcId)!.ref as Character;
-  const weapon = resolvePrimaryWeapon(pc);
+  const weapon = opts?.weapon ?? resolvePrimaryWeapon(pc);
   const feat = featureState(pc);
   const abilityMod = pc.abilityModifier(weapon.ability);
 

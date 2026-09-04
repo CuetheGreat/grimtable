@@ -28,13 +28,13 @@ character-creation pass. Data lives in `speciesTraits.ts` (traits) and
 | bg → Alert           | Alert                           | +PB to initiative (`BandEncounter` combatant build)                                                                                                                                                |
 | bg → Savage Attacker | Savage Attacker                 | Reroll weapon damage, keep higher (`resolveAttack` — approximated once/attack)                                                                                                                     |
 | bg → Lucky           | Lucky                           | `Luck` resource pool of PB, long-rest recharge                                                                                                                                                     |
-| bg → Magic Initiate  | Magic Initiate                  | 2 cantrips + 1 L1 spell from the chosen list, skipping ones already known; non-casters also get one L1 slot for the free cast                                                                      |
+| bg → Magic Initiate  | Magic Initiate                  | The player's 2 cantrips + 1 L1 spell + spellcasting ability (auto-picker only as a fallback for pick-less old saves); non-casters also get one L1 slot + the ability recorded on a trait `resolveSpell` reads |
 | bg → Skilled         | Skilled                         | 3 chosen skill proficiencies                                                                                                                                                                       |
 | bg → Tavern Brawler  | Tavern Brawler                  | Unarmed strike deals 1d4 instead of the default flat 1 (`resolvePrimaryWeapon`)                                                                                                                    |
 | bg → Musician        | Musician                        | After a short/long rest, Heroic Inspiration to up to PB allies (`Party` rest methods)                                                                                                              |
 | bg → Healer          | Healer                          | `healKit` combat action (`CombatSession`): spend a "Healer's Kit" use (PB / long rest) to restore `1d6 + 4 + level` HP to a hurt or downed ally in the healer's band; revives via `Character.heal` |
-| bg → Crafter         | Crafter                         | Party-wide 20% discount on shop stock, baked into `entry.price` when the merchant is rolled (`GameStateManager.applyCrafterDiscount`)                                                              |
-| Human                | Versatile                       | A second, freely-chosen Origin feat via `applyVersatileFeat`; the wizard now also collects the Magic Initiate spell list and the Skilled 3-skill picks for this path                               |
+| bg → Crafter         | Crafter                         | Party-wide 20% shop discount (`GameStateManager.applyCrafterDiscount`) + the player's 3 Artisan's Tools recorded as proficiencies                                                                  |
+| Human                | Versatile                       | A second, freely-chosen Origin feat via `applyVersatileFeat`; the wizard collects the full sub-choice for this path too — Magic Initiate (list + 2 cantrips + 1 spell + ability), Crafter/Musician tools, Skilled skills |
 | Elf / Tiefling       | lineage level-3 / level-5 spell | `resolveLevelUp` adds the row's level-3 / level-5 spell to `spellsPrepared` at those levels (+ a bonus L2 slot for a non-caster)                                                                   |
 
 Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
@@ -52,8 +52,9 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
   it deals its +1d6 cold.
 - Healer in the auto-resolve loop (`turnLoop`) — the `healKit` action is offered
   only in the interactive `CombatSession`; the AI never patches an ally up.
-- Crafter's Artisan's Tools proficiencies and its faster-crafting clause — no
-  tool-check or crafting subsystem exists; only the shop discount is modelled.
+- Crafter / Musician's tool & instrument proficiencies are recorded, but there is
+  no tool-check, crafting, or performance subsystem that reads them yet; Crafter's
+  shop discount and Musician's rest-Inspiration are the live mechanics.
 - Magic Initiate / lineage free-casts — modelled as generic slots for a
   non-caster rather than a once/long-rest special (casters use existing slots).
 
