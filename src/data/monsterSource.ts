@@ -1,8 +1,13 @@
 /**
  * Local 5e SRD monster source. Reads bundled 2014-SRD stat blocks from public/srd/monsters/
  * (served same-origin). Ported from dungeon-roguelike/src/entities/srdMonsterSource.ts; the
- * `SrdStatBlock` type is widened toward the full stat block (multiattack, saves, legendary/lair
- * actions) rather than the lossy single-attack subset the old game flattened it to.
+ * `SrdStatBlock` type keeps the full stat block on disk rather than the lossy single-attack
+ * subset the old game flattened it to.
+ *
+ * NB: the combat engine (`game/combat/Monster.ts`) currently consumes only `actions`,
+ * `proficiencies`, the ability scores, `condition_immunities`, and the three `damage_*`
+ * lists. `special_abilities`, `legendary_actions`, `reactions`, `senses`, `languages`, and
+ * `SrdAction.usage`/`.dc` are parsed and preserved but not yet wired to any mechanic.
  *
  * @module data/monsterSource
  */
@@ -143,9 +148,4 @@ export async function entriesForCRRange(
   maxCR: number,
 ): Promise<MonsterIndexEntry[]> {
   return (await loadMonsterIndex()).filter((e) => e.cr >= minCR && e.cr <= maxCR);
-}
-
-/** True if the bundled index is available. */
-export async function monsterDataAvailable(): Promise<boolean> {
-  return (await loadMonsterIndex()).length > 0;
 }

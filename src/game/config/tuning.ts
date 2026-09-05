@@ -125,6 +125,15 @@ export const TUNING = {
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
 
+  /** §12.1 conditional-spawn gates (`game/dungeon/spawnConditions.ts`). A room whose payoff
+   * assumes spare resources only keeps its identity when the party can afford it. */
+  SPAWN_GATES: {
+    /** Gold the party must hold for the "you can afford to spend" rooms (Stash, Cartographer). */
+    GOLD: 300,
+    /** Party average current-HP fraction for the "you can afford to bleed" rooms (Blood Altar). */
+    HP_FRACTION: 0.8,
+  },
+
   /** A combatant at or below this HP fraction is "bloodied" — the auto-AI plays defensively. */
   BLOODIED_FRACTION: 0.4,
 

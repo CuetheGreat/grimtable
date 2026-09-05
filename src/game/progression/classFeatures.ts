@@ -35,8 +35,6 @@ export interface FeatureState {
   divineSmite: boolean;
   /** Bard Bardic Inspiration die (e.g. "d6"). */
   bardicDie?: string;
-  /** Sorcerer: metamagic options known (names). */
-  metamagic: string[];
 }
 
 const DEFAULTS: FeatureState = {
@@ -46,7 +44,6 @@ const DEFAULTS: FeatureState = {
   rageDamage: 0,
   stunningStrike: false,
   divineSmite: false,
-  metamagic: [],
 };
 
 /** Extra Attack progression by class. */
@@ -73,7 +70,7 @@ function championCritRange(level: number): number {
 
 /**
  * Rebuilds `character.featureState` for its current class/subclass/level. Preserves an already-
- * chosen `fightingStyle` and any known `metamagic` picks across re-applies.
+ * chosen `fightingStyle` across re-applies.
  */
 export function applyClassFeatures(character: Character): void {
   const cls = character.characterClass ?? '';
@@ -84,7 +81,6 @@ export function applyClassFeatures(character: Character): void {
   const fs: FeatureState = {
     ...DEFAULTS,
     fightingStyle: prev.fightingStyle,
-    metamagic: prev.metamagic ?? [],
   };
 
   fs.extraAttacks = extraAttacksFor(cls, level);
@@ -109,18 +105,19 @@ export function applyClassFeatures(character: Character): void {
   if (cls === 'Bard') {
     fs.bardicDie = level >= 15 ? 'd12' : level >= 10 ? 'd10' : level >= 5 ? 'd8' : 'd6';
   }
-  // Metamagic (Sorcerer, from level 3) has no consumer anywhere in the engine yet -- see
-  // classFeatureCoverage.md. `fs.metamagic` stays empty rather than silently granting picks
-  // the player never made; once a real picker exists, seed it from the player's choice here
-  // the same way `fightingStyle` is seeded from PartyMemberChoice.
+  // Sorcerer Metamagic has no consumer in the engine (see classFeatureCoverage.md), so it is
+  // not tracked at all -- once a per-cast picker exists it can be seeded here the same way
+  // `fightingStyle` is seeded from PartyMemberChoice.
 
   // Subclass hooks.
   if (sub === 'Champion') {
     fs.critRange = championCritRange(level);
   }
 
-  // A default Fighting Style for the martial classes if none was chosen.
-  if (!fs.fightingStyle && ['Fighter', 'Paladin', 'Ranger'].includes(cls) && level >= 1) {
+  // A default Fighting Style for the martial classes if none was chosen. SRD 2024: Fighter
+  // gets it at level 1, Paladin and Ranger at level 2.
+  const fsMinLevel = cls === 'Fighter' ? 1 : 2;
+  if (!fs.fightingStyle && ['Fighter', 'Paladin', 'Ranger'].includes(cls) && level >= fsMinLevel) {
     fs.fightingStyle = cls === 'Ranger' ? 'archery' : 'defense';
   }
 

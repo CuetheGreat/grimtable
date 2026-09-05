@@ -114,14 +114,6 @@ export function saveMeta(state: MetaState): void {
   }
 }
 
-export function resetMeta(): void {
-  try {
-    store?.removeItem(META_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
 export function boonRank(state: MetaState, id: string): number {
   return state.boons[id] ?? 0;
 }

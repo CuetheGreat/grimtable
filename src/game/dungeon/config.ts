@@ -36,6 +36,11 @@ export const SLICE_DUNGEON: DungeonConfig = {
 
 /** Weighted room-type distribution for a floor at `progress` (floor / totalFloors, 0..1). */
 export function roomTypeWeights(progress: number): Array<[RoomKind, number]> {
+  // Act-gated room kinds (by design, mirroring how tuning was fitted against the sim):
+  //   forge  — act 2+ (Emberstone economy hasn't ramped in act 1)
+  //   shrine — act 3 only. Adding it earlier dilutes `rest` (full heal + resource recovery)
+  //            with a weaker partial heal and measurably drops the naive-sim win rate; the
+  //            late-game curse-lift / Favor top-up is where it earns its slot.
   if (progress < 0.3) {
     return [
       ['combat', 68],

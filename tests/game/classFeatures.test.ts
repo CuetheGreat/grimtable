@@ -80,11 +80,6 @@ describe('applyClassFeatures', () => {
     expect(featureState(bare('Paladin', 1)).divineSmite).toBe(true);
   });
 
-  test('Sorcerer metamagic stays empty -- no hardcoded default picks', () => {
-    expect(featureState(bare('Sorcerer', 3)).metamagic).toEqual([]);
-    expect(featureState(bare('Sorcerer', 10)).metamagic).toEqual([]);
-  });
-
   test('a default Fighting Style is set and adds a Defense +1 AC trait', () => {
     const f = bare('Fighter', 1);
     expect(featureState(f).fightingStyle).toBe('defense');

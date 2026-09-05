@@ -3,7 +3,7 @@ title: "feat: Wire the in-proportion P2 class-feature gaps"
 date: 2026-09-04
 type: feat
 depth: standard
-status: draft
+status: done
 ---
 
 # feat: Wire the in-proportion P2 class-feature gaps

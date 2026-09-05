@@ -8,6 +8,7 @@
  */
 
 import type { Party } from '../party/Party';
+import { TUNING } from '../config/tuning';
 import type { RoomKind } from './types';
 
 /** Kinds whose appearance is gated on party state. Every other kind is always allowed. */
@@ -19,10 +20,8 @@ const CONDITIONAL: ReadonlySet<RoomKind> = new Set([
   'mercCamp',
 ]);
 
-/** Gold the party must hold for the "you can afford to spend" rooms to appear. */
-const GOLD_GATE = 300;
-/** Party average current-HP fraction for the "you can afford to bleed" rooms to appear. */
-const HP_GATE = 0.8;
+const GOLD_GATE = TUNING.SPAWN_GATES.GOLD;
+const HP_GATE = TUNING.SPAWN_GATES.HP_FRACTION;
 
 export function isConditionalSpecial(kind: RoomKind): boolean {
   return CONDITIONAL.has(kind);

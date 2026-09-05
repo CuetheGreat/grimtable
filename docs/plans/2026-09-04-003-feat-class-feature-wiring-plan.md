@@ -3,7 +3,7 @@ title: "feat: Wire up dead class-feature flags (Monk, Paladin, Bard)"
 date: 2026-09-04
 type: feat
 depth: standard
-status: draft
+status: done
 ---
 
 # feat: Wire up dead class-feature flags (Monk, Paladin, Bard)

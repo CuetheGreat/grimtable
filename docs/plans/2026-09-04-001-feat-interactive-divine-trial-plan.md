@@ -3,7 +3,7 @@ title: "feat: Interactive Divine Trial"
 date: 2026-09-04
 type: feat
 depth: standard
-status: draft
+status: done
 deepened: 2026-09-04
 ---
 
