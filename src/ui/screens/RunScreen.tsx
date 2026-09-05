@@ -685,7 +685,7 @@ function CombatView() {
     (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
   );
   const bf = combat.battlefield;
-  const CELL = 70;
+  const CELL = 35;
   const wallSet = new Set(bf.walls);
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
@@ -1152,8 +1152,8 @@ function Token({
   const lastShake = [...fx].reverse().find((f) => f.shake > 0);
   const classes = [active && 'gt-turnmark', previewed && 'gt-targetmark'].filter(Boolean).join(' ');
 
-  // Circle scales with the creature's grid footprint: Medium ~35, Large ~72, Huge ~110, Gargantuan ~148.
-  const DIAM = 35 + Math.max(0, (c.size ?? 1) - 1) * 37;
+  // Circle scales with the creature's grid footprint: Medium ~18, Large ~36, Huge ~54, Gargantuan ~72.
+  const DIAM = 18 + Math.max(0, (c.size ?? 1) - 1) * 18;
   const ring = active
     ? 'var(--brass-lit)'
     : previewed || selectable
@@ -1236,9 +1236,9 @@ function Token({
       <span
         style={{
           position: 'absolute',
-          bottom: -5,
+          bottom: -3,
           width: DIAM,
-          height: 3,
+          height: 2,
           background: 'var(--pitch)',
           border: '1px solid var(--line)',
         }}
