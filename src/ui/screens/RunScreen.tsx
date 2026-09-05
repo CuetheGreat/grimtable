@@ -2517,7 +2517,9 @@ function formatEvent(e: CombatEvent): string {
     case 'condition':
       return `${e.who}: ${e.condition}${e.applied ? '' : ` (${e.note ?? 'no effect'})`}`;
     case 'move':
-      return `${e.actor} moves ${e.from} → ${e.to}.`;
+      return `${e.actor} moves to (${e.to.x}, ${e.to.y})${
+        e.provokedFrom?.length ? ` — provokes ${e.provokedFrom.join(', ')}` : ''
+      }.`;
     case 'end':
       return `— ${e.outcome} (${e.xpEarned} XP) —`;
     default:
