@@ -14,6 +14,9 @@ import type { CombatLog } from './events';
 import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
 import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
+import { spellAttackAdvDis } from './resolveAttack';
+import { reaches } from './bands';
+import type { Band } from './bands';
 
 export interface CastOptions {
   /** Slot level to cast at. Ignored for a cantrip. */
@@ -130,7 +133,30 @@ export function resolveSpell(
     switch (effect.kind) {
       case 'attack-damage': {
         const ac = targetAC(tRef);
-        let roll = rollD20({ modifier: spellAttackBonus(caster) });
+        // Past the spell's stated range is an automatic miss. CombatSession already filters
+        // these out of the cast menu; this guards the auto-resolver and any direct caller.
+        const casterBand = enc.bandOf(casterId) as Band;
+        const targetBand = enc.bandOf(targetId) as Band;
+        if (effect.range > 5 && !reaches(casterBand, targetBand, effect.range)) {
+          log.push({
+            kind: 'attack',
+            attacker: caster.name,
+            target: targetId,
+            weapon: effect.name,
+            natural: 0,
+            total: 0,
+            targetAC: ac,
+            outcome: 'miss',
+            damage: 0,
+            damageType: effect.damageTypes[0] ?? 'force',
+            mode: 'normal',
+          });
+          break;
+        }
+        // Spell attack rolls honour the target's / caster's conditions and casting in melee,
+        // exactly as weapon attacks do (previously this roll was always flat).
+        const advDis = spellAttackAdvDis(enc, casterId, targetId);
+        let roll = rollD20({ modifier: spellAttackBonus(caster), ...advDis });
         roll = caster.applyLuck(roll, {
           failed: !(roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac)),
         });

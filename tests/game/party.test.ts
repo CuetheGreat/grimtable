@@ -264,7 +264,7 @@ describe('Party', () => {
   test('isWiped only when every member is down; isDead needs all dead', async () => {
     const party = await makeParty();
     expect(party.isWiped()).toBe(false);
-    for (const m of party.members) m.takeDamage(m.maxHP + 50);
+    for (const m of party.members) m.takeDamage(m.maxHP); // to exactly 0 — downed, not instakilled
     expect(party.isWiped()).toBe(true);
     expect(party.isDead()).toBe(false); // unconscious, not dead
     for (const m of party.members) m.deathSaveFailures = 3;

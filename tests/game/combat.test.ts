@@ -10,7 +10,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { BandEncounter } from '../../src/game/combat/BandEncounter';
 import { CombatLog } from '../../src/game/combat/events';
-import { resolvePcAttack, smiteDiceCount } from '../../src/game/combat/resolveAttack';
+import { resolvePcAttack, resolveMonsterAttack, smiteDiceCount } from '../../src/game/combat/resolveAttack';
 import { runAutoEncounter, resolveDeathSaveTurn } from '../../src/game/combat/turnLoop';
 import { Party } from '../../src/game/party/Party';
 import { Character } from '../../src/engine/character';
@@ -111,6 +111,23 @@ describe('Monster', () => {
     expect(bear.multiattackCount()).toBe(2);
     const [gob] = await goblins(1);
     expect(gob.multiattackCount()).toBe(1);
+  });
+
+  test('damageMultiplier honours resistance / immunity / vulnerability (regression: monster damage typing)', async () => {
+    const skeleton = new Monster((await loadStatBlock('skeleton')) as SrdStatBlock);
+    expect(skeleton.damageMultiplier('poison')).toBe(0); // immune
+    expect(skeleton.damageMultiplier('bludgeoning')).toBe(2); // vulnerable
+    expect(skeleton.damageMultiplier('slashing')).toBe(1); // normal
+    expect(skeleton.damageMultiplier(undefined)).toBe(1);
+
+    const wyrmling = new Monster((await loadStatBlock('gold-dragon-wyrmling')) as SrdStatBlock);
+    expect(wyrmling.damageMultiplier('fire')).toBe(0);
+
+    // Conditional "b/p/s from nonmagical weapons" clauses are ignored (no magic-weapon model);
+    // only the unconditional entries (fire / poison immunity) count.
+    const elem = new Monster((await loadStatBlock('fire-elemental')) as SrdStatBlock);
+    expect(elem.damageMultiplier('piercing')).toBe(1);
+    expect(elem.damageMultiplier('fire')).toBe(0);
   });
 
   test('savingThrow: nat 20 always succeeds, nat 1 always fails', async () => {
@@ -296,6 +313,35 @@ describe('resolveAttack', () => {
       true,
     );
   });
+
+  test('a ranged hit on a downed PC burns exactly one death-save failure (regression: A8)', async () => {
+    initializeRNG('ranged-coup');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Bram: 'melee', Sable: 'far', Wren: 'far', Piety: 'far' },
+      monsterBands: { [mons[0].name]: 'far' },
+    });
+    const log = new CombatLog();
+    const bram = party.member('Bram')!;
+    bram.takeDamage(bram.maxHP); // to exactly 0
+    expect(bram.isUnconscious()).toBe(true);
+    const bow = mons[0].attackProfiles().find((p) => p.ranged)!;
+
+    // First landed ranged hit should add 1 (not 2, and not 0 as before the fix).
+    let guard = 0;
+    let before = 0;
+    while (bram.deathSaveFailures === 0 && !bram.isDead() && guard++ < 80) {
+      before = bram.deathSaveFailures;
+      const ev = resolveMonsterAttack(enc, mons[0].name, 'Bram', bow, log);
+      if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) break;
+    }
+    expect(bram.deathSaveFailures - before).toBe(1);
+    expect(bram.hp).toBe(0); // still no HP damage dealt
+  });
 });
 
 describe('death saves', () => {
@@ -306,7 +352,8 @@ describe('death saves', () => {
     const enc = new BandEncounter({ party, monsters: await goblins(1) });
     const log = new CombatLog();
     const wren = party.member('Wren')!;
-    wren.takeDamage(wren.maxHP + 20);
+    // Drop to exactly 0 — a bigger overkill (>= maxHP) would now be instant death, no saves.
+    wren.takeDamage(wren.maxHP);
     expect(wren.isUnconscious()).toBe(true);
     expect(wren.hasCondition('Unconscious')).toBe(true);
 
@@ -367,6 +414,23 @@ describe('runAutoEncounter', () => {
     const result = runAutoEncounter(enc, log);
     expect(result.outcome).toBe('party-defeat');
     expect(enc.party.isWiped()).toBe(true);
+  });
+
+  test('resolves a fight with a combatant seeded at the distant band (regression: A9)', async () => {
+    initializeRNG('distant-band');
+    wireDiceToSeededRng();
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party: await makeParty(),
+      monsters: mons,
+      partyBands: { Bram: 'melee', Sable: 'melee', Wren: 'near', Piety: 'near' },
+      // Pre-fix, BAND_INDEX had no 'distant' key -> NaN in the move-distance sort.
+      monsterBands: { [mons[0].name]: 'distant', [mons[1].name]: 'far' },
+    });
+    const result = runAutoEncounter(enc, new CombatLog(), { maxRounds: 40 });
+    expect(['party-victory', 'party-defeat']).toContain(result.outcome);
+    expect(Number.isFinite(result.rounds)).toBe(true);
+    expect(result.rounds).toBeGreaterThan(0);
   });
 });
 
@@ -628,6 +692,34 @@ describe('Monk Stunning Strike', () => {
     expect(mons[0].hasCondition('Stunned')).toBe(false);
   });
 
+  test('a stunned-immune monster is never stunned, even on a failed save (regression: A3)', async () => {
+    initializeRNG('stun-immune');
+    wireDiceToSeededRng();
+    const p = new Party({ members: [monk(9, 5)] }); // high DC + plenty of Focus Points
+    const swarm = new Monster((await loadStatBlock('swarm-of-rats')) as SrdStatBlock, {
+      instanceLabel: 'Rats',
+    });
+    expect(swarm.conditionImmunities()).toContain('stunned');
+    const enc = new BandEncounter({
+      party: p,
+      monsters: [swarm],
+      partyBands: { Grip: 'melee' },
+      monsterBands: { Rats: 'melee' },
+    });
+    const log = new CombatLog();
+    for (let i = 0; i < 5 && !swarm.isDown(); i++) resolvePcAttack(enc, 'Grip', 'Rats', log);
+    expect(swarm.hasCondition('Stunned')).toBe(false);
+    // At least one failed save should have tried to apply it and been refused as immune.
+    const failedStunSaves = log
+      .ofKind('save')
+      .filter((e) => e.effect === 'Stunning Strike' && e.success === false);
+    if (failedStunSaves.length > 0) {
+      expect(
+        log.ofKind('condition').some((e) => e.condition === 'Stunned' && e.applied === false),
+      ).toBe(true);
+    }
+  });
+
   test('a non-Monk hit never attempts Stunning Strike (regression guard)', async () => {
     initializeRNG('stun-17');
     wireDiceToSeededRng();
@@ -671,5 +763,95 @@ describe('Monk Stunning Strike', () => {
     // turnLoop.ts calls resolvePcAttack with no CombatSession — Focus Points only move if the
     // Stunning Strike rider lives inside resolvePcAttack itself, not a CombatSession-only rider.
     expect(p.members[0].getResource('Focus Points')!.current).toBeLessThan(3);
+  });
+});
+
+describe('concentration on weapon damage (regression: A6)', () => {
+  test('a concentrating PC hit by a monster weapon rolls a CON save and can drop the spell', async () => {
+    initializeRNG('conc-weapon');
+    wireDiceToSeededRng();
+    const bearBlock = (await loadStatBlock('brown-bear')) as SrdStatBlock;
+    const b = new Monster(bearBlock, { instanceLabel: 'Bruin' });
+    const enc = new BandEncounter({
+      party: new Party({
+        members: [
+          {
+            name: 'Mage',
+            abilityScores: { str: 8, dex: 10, con: 4, int: 16, wis: 10, cha: 10 }, // CON -3
+            maxHP: 400, // survive many hits so we can observe the check
+            ac: 10,
+            level: 5,
+            characterClass: 'Wizard',
+          },
+        ],
+      }),
+      monsters: [b],
+      partyBands: { Mage: 'melee' },
+      monsterBands: { Bruin: 'melee' },
+    });
+    const caster = enc.party.member('Mage')!; // the encounter's own instance, not a stale copy
+    caster.startConcentration('bless');
+    expect(caster.isConcentrating()).toBe(true);
+
+    const log = new CombatLog();
+    const bite = b.attackProfiles()[0];
+    let guard = 0;
+    while (caster.isConcentrating() && caster.hp > 0 && guard++ < 40) {
+      resolveMonsterAttack(enc, 'Bruin', 'Mage', bite, log);
+    }
+    expect(caster.isConcentrating()).toBe(false);
+    expect(log.ofKind('concentration').some((e) => e.spell === 'bless' && e.broken)).toBe(true);
+  });
+});
+
+describe('condition lifecycle in the auto-resolver', () => {
+  async function bear(label = 'Bruin'): Promise<Monster> {
+    return new Monster((await loadStatBlock('brown-bear')) as SrdStatBlock, { instanceLabel: label });
+  }
+
+  test('a 1-round stun on a monster is spent, not permanent (regression: A2)', async () => {
+    initializeRNG('stun-ticks');
+    wireDiceToSeededRng();
+    const b = await bear();
+    b.addCondition('Stunned', { roundsRemaining: 1 });
+    const enc = new BandEncounter({
+      party: await makeParty(),
+      monsters: [b],
+      monsterBands: { [b.name]: 'melee' },
+    });
+    const log = new CombatLog();
+    runAutoEncounter(enc, log, { maxRounds: 8 });
+    // The stun counted down at the start of the bear's own turn instead of blocking the tick.
+    expect(b.hasCondition('Stunned')).toBe(false);
+    // ...and once it wore off the bear actually took a swing (pre-fix it never got a turn).
+    if (!b.isDown()) {
+      expect(log.ofKind('attack').some((e) => e.attacker === b.name)).toBe(true);
+    }
+  });
+
+  test('an Unconscious monster takes no turn while it lasts (regression: A4)', async () => {
+    initializeRNG('sleep-holds');
+    wireDiceToSeededRng();
+    const b = await bear();
+    b.addCondition('Unconscious'); // indefinite, as a Sleep-style effect would leave it
+    const enc = new BandEncounter({
+      party: await makeParty(),
+      monsters: [b],
+      monsterBands: { [b.name]: 'melee' },
+    });
+    const log = new CombatLog();
+    runAutoEncounter(enc, log, { maxRounds: 4 });
+    expect(log.ofKind('attack').some((e) => e.attacker === b.name)).toBe(false);
+  });
+
+  test("a timed condition on a PC ticks down over that PC's turns (regression: A1)", async () => {
+    initializeRNG('pc-poison-ticks');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    party.member('Bram')!.addCondition('Poisoned', { roundsRemaining: 2 });
+    const enc = new BandEncounter({ party, monsters: await goblins(3) });
+    runAutoEncounter(enc, new CombatLog(), { maxRounds: 10 });
+    // Character.tickConditions() is now called at each PC turn start; pre-fix it had no caller.
+    expect(party.member('Bram')!.hasCondition('Poisoned')).toBe(false);
   });
 });

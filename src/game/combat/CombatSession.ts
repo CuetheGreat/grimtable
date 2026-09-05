@@ -749,8 +749,13 @@ export class CombatSession {
     // owes this turn's death save — `advanceThroughNonPlayers` below starts from the *next*
     // slot, so it would otherwise skip them until next round.
     const leaving = this.enc.slot(this.turn.actorId)?.ref;
-    if (leaving instanceof Character && leaving.isUnconscious()) {
-      resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+    if (leaving instanceof Character) {
+      if (leaving.isUnconscious()) {
+        resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+      }
+      // Tick timed conditions at the end of the actor's turn: Rage duration, a stun that
+      // began before this turn ("until the end of your next turn"), rounds-based temp HP.
+      leaving.tickConditions();
     }
     this.advanceOne();
     this.advanceThroughNonPlayers();
@@ -835,8 +840,12 @@ export class CombatSession {
   }
 
   private runMonsterTurn(mon: Monster, monId: string): void {
-    if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) return;
+    if (mon.isDown()) return;
+    // Capture incapacitation *before* the tick so a 1-round stun still costs this whole turn,
+    // then still count it down (the pre-fix code returned before ticking → permanent stun).
+    const wasIncapacitated = mon.isIncapacitated();
     mon.tickConditions();
+    if (wasIncapacitated) return;
     const profiles = mon.attackProfiles();
     if (profiles.length === 0) return;
 

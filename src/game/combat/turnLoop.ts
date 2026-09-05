@@ -9,6 +9,7 @@
 
 import { Character } from '../../engine/character';
 import type { BandEncounter } from './BandEncounter';
+import { BANDS, type Band } from './bands';
 import { Monster } from './Monster';
 import type { CombatLog } from './events';
 import { resolveMonsterAttack, resolvePcAttack } from './resolveAttack';
@@ -56,7 +57,7 @@ export function resolveDeathSaveTurn(
 
 interface Slotish {
   id: string;
-  band: 'melee' | 'near' | 'far';
+  band: Band;
   ref: Character | Monster;
 }
 
@@ -64,7 +65,9 @@ function hpOf(ref: Character | Monster): number {
   return ref.hp;
 }
 
-const BAND_INDEX: Record<string, number> = { melee: 0, near: 1, far: 2 };
+/** Distance index of a band from the fight centre. Covers all four zones (`distant` was
+ *  previously missing here, which produced `NaN` in the movement-distance sort). */
+const bandIndex = (b: Band): number => BANDS.indexOf(b);
 
 /** Pick the lowest-HP enemy of `actorId` that is currently reachable (same band for melee). */
 function pickTarget(enc: BandEncounter, actorId: string, ranged: boolean): Slotish | undefined {
@@ -197,11 +200,16 @@ export function runAutoEncounter(
     if (slot.ref instanceof Character) {
       const pc = slot.ref;
       if (pc.isDead()) continue;
+      // Tick timed conditions once at the start of the actor's turn (Rage duration, a stun
+      // inflicted last round, temp-HP with a rounds expiry). Capture incapacitation *before*
+      // the tick so a 1-round stun still costs exactly this turn.
+      const wasIncapacitated = pc.isIncapacitated();
+      pc.tickConditions();
       if (pc.isUnconscious()) {
         resolveDeathSaveTurn(enc, slot.id, log, stabilized);
         continue;
       }
-      if (pc.isIncapacitated()) continue;
+      if (wasIncapacitated) continue;
 
       // Casters use their kit first (heal, AoE, nuke, cantrip).
       if (book && (pc.cantripsKnown.length > 0 || pc.spellsPrepared.length > 0)) {
@@ -228,8 +236,11 @@ export function runAutoEncounter(
     // Monster turn.
     const mon = slot.ref;
     if (mon.isDown()) continue;
-    if (mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+    // Capture incapacitation *before* the tick so a 1-round stun still costs this whole turn,
+    // then still count it down (the pre-fix code returned before ticking -> permanent stun).
+    const monIncapacitated = mon.isIncapacitated();
     mon.tickConditions();
+    if (monIncapacitated) continue;
     const profiles = mon.attackProfiles();
     if (profiles.length === 0) continue;
 
@@ -247,8 +258,12 @@ export function runAutoEncounter(
     if (reachable.length === 0) {
       const nearest = enemies
         .slice()
-        .sort((a, b) => Math.abs(BAND_INDEX[a.band] - BAND_INDEX[monBand]) - Math.abs(BAND_INDEX[b.band] - BAND_INDEX[monBand]))[0];
-      const dir = BAND_INDEX[monBand] > BAND_INDEX[nearest.band] ? 'in' : 'out';
+        .sort(
+          (a, b) =>
+            Math.abs(bandIndex(a.band) - bandIndex(monBand)) -
+            Math.abs(bandIndex(b.band) - bandIndex(monBand)),
+        )[0];
+      const dir = bandIndex(monBand) > bandIndex(nearest.band) ? 'in' : 'out';
       const mv = enc.move(slot.id, dir);
       log.push({ kind: 'move', actor: slot.id, from: mv.from, to: mv.to });
     }

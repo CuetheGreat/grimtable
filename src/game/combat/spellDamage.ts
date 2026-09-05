@@ -48,17 +48,15 @@ export function dealDamage(
     }
     const before = ref.hp;
     ref.takeDamage(dmg);
-    if (ref.isConcentrating() && dmg > 0) {
-      const dc = Math.max(10, Math.floor(dmg / 2));
-      const check = ref.rollAbilityCheck('con', dc, { isSavingThrow: true, proficient: hasConSaveProf(ref) });
-      if (!check.success) {
-        const spell = ref.concentratingOn!.spell;
-        ref.breakConcentration();
-        log.push({ kind: 'concentration', who: ref.name, spell, broken: true, dc });
-      }
+    concentrationCheckOnDamage(ref, dmg, log);
+    if (before > 0 && ref.hp === 0) {
+      log.push({ kind: 'downed', who: ref.name });
+      // Massive damage (overkill >= HP max) is instant death — no death saves to roll.
+      if (ref.isDead()) log.push({ kind: 'dead', who: ref.name });
     }
-    if (before > 0 && ref.hp === 0) log.push({ kind: 'downed', who: ref.name });
   } else {
+    // Monster damage resistance / immunity / vulnerability, symmetric with the PC branch above.
+    dmg = Math.floor(dmg * ref.damageMultiplier(damageType));
     ref.takeDamage(dmg);
     if (ref.isDown()) log.push({ kind: 'defeated', who: ref.name, xp: ref.xp });
   }
@@ -66,6 +64,25 @@ export function dealDamage(
 
 function hasConSaveProf(c: Character): boolean {
   return (c.savingThrowProficiencies ?? []).includes('con');
+}
+
+/**
+ * A concentrating Character makes a CON save (DC = max(10, floor(damage/2))) whenever they take
+ * damage; a failure drops the spell. Shared by spell damage (`dealDamage`) and weapon damage
+ * (`resolveAttack.ts`) — before, only the spell path ran this, so a weapon hit never broke it.
+ */
+export function concentrationCheckOnDamage(ref: Character, dmg: number, log: CombatLog): void {
+  if (!ref.isConcentrating() || dmg <= 0) return;
+  const dc = Math.max(10, Math.floor(dmg / 2));
+  const check = ref.rollAbilityCheck('con', dc, {
+    isSavingThrow: true,
+    proficient: hasConSaveProf(ref),
+  });
+  if (!check.success) {
+    const spell = ref.concentratingOn!.spell;
+    ref.breakConcentration();
+    log.push({ kind: 'concentration', who: ref.name, spell, broken: true, dc });
+  }
 }
 
 /** Heals a target (Character only in practice) and logs nothing structured beyond the caller's event. */

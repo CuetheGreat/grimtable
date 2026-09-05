@@ -389,6 +389,65 @@ describe('resolveSpell in combat', () => {
     expect(party.member('Wren')!.spellSlots[3]).toBe(1);
   });
 
+  test('a fire-immune monster takes zero from Fireball, even on a failed save (regression: monster damage typing)', async () => {
+    initializeRNG('fire-immune-spell');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const wyrmling = new Monster((await loadStatBlock('gold-dragon-wyrmling')) as SrdStatBlock, {
+      instanceLabel: 'Wyrmling',
+    });
+    const enc = new BandEncounter({
+      party,
+      monsters: [wyrmling],
+      monsterBands: { Wyrmling: 'near' },
+      partyBands: { Wren: 'far' },
+    });
+    party.member('Wren')!.spellSlotsMax = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
+    party.member('Wren')!.spellSlots = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('fireball'),
+      { slotLevel: 3, targetIds: ['Wyrmling'] },
+      new CombatLog(),
+    );
+    expect(wyrmling.hp).toBe(wyrmling.maxHp);
+  });
+
+  test('a spell attack rolls with advantage against a Restrained target (regression: A5)', async () => {
+    initializeRNG('spell-adv');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Wren: 'near' },
+      monsterBands: { [mons[0].name]: 'near' },
+    });
+    mons[0].addCondition('Restrained');
+    const log = new CombatLog();
+    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    expect(log.ofKind('attack').at(-1)!.mode).toBe('advantage');
+  });
+
+  test('a spell attack rolls with disadvantage when cast with an enemy in melee (regression: A5)', async () => {
+    initializeRNG('spell-disadv');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(2);
+    const enc = new BandEncounter({
+      party,
+      monsters: mons,
+      partyBands: { Wren: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee', [mons[1].name]: 'melee' },
+    });
+    const log = new CombatLog();
+    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    expect(log.ofKind('attack').at(-1)!.mode).toBe('disadvantage');
+  });
+
+
   test('Cure Wounds revives a downed ally', async () => {
     initializeRNG('cure');
     wireDiceToSeededRng();

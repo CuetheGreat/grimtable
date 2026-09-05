@@ -667,6 +667,41 @@ describe('Character', () => {
       assert.equal(c.hasCondition('Unconscious'), false);
     });
 
+    describe('massive damage (5e instant death)', () => {
+      test('overkill >= HP maximum is instant death, no death saves to roll', () => {
+        const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 20, ac: 15 });
+        c.takeDamage(40); // 20 to zero it, 20 overkill == maxHP
+        assert.equal(c.hp, 0);
+        assert.equal(c.isDead(), true);
+        assert.equal(c.deathSaveFailures, 3);
+      });
+
+      test('a full-HP hit for 3x max HP kills outright', () => {
+        const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 30, ac: 15 });
+        c.takeDamage(90);
+        assert.equal(c.isDead(), true);
+      });
+
+      test('overkill below HP maximum only downs (death saves still in play)', () => {
+        const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 20, ac: 15 });
+        c.takeDamage(30); // 10 overkill < 20 maxHP
+        assert.equal(c.hp, 0);
+        assert.equal(c.isDead(), false);
+        assert.equal(c.hasCondition('Unconscious'), true);
+        assert.equal(c.deathSaveFailures, 0);
+      });
+
+      test('tempHP absorbs first, so overkill is measured after the shield', () => {
+        const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 20, ac: 15 });
+        c.addTempHP(15);
+        // 40 raw: 15 soaked by tempHP, 25 to hp -> 5 overkill, which is < 20 maxHP.
+        c.takeDamage(40);
+        assert.equal(c.hp, 0);
+        assert.equal(c.isDead(), false); // without the shield this 40 would have been instant death
+        assert.equal(c.deathSaveFailures, 0);
+      });
+    });
+
     describe('Orc Relentless Endurance', () => {
       const orc = () =>
         new Character({

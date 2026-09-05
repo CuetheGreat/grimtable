@@ -164,6 +164,32 @@ export class Monster {
     return (this.block.condition_immunities ?? []).map((c) => c.index.toLowerCase());
   }
 
+  /**
+   * Damage multiplier for an incoming `type` (lowercase, e.g. "fire", "slashing"): 0 when
+   * immune, 2 when vulnerable, 0.5 when resistant, otherwise 1. Vulnerable + resistant cancel
+   * to 1 (mirrors `rollDamage`).
+   *
+   * Conditional physical clauses ("bludgeoning, piercing, and slashing from nonmagical
+   * weapons that aren't adamantine") are deliberately IGNORED — this game has no
+   * magical/adamantine-weapon concept on the attacker side, so honouring them would just
+   * punish the player for a modelling gap and (measurably) wrecks the balance-sim tuning.
+   * Only unconditional entries count.
+   */
+  damageMultiplier(type: string | undefined): number {
+    if (!type) return 1;
+    const t = type.toLowerCase();
+    const unconditional = (xs?: string[]): string[] =>
+      (xs ?? []).map((s) => s.toLowerCase()).filter((s) => !/nonmagical|magical|weapon/.test(s));
+    const listed = (xs?: string[]): boolean => unconditional(xs).some((s) => s.includes(t));
+    if (listed(this.block.damage_immunities)) return 0;
+    const vuln = listed(this.block.damage_vulnerabilities);
+    const res = listed(this.block.damage_resistances);
+    if (vuln && res) return 1;
+    if (vuln) return 2;
+    if (res) return 0.5;
+    return 1;
+  }
+
   takeDamage(amount: number): number {
     this.hp = Math.max(0, this.hp - Math.max(0, amount));
     return this.hp;
@@ -188,6 +214,17 @@ export class Monster {
 
   hasCondition(name: string): boolean {
     return this.conditions.some((c) => c.name === name);
+  }
+
+  /**
+   * True while a condition that removes the creature's action economy is active. Mirrors the
+   * `incapacitated` set in `character.ts` `CONDITION_EFFECTS` (Incapacitated itself plus the
+   * conditions that include it): Stunned, Paralyzed, Unconscious, Petrified.
+   */
+  isIncapacitated(): boolean {
+    return this.conditions.some((c) =>
+      ['Incapacitated', 'Stunned', 'Paralyzed', 'Unconscious', 'Petrified'].includes(c.name),
+    );
   }
 
   tickConditions(): void {

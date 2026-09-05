@@ -18,6 +18,7 @@ import { featureState } from '../progression/classFeatures';
 import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
 import { TUNING } from '../config/tuning';
 import { targetSave } from './resolveSpell';
+import { applyCondition, concentrationCheckOnDamage } from './spellDamage';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
 export function withMod(dice: string, mod: number): string {
@@ -81,6 +82,31 @@ function mergeAdvDis(...states: AdvState[]): { advantage: boolean; disadvantage:
   const advantage = states.some((s) => s.advantage);
   const disadvantage = states.some((s) => s.disadvantage);
   return { advantage, disadvantage };
+}
+
+/**
+ * Advantage / disadvantage on a spell attack roll (Fire Bolt, Guiding Bolt, …). Uses the same
+ * inputs a weapon attack does: the target's conditions (Prone/Blinded/Restrained/…), the
+ * caster's conditions (Poisoned/Blinded/…), and casting with a hostile creature in melee reach
+ * (RAW: a ranged attack roll — spell attacks included — is at disadvantage while an enemy is
+ * within 5 ft). Exported for `resolveSpell.ts`, which previously rolled these flat.
+ */
+export function spellAttackAdvDis(
+  enc: BandEncounter,
+  casterId: string,
+  targetId: string,
+): { advantage: boolean; disadvantage: boolean } {
+  const casterSlot = enc.slot(casterId);
+  const targetSlot = enc.slot(targetId);
+  if (!casterSlot || !targetSlot) return { advantage: false, disadvantage: false };
+  const withinMelee = inMeleeReach(casterSlot.band, targetSlot.band);
+  const casterInMelee =
+    casterSlot.band === 'melee' && enc.enemiesOf(casterId).some((e) => e.band === 'melee');
+  return mergeAdvDis(
+    selfAdvDis(casterSlot.ref.conditions),
+    targetAdvDis(targetSlot.ref.conditions, withinMelee),
+    casterInMelee ? { disadvantage: true } : {},
+  );
 }
 
 interface AttackShape {
@@ -193,10 +219,12 @@ function runAttack(
   else outcome = isCrit ? 'crit' : 'hit';
 
   if (hit) {
-    // A hit on a downed PC in melee is two death-save failures, not damage.
-    if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious() && withinMelee) {
+    // A hit on a downed PC spends death-save failures instead of dealing damage: two within
+    // melee reach (an automatic crit / coup de grace), one from range. Pre-fix a ranged hit
+    // on a 0-HP PC fell through to takeDamage and did nothing at all.
+    if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious()) {
       const c = targetSlot.ref;
-      c.deathSaveFailures = Math.min(c.deathSaveFailures + 2, 3);
+      c.deathSaveFailures = Math.min(c.deathSaveFailures + (withinMelee ? 2 : 1), 3);
       log.push({
         kind: 'death-save',
         who: c.name,
@@ -232,14 +260,9 @@ function runAttack(
         if (attackerSlot.ref.useResource("Giant's Might")) {
           if (shape.giantBoon === 'fire') damage += Math.max(0, rollDamage('1d10').total);
           else if (shape.giantBoon === 'frost') damage += Math.max(0, rollDamage('1d6').total);
-          else if (shape.giantBoon === 'hill' && targetSlot.ref instanceof Monster) {
-            targetSlot.ref.addCondition('Prone');
-            log.push({
-              kind: 'condition',
-              who: targetSlot.ref.name,
-              condition: 'Prone',
-              applied: true,
-            });
+          else if (shape.giantBoon === 'hill') {
+            // Route through applyCondition so a Prone-immune target (e.g. an ooze) is respected.
+            applyCondition(enc, targetId, 'Prone', log);
           }
         }
       }
@@ -260,11 +283,18 @@ function runAttack(
         }
         const before = targetSlot.ref.hp;
         targetSlot.ref.takeDamage(damage);
+        // Weapon damage triggers a concentration check just like spell damage does.
+        concentrationCheckOnDamage(targetSlot.ref, damage, log);
         if (before > 0 && targetSlot.ref.hp === 0) {
           log.push({ kind: 'downed', who: targetSlot.ref.name });
+          // Massive damage (overkill >= HP max) is instant death — no death saves to roll.
+          if (targetSlot.ref.isDead()) log.push({ kind: 'dead', who: targetSlot.ref.name });
         }
       } else {
         const mon = targetSlot.ref as Monster;
+        // Honour the monster's damage resistance / immunity / vulnerability (parsed from the
+        // stat block but, before this, never applied).
+        damage = Math.floor(damage * mon.damageMultiplier(shape.damageType));
         mon.takeDamage(damage);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
       }
@@ -303,7 +333,6 @@ function runAttack(
         const dc = 8 + attackerSlot.ref.proficiencyBonus + attackerSlot.ref.abilityModifier('wis');
         const save = targetSave(targetSlot.ref, 'con', dc);
         if (!save.success) {
-          targetSlot.ref.addCondition('Stunned', { roundsRemaining: 1 });
           log.push({
             kind: 'save',
             who: targetSlot.ref.name,
@@ -314,6 +343,9 @@ function runAttack(
             success: false,
             effect: 'Stunning Strike',
           });
+          // applyCondition honours a monster's condition immunities (Stunned-immune
+          // constructs/undead) and emits its own applied / immune `condition` event.
+          applyCondition(enc, targetId, 'Stunned', log, { roundsRemaining: 1 });
         } else {
           log.push({
             kind: 'save',

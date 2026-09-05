@@ -754,15 +754,22 @@ export class Character {
     const toHp = amount - absorbed;
     this.hp = Math.max(hpBefore - toHp, 0);
     if (this.hp === 0 && !this.isDead()) {
+      // Damage left over after hitting 0. 5e: if this is >= the HP maximum, it's instant death.
+      const overkill = toHp - hpBefore;
       // Orc Relentless Endurance: drop to 1 HP instead of 0, once per long rest, unless the
       // blow would kill outright (overkill >= HP maximum).
       if (
         !this.relentlessEnduranceUsed &&
-        toHp - hpBefore < this.maxHP &&
+        overkill < this.maxHP &&
         this.traits.some((t) => t.name === 'Relentless Endurance')
       ) {
         this.hp = 1;
         this.relentlessEnduranceUsed = true;
+      } else if (overkill >= this.maxHP) {
+        // Massive damage: no death saves, straight to dead. `isDead()` keys off three
+        // failures at 0 HP, so record them; keep Unconscious for a consistent downed state.
+        this.deathSaveFailures = 3;
+        this.addCondition('Unconscious');
       } else {
         this.addCondition('Unconscious');
       }

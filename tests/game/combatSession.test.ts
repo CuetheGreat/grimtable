@@ -415,8 +415,9 @@ describe('CombatSession — death save on the turn a PC drops', () => {
     const { session, p } = await newSession('down-own-turn');
     const who = session.turnState().actorId;
     const pc = p.member(who)!;
-    // Simulate an opportunity attack landing mid-turn: the acting PC drops to 0.
-    pc.takeDamage(999);
+    // Simulate an opportunity attack landing mid-turn: the acting PC drops to exactly 0
+    // (a 999 overkill would now be 5e instant death, with no save to roll).
+    pc.takeDamage(pc.maxHP);
     expect(pc.isUnconscious()).toBe(true);
 
     session.endTurn();
