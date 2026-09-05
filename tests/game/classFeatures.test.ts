@@ -11,7 +11,7 @@ import { resolveLevelUp } from '../../src/engine/characterBuilder';
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { CombatSession } from '../../src/game/combat/CombatSession';
 
 beforeAll(() => {
@@ -158,11 +158,16 @@ describe('features in combat', () => {
 
   test('a level-5 Fighter can take two weapon attacks on one turn', async () => {
     const { party, mons } = await fighterVsGoblins(5);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: {
+        'Goblin 1': { x: 11, y: 7 },
+        'Goblin 2': { x: 11, y: 8 },
+        'Goblin 3': { x: 9, y: 7 },
+        'Goblin 4': { x: 10, y: 8 },
+      },
     });
     const s = new CombatSession(enc, {});
     // It's Bram's turn (solo party).

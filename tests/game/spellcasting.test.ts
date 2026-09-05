@@ -17,7 +17,8 @@ import { hydrateSpellcasting } from '../../src/game/progression/hydrateSpellcast
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import type { Coord } from '../../src/game/combat/grid';
 import { CombatLog } from '../../src/game/combat/events';
 import { resolveSpell } from '../../src/game/combat/resolveSpell';
 
@@ -289,16 +290,32 @@ describe('resolveSpell in combat', () => {
     );
   }
 
+  // Grid squares standing in for the old band labels, measured toward the monster cluster.
+  const NEAR: Coord = { x: 9, y: 7 }; // ~15 ft from the cluster
+  const FAR: Coord = { x: 3, y: 7 }; //  ~45 ft — out of touch range, inside Fireball's 150 ft
+  const MELEE: Coord = { x: 11, y: 7 }; // adjacent to a monster at (12,7)
+  const CLUSTER: Coord = { x: 12, y: 7 };
+  const clustered = (mons: Monster[], c: Coord = CLUSTER): Record<string, Coord> => {
+    const spots: Coord[] = [
+      c,
+      { x: c.x, y: c.y + 1 },
+      { x: c.x + 1, y: c.y },
+      { x: c.x, y: c.y - 1 },
+      { x: c.x + 1, y: c.y + 1 },
+    ];
+    return Object.fromEntries(mons.map((m, i) => [m.name, spots[i] ?? { x: c.x + 2, y: c.y + i }]));
+  };
+
   test('a cantrip costs no slot; a leveled spell spends one', async () => {
     initializeRNG('cast-slot');
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Wren: 'near', Bram: 'near', Piety: 'near', Sable: 'near' },
-      monsterBands: { [mons[0].name]: 'near' },
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
     });
     const log = new CombatLog();
     const wren = party.member('Wren')!;
@@ -346,7 +363,12 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons, partyBands: { Wren: 'near' } });
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
+    });
     const log = new CombatLog();
     resolveSpell(
       enc,
@@ -366,11 +388,11 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(3);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'near' as const])),
-      partyBands: { Wren: 'far' },
+      monsterStart: clustered(mons),
+      partyStart: { Wren: FAR },
     });
     // Give Wren a real 3rd-level slot for the test.
     party.member('Wren')!.spellSlotsMax = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
@@ -380,7 +402,7 @@ describe('resolveSpell in combat', () => {
       enc,
       'Wren',
       await spell('fireball'),
-      { slotLevel: 3, targetIds: mons.map((m) => m.name) },
+      { slotLevel: 3, targetIds: [], origin: CLUSTER },
       log,
     );
     const saves = log.ofKind('save').filter((s) => s.ability === 'dex');
@@ -396,11 +418,11 @@ describe('resolveSpell in combat', () => {
     const wyrmling = new Monster((await loadStatBlock('gold-dragon-wyrmling')) as SrdStatBlock, {
       instanceLabel: 'Wyrmling',
     });
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: [wyrmling],
-      monsterBands: { Wyrmling: 'near' },
-      partyBands: { Wren: 'far' },
+      monsterStart: { Wyrmling: CLUSTER },
+      partyStart: { Wren: FAR },
     });
     party.member('Wren')!.spellSlotsMax = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
     party.member('Wren')!.spellSlots = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
@@ -408,7 +430,7 @@ describe('resolveSpell in combat', () => {
       enc,
       'Wren',
       await spell('fireball'),
-      { slotLevel: 3, targetIds: ['Wyrmling'] },
+      { slotLevel: 3, targetIds: [], origin: CLUSTER },
       new CombatLog(),
     );
     expect(wyrmling.hp).toBe(wyrmling.maxHp);
@@ -419,11 +441,11 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Wren: 'near' },
-      monsterBands: { [mons[0].name]: 'near' },
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
     });
     mons[0].addCondition('Restrained');
     const log = new CombatLog();
@@ -436,11 +458,11 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(2);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Wren: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee', [mons[1].name]: 'melee' },
+      partyStart: { Wren: MELEE },
+      monsterStart: { [mons[0].name]: { x: 12, y: 7 }, [mons[1].name]: { x: 11, y: 8 } },
     });
     const log = new CombatLog();
     resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
@@ -449,7 +471,7 @@ describe('resolveSpell in combat', () => {
 
   test('Life Domain — Disciple of Life adds 2 + spell level to a healing spell (subclass hook)', async () => {
     const party = await makeParty();
-    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const enc = new GridEncounter({ party, monsters: await goblins(1) });
     const cw = await spell('cure-wounds');
     const piety = party.member('Piety')!;
     piety.spellSlots = [0, 6, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -481,14 +503,14 @@ describe('resolveSpell in combat', () => {
     let sawSavedHit = false;
     for (let i = 0; i < 80 && !sawSavedHit; i++) {
       const mons = await goblins(1);
-      const enc = new BandEncounter({
+      const enc = new GridEncounter({
         party,
         monsters: mons,
-        partyBands: { Wren: 'near' },
-        monsterBands: { [mons[0].name]: 'near' },
+        partyStart: { Wren: NEAR },
+        monsterStart: clustered(mons),
       });
       const log = new CombatLog();
-      resolveSpell(enc, 'Wren', acid, { slotLevel: 0, targetIds: [mons[0].name] }, log);
+      resolveSpell(enc, 'Wren', acid, { slotLevel: 0, targetIds: [], origin: CLUSTER }, log);
       const save = log.ofKind('save').at(-1)!;
       if (save.success) {
         sawSavedHit = true;
@@ -502,7 +524,7 @@ describe('resolveSpell in combat', () => {
     initializeRNG('cure');
     wireDiceToSeededRng();
     const party = await makeParty();
-    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const enc = new GridEncounter({ party, monsters: await goblins(1) });
     const log = new CombatLog();
     const bram = party.member('Bram')!;
     bram.takeDamage(bram.maxHP + 5);
@@ -523,7 +545,7 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons, partyBands: { Piety: 'near' } });
+    const enc = new GridEncounter({ party, monsters: mons, partyStart: { Piety: NEAR }, monsterStart: clustered(mons) });
     const piety = party.member('Piety')!;
     piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
@@ -553,7 +575,7 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons });
+    const enc = new GridEncounter({ party, monsters: mons });
     const piety = party.member('Piety')!;
     piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];

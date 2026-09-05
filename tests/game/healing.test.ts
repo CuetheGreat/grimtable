@@ -13,7 +13,8 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import type { Coord } from '../../src/game/combat/grid';
 import { CombatSession } from '../../src/game/combat/CombatSession';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
 import { CombatLog } from '../../src/game/combat/events';
@@ -53,6 +54,21 @@ async function goblins(n: number) {
   return Array.from({ length: n }, (_, i) => new Monster(b, { instanceLabel: `Goblin ${i + 1}` }));
 }
 
+/** Translate the old band labels to grid squares, all measured from Piety's anchor:
+ *  melee = adjacent (≤5 ft), near ≈ 15 ft, far ≈ 40 ft, distant ≈ 65 ft. */
+const ANCHOR: Coord = { x: 6, y: 7 };
+const RING = { melee: 1, near: 3, far: 8, distant: 13 } as const;
+function bandsToPositions(
+  bands: Record<string, keyof typeof RING>,
+): Record<string, Coord> {
+  const out: Record<string, Coord> = {};
+  let i = 0;
+  for (const [name, band] of Object.entries(bands)) {
+    out[name] = { x: ANCHOR.x + RING[band], y: ANCHOR.y + ((i++ % 3) - 1) };
+  }
+  return out;
+}
+
 /** Make it Piety's turn in a fresh session; return everything needed to drive her heals. */
 async function pietyTurn(
   seed: string,
@@ -61,7 +77,11 @@ async function pietyTurn(
   initializeRNG(seed);
   wireDiceToSeededRng();
   const p = await party(seed);
-  const enc = new BandEncounter({ party: p, monsters: await goblins(1), partyBands: bands });
+  const enc = new GridEncounter({
+    party: p,
+    monsters: await goblins(1),
+    partyStart: bandsToPositions(bands),
+  });
   const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
   // Skip to Piety's turn.
   let guard = 0;
@@ -256,7 +276,7 @@ describe('non-spell healing alongside', () => {
     const bram = p.member('Bram')!;
     bram.maxHP = 300; // survive a round of goblin pokes so the round can tick
     bram.hp = 280;
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1), partyBands: { Bram: 'distant' } });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(1), partyStart: { Bram: { x: 3, y: 3 } } });
     const session = new CombatSession(enc, {
       spellbook: await loadSpellbook(p),
       aura: { regenPerRound: 4 },
@@ -277,7 +297,7 @@ describe('non-spell healing alongside', () => {
     const p = await party('second-wind');
     const bram = p.member('Bram')!;
     bram.hp = 4;
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1), partyBands: { Bram: 'melee' } });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(1), partyStart: { Bram: { x: 16, y: 7 } } });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     let guard = 0;
     while (session.turnState().actorId !== 'Bram' && !session.isOver() && guard++ < 40) {

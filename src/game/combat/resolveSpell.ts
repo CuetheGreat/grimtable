@@ -126,9 +126,14 @@ export function resolveSpell(
       .filter((s) => hit.has(`${s.pos.x},${s.pos.y}`))
       .map((s) => s.id);
   } else {
+    // Non-templated multi-target: an ally-facing cluster spell (Mass Healing Word, Bless) hits
+    // everyone the caller placed; everything else caps at the spell's upcast-aware target count.
+    const cluster = effect.aoe === 'cluster' || effect.aoe === 'band';
     const maxTargets = effect.isCantrip
       ? 1
-      : targetCountForCast(effect, slotLevel || effect.level);
+      : cluster
+        ? opts.targetIds.length
+        : targetCountForCast(effect, slotLevel || effect.level);
     targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
   }
 
