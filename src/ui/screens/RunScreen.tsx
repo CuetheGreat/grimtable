@@ -685,7 +685,7 @@ function CombatView() {
     (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
   );
   const bf = combat.battlefield;
-  const CELL = 26;
+  const CELL = 70;
   const wallSet = new Set(bf.walls);
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
@@ -733,7 +733,9 @@ function CombatView() {
           margin: '0 auto',
           width: 'max-content',
           maxWidth: '100%',
+          maxHeight: '62vh',
           overflow: 'auto',
+          border: '1px solid var(--line)',
         }}
       >
         {Array.from({ length: bf.width * bf.height }, (_, i) => {
@@ -1112,6 +1114,13 @@ function Token({
   const lastShake = [...fx].reverse().find((f) => f.shake > 0);
   const classes = [active && 'gt-turnmark', previewed && 'gt-targetmark'].filter(Boolean).join(' ');
 
+  const DIAM = 35;
+  const ring = active
+    ? 'var(--brass-lit)'
+    : previewed || selectable
+      ? 'var(--oxblood-lit)'
+      : 'var(--line-lit)';
+
   return (
     <span
       className={classes || undefined}
@@ -1128,16 +1137,16 @@ function Token({
             }
           : undefined
       }
+      title={`${c.id} — ${c.hp}/${c.maxHp} HP`}
       style={{
-        ...S.token,
-        borderColor: active ? 'var(--brass-lit)' : previewed ? 'var(--oxblood-lit)' : 'var(--line)',
-        opacity: c.down ? 0.32 : active ? 1 : 0.82,
-        background: isParty ? 'var(--slab)' : 'var(--pitch)',
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: c.down ? 0.32 : active ? 1 : 0.85,
         cursor: selectable ? 'pointer' : undefined,
       }}
     >
-      {active && <span className="gt-lozenge" style={S.tokenPip} />}
-
       {intent && intent.attacks > 0 && !c.down && (
         <Tip
           placement="top"
@@ -1151,51 +1160,65 @@ function Token({
         </Tip>
       )}
 
-      <span style={S.fxAnchor}>
-        <span className="gt-fxlayer">
-          {fx.map((f) => (
-            <span key={f.key} className={`gt-fx gt-fx--${f.variant}`}>
-              {f.text}
-            </span>
-          ))}
-        </span>
-
-        <span
-          className="gt-shakebox"
-          key={lastShake?.key ?? 0}
-          data-mag={lastShake ? String(lastShake.shake) : undefined}
-        >
-          {isParty ? (
-            <span style={S.tokenSigil}>
-              <Sigil cls={c.art ?? ''} size={34} />
-            </span>
-          ) : (
-            <Portrait
-              src={c.img}
-              size={44}
-              wound
-              className="gt-portrait--torn"
-              style={active ? { transform: 'scale(1.18)' } : undefined}
-            >
-              <span style={S.portraitInitial}>{c.id[0]?.toUpperCase()}</span>
-            </Portrait>
-          )}
-          <span style={S.tokenName}>{c.id.split(' ')[0]}</span>
-          <span style={S.tokenBar}>
-            <span style={{ ...S.tokenBarGhost, width: `${hpPct}%` }} />
-            <span
-              style={{
-                ...S.tokenBarFill,
-                width: `${hpPct}%`,
-                background: isParty
-                  ? 'var(--health-fill)'
-                  : 'linear-gradient(90deg,#5b4d34,#8f2b21)',
-              }}
-            />
+      <span className="gt-fxlayer" style={{ position: 'absolute', inset: 0 }}>
+        {fx.map((f) => (
+          <span key={f.key} className={`gt-fx gt-fx--${f.variant}`}>
+            {f.text}
           </span>
+        ))}
+      </span>
+
+      <span
+        className="gt-shakebox"
+        key={lastShake?.key ?? 0}
+        data-mag={lastShake ? String(lastShake.shake) : undefined}
+        style={{
+          width: DIAM,
+          height: DIAM,
+          borderRadius: '50%',
+          overflow: 'hidden',
+          display: 'grid',
+          placeItems: 'center',
+          border: `2px solid ${ring}`,
+          background: isParty ? 'var(--slab)' : 'var(--pitch)',
+          boxShadow: active ? '0 0 0 2px var(--brass-lit)' : undefined,
+        }}
+      >
+        {isParty ? (
+          <Sigil cls={c.art ?? ''} size={22} />
+        ) : (
+          <Portrait src={c.img} size={DIAM} wound className="gt-portrait--torn">
+            <span style={S.portraitInitial}>{c.id[0]?.toUpperCase()}</span>
+          </Portrait>
+        )}
+      </span>
+
+      {/* HP pip under the circle */}
+      <span
+        style={{
+          position: 'absolute',
+          bottom: -5,
+          width: DIAM,
+          height: 3,
+          background: 'var(--pitch)',
+          border: '1px solid var(--line)',
+        }}
+      >
+        <span
+          style={{
+            display: 'block',
+            height: '100%',
+            width: `${hpPct}%`,
+            background: isParty ? 'var(--health-fill)' : 'linear-gradient(90deg,#5b4d34,#8f2b21)',
+          }}
+        />
+      </span>
+
+      {(c.conditions?.length ?? 0) > 0 && (
+        <span style={{ position: 'absolute', top: -6, right: -6 }}>
           <ConditionBadges names={c.conditions ?? []} hideDown />
         </span>
-      </span>
+      )}
     </span>
   );
 }
