@@ -71,7 +71,7 @@ describe('applyOriginFeat', () => {
   test('Guard grants the Alert feat', async () => {
     const alert = await buildOne({ background: 'Guard' });
     expect(alert.feats).toContain('Alert');
-    // The +PB-to-initiative wiring lives in BandEncounter's combatant construction, keyed on
+    // The +PB-to-initiative wiring lives in GridEncounter's combatant construction, keyed on
     // `feats.includes('Alert')`.
   });
 
