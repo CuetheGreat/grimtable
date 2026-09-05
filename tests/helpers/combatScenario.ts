@@ -16,11 +16,38 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { initializeRNG, wireDiceToSeededRng } from '../../src/game/rng/seed';
 import { Monster } from '../../src/game/combat/Monster';
 import { Party } from '../../src/game/party/Party';
+import { Character } from '../../src/engine/character';
 import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { CombatSession, type CombatOptions } from '../../src/game/combat/CombatSession';
 import { blankBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
+import { applyClassFeatures } from '../../src/game/progression/classFeatures';
+import { hydrateSpellcasting } from '../../src/game/progression/hydrateSpellcasting';
 import type { Coord } from '../../src/game/combat/grid';
+
+const HIT_DIE: Record<string, number> = {
+  Barbarian: 12,
+  Fighter: 10,
+  Paladin: 10,
+  Ranger: 10,
+  Bard: 8,
+  Cleric: 8,
+  Druid: 8,
+  Monk: 8,
+  Rogue: 8,
+  Warlock: 8,
+  Sorcerer: 6,
+  Wizard: 6,
+};
+
+/** Bring a party to `level`: HP / PB via `levelUp`, then re-hydrate slots + class features. */
+export async function levelParty(party: Party, level: number): Promise<void> {
+  for (const m of party.members as Character[]) {
+    while ((m.level ?? 1) < level) m.levelUp(HIT_DIE[m.characterClass ?? 'Fighter'] ?? 8, { roll: false });
+    await hydrateSpellcasting(m);
+    applyClassFeatures(m);
+  }
+}
 
 export function installSrdShims(): void {
   __setSrdFetch(srdFsFetch);
@@ -65,6 +92,8 @@ export interface ScenarioOptions {
   seed?: string;
   /** Prebuilt party; a fresh level-1 canonical party is used otherwise. */
   party?: Party;
+  /** Bring the (default) party to this level before the fight. Ignored when `party` is passed. */
+  level?: number;
   /** Monster instances, or specs to load by slug. Defaults to 3 goblins. */
   monsters?: Monster[] | MonsterSpec[];
   /** Explicit PC start squares by name. */
@@ -96,6 +125,7 @@ export async function scenario(opts: ScenarioOptions = {}): Promise<Scenario> {
   wireDiceToSeededRng();
 
   const party = opts.party ?? (await makeParty(seed));
+  if (!opts.party && opts.level && opts.level > 1) await levelParty(party, opts.level);
 
   let monsters: Monster[];
   const spec = opts.monsters ?? (await goblins(3));

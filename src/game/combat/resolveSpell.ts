@@ -15,12 +15,17 @@ import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/sp
 import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
 import { spellAttackAdvDis } from './resolveAttack';
+import { templateSquares, within, type Coord } from './grid';
 
 export interface CastOptions {
   /** Slot level to cast at. Ignored for a cantrip. */
   slotLevel: number;
   /** Target combatant ids (PCs by name, monsters by instance label). First is the primary target. */
   targetIds: string[];
+  /** For a templated (area) spell: the square the caster picked — the blast centre for a
+   *  sphere/cube, or the aim point for a cone/line (which always originate at the caster). When
+   *  omitted the caster's own square is used. Ignored for single/multi-target spells. */
+  origin?: Coord;
 }
 
 export interface CastResult {
@@ -99,6 +104,34 @@ export function resolveSpell(
   const characterLevel = caster.level ?? 1;
   const slotLevel = effect.isCantrip ? 0 : opts.slotLevel;
 
+  // Resolve the target set first — a templated blast whose centre is out of range must not burn
+  // a slot. Single/multi-target spells cap at the spell's upcast-aware target count.
+  let targets: string[];
+  if (effect.template) {
+    const casterPos = enc.posOf(casterId);
+    const picked = opts.origin ?? casterPos;
+    const directional = effect.template.shape === 'cone' || effect.template.shape === 'line';
+    if (!directional && effect.range > 5 && !within(casterPos, picked, effect.range)) {
+      return { cast: false, reason: 'blast centre out of range' };
+    }
+    const bounds = { width: enc.battlefield.width, height: enc.battlefield.height };
+    const hit = new Set(
+      templateSquares(effect.template, directional ? casterPos : picked, picked, bounds).map(
+        (c) => `${c.x},${c.y}`,
+      ),
+    );
+    targets = enc
+      .enemiesOf(casterId)
+      .concat(enc.alliesOf(casterId))
+      .filter((s) => hit.has(`${s.pos.x},${s.pos.y}`))
+      .map((s) => s.id);
+  } else {
+    const maxTargets = effect.isCantrip
+      ? 1
+      : targetCountForCast(effect, slotLevel || effect.level);
+    targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
+  }
+
   if (!effect.isCantrip) {
     if (slotLevel < effect.level) {
       return {
@@ -113,15 +146,6 @@ export function resolveSpell(
 
   const dc = spellSaveDC(caster);
   const dice = diceForCast(effect, slotLevel || effect.level, characterLevel);
-  // Area spells hit everyone the caller placed in the area; single/multi-target spells cap at
-  // the spell's (upcast-aware) target count.
-  const isArea = effect.aoe === 'band' || effect.aoe === 'cluster';
-  const maxTargets = effect.isCantrip
-    ? 1
-    : isArea
-      ? opts.targetIds.length
-      : targetCountForCast(effect, slotLevel || effect.level);
-  const targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
 
   for (const targetId of targets) {
     const tSlot = enc.slot(targetId);

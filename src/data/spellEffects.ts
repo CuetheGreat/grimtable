@@ -11,6 +11,7 @@
  */
 
 import type { SpellEffectKind } from './spellParser';
+import type { Template } from '../game/combat/grid';
 
 export interface SpellOverlay {
   /** Force a specific effect kind, overriding the parser's guess. */
@@ -25,6 +26,9 @@ export interface SpellOverlay {
   aoe?: 'band' | 'cluster' | 'single';
   /** Bespoke resolution hook for spells that don't fit the standard shapes. */
   special?: 'magic-missile';
+  /** Explicit AoE template, when the SRD `shape_type`/`shape_size` pair is missing or ambiguous
+   *  (e.g. a `line`'s `shape_size` is its *width*, not its length). Overrides `deriveTemplate`. */
+  template?: Template;
 }
 
 /**
@@ -66,12 +70,18 @@ export const SPELL_OVERLAY: Record<string, SpellOverlay> = {
   'vicious-mockery': { kind: 'save-damage', onSave: 'none' },
   'produce-flame': { kind: 'attack-damage', onSave: 'none' },
 
-  // --- Save-for-half AoE damage ---
+  // --- Save-for-half AoE damage --- (SRD shape_type/shape_size drives the template; line needs
+  //     an explicit length since its shape_size is the 5-ft width)
   fireball: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
   'burning-hands': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
   thunderwave: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
   shatter: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  'lightning-bolt': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  'lightning-bolt': {
+    kind: 'save-damage',
+    onSave: 'half',
+    aoe: 'band',
+    template: { shape: 'line', lengthFt: 100, widthFt: 5 },
+  },
   'cone-of-cold': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
   'ice-storm': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
   fear: { kind: 'save-condition', onSave: 'negate', condition: 'Frightened', aoe: 'band' },

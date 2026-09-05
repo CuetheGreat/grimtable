@@ -23,7 +23,7 @@ import {
 } from './resolveAttack';
 import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveDeathSaveTurn } from './deathSaves';
-import { chebyshev, chebyshevFeet, pathCostFt, type Coord } from './grid';
+import { chebyshev, chebyshevFeet, pathCostFt, templateSquares, within, type Coord } from './grid';
 import { entryCostFt } from './battlefield';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
@@ -54,6 +54,9 @@ export type CombatChoice =
       castKind: 'support' | 'attack';
       /** Short "2d10 fire" / "1d8 healing" hint for the UI; absent for a no-dice spell. */
       preview?: string;
+      /** For a templated (area) spell: the picked square — blast centre for a sphere/cube, aim
+       *  point for a cone/line. Absent for single/multi-target casts. */
+      origin?: Coord;
     }
   /** Offered once when the actor still has movement; the UI turns `reachable` into clickable
    *  squares and dispatches the chosen square back as a `moveTo`. */
@@ -499,17 +502,36 @@ export class CombatSession {
             preview,
           });
         }
-      } else if (eff.aoe === 'band' || eff.aoe === 'cluster') {
-        // One choice per enemy that can anchor the blast: it hits every enemy within the
-        // template radius of that anchor. De-dup identical target groups.
-        const radiusFt = eff.aoe === 'band' ? 20 : 10;
+      } else if (eff.template) {
+        // Real AoE geometry. Try each enemy square as a placement (blast centre for a
+        // sphere/cube; aim direction for a cone/line, which originate at the caster). Score by
+        // net enemies caught minus twice the allies, keep the positive placements, de-dup by the
+        // set of creatures hit.
+        const tmpl = eff.template;
+        const directional = tmpl.shape === 'cone' || tmpl.shape === 'line';
+        const casterPos = this.enc.posOf(actorId);
+        const bounds = { width: this.enc.battlefield.width, height: this.enc.battlefield.height };
+        const alliesById = new Set(allies.map((a) => a.id));
         const seen = new Set<string>();
-        for (const anchor of enemies) {
-          if (!canReach(anchor.id)) continue;
-          const ids = enemies
-            .filter((e) => chebyshevFeet(anchor.pos, e.pos) <= radiusFt)
-            .map((e) => e.id);
-          const key = [...ids].sort().join(',');
+        const placements = directional
+          ? enemies
+          : enemies.filter(
+              (e) => within(casterPos, e.pos, eff.range) && this.enc.lineOfSightPos(casterPos, e.pos),
+            );
+        for (const spot of placements) {
+          const squares = new Set(
+            templateSquares(tmpl, directional ? casterPos : spot.pos, spot.pos, bounds).map(
+              (c) => `${c.x},${c.y}`,
+            ),
+          );
+          const caught = [...enemies, ...allies].filter((c) =>
+            squares.has(`${c.pos.x},${c.pos.y}`),
+          );
+          const nEnemies = caught.filter((c) => !alliesById.has(c.id)).length;
+          const nAllies = caught.length - nEnemies;
+          if (nEnemies === 0) continue;
+          const ids = caught.map((c) => c.id);
+          const key = `${spot.pos.x},${spot.pos.y}|${[...ids].sort().join(',')}`;
           if (seen.has(key)) continue;
           seen.add(key);
           out.push({
@@ -517,7 +539,8 @@ export class CombatSession {
             spellSlug: slug,
             slotLevel: slot,
             targetIds: ids,
-            label: `${eff.name} → ${anchor.id} +${ids.length - 1}`,
+            origin: spot.pos,
+            label: `${eff.name} → ${nEnemies}${nAllies ? ` (+${nAllies} ally!)` : ''}`,
             castKind,
             preview,
           });
@@ -577,7 +600,7 @@ export class CombatSession {
             this.enc,
             actorId,
             eff,
-            { slotLevel: choice.slotLevel, targetIds: choice.targetIds },
+            { slotLevel: choice.slotLevel, targetIds: choice.targetIds, origin: choice.origin },
             this.log,
           );
         }
@@ -1096,11 +1119,12 @@ export class CombatSession {
         if (insp) return insp;
       }
 
-      // AoE the most-crowded enemy band (2+ targets).
+      // AoE: the templated placement that catches the most creatures without clipping an ally
+      // (castChoices only emits placements that catch ≥1 enemy; the label flags ally overlap).
       const aoe = casts
         .filter((c) => {
           const eff = this.book?.get(c.spellSlug);
-          return eff && (eff.aoe === 'band' || eff.aoe === 'cluster') && c.targetIds.length >= 2;
+          return !!eff?.template && c.targetIds.length >= 2 && !c.label.includes('ally!');
         })
         .sort((a, b) => b.targetIds.length - a.targetIds.length)[0];
       if (aoe) return aoe;
