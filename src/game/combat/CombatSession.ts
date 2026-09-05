@@ -908,7 +908,17 @@ export class CombatSession {
       const { path } = this.enc.stepToward(monId, nearest.pos);
       if (path.length > 1) {
         const mv = this.enc.move(monId, path);
-        this.log.push({ kind: 'move', actor: monId, from: mv.from, to: mv.to, path });
+        this.log.push({
+          kind: 'move',
+          actor: monId,
+          from: mv.from,
+          to: mv.to,
+          path,
+          provokedFrom: mv.provokedBy,
+        });
+        // Leaving a PC's reach provokes, same as PC movement does.
+        this.resolveOpportunity(monId, mv.provokedBy);
+        if (this.isOver() || mon.isDown() || mon.isIncapacitated()) return;
       }
     }
 
@@ -930,11 +940,20 @@ export class CombatSession {
       if (this.isOver()) return;
       const slot = this.enc.slot(pid);
       if (!slot || this.enc.isDown(slot)) continue;
+      const incap =
+        slot.ref instanceof Character
+          ? slot.ref.isIncapacitated()
+          : slot.ref.hasCondition('Stunned') || slot.ref.hasCondition('Paralyzed');
+      if (incap) continue;
       if (slot.ref instanceof Monster) {
         const profile =
           slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
         if (profile)
           resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+      } else {
+        // A PC gets one melee weapon swing at the fleeing monster.
+        const { melee } = resolveWeapons(slot.ref);
+        resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee });
       }
     }
   }
