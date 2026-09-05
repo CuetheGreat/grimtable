@@ -962,12 +962,7 @@ export class CombatSession {
     for (const pid of provokers) {
       if (this.isOver()) return;
       const slot = this.enc.slot(pid);
-      if (!slot || this.enc.isDown(slot)) continue;
-      const incap =
-        slot.ref instanceof Character
-          ? slot.ref.isIncapacitated()
-          : slot.ref.hasCondition('Stunned') || slot.ref.hasCondition('Paralyzed');
-      if (incap) continue;
+      if (!slot || this.enc.isDown(slot) || slot.ref.isIncapacitated()) continue;
       if (slot.ref instanceof Monster) {
         const profile =
           slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];

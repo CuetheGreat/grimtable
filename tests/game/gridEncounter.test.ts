@@ -49,12 +49,16 @@ async function goblins(n: number) {
   return Array.from({ length: n }, (_, i) => new Monster(b, { instanceLabel: `Goblin ${i + 1}` }));
 }
 
-async function makeEnc(seed = 'seed-a', opts: Partial<GridEncounterOptions> = {}) {
+async function makeEnc(
+  seed = 'seed-a',
+  opts: Partial<GridEncounterOptions> & { monsterCount?: number } = {},
+) {
   initializeRNG(seed);
   wireDiceToSeededRng();
   const p = await party(seed);
-  const m = await goblins(3);
-  return new GridEncounter({ party: p, monsters: m, seed, ...opts });
+  const { monsterCount = 3, ...encOpts } = opts;
+  const m = await goblins(monsterCount);
+  return new GridEncounter({ party: p, monsters: m, seed, ...encOpts });
 }
 
 describe('start placement', () => {
@@ -85,6 +89,7 @@ describe('start placement', () => {
 describe('move / opportunity attacks', () => {
   test('leaving a square adjacent to an enemy provokes that enemy', async () => {
     const enc = await makeEnc('oa', {
+      monsterCount: 1,
       partyStart: { Bram: { x: 10, y: 7 } },
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
@@ -99,6 +104,7 @@ describe('move / opportunity attacks', () => {
 
   test('a Disengaged move provokes nobody', async () => {
     const enc = await makeEnc('oa2', {
+      monsterCount: 1,
       partyStart: { Bram: { x: 10, y: 7 } },
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
@@ -108,6 +114,7 @@ describe('move / opportunity attacks', () => {
 
   test('a move that stays adjacent to the enemy does not provoke', async () => {
     const enc = await makeEnc('oa3', {
+      monsterCount: 1,
       partyStart: { Bram: { x: 10, y: 7 } },
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });

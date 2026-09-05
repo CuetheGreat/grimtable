@@ -18,14 +18,25 @@ export const TUNING = {
   /**
    * Rolled monster damage is multiplied by this before it lands (after crit/bonus dice, before
    * Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never spends a turn
-   * disengaging or kiting, so raw 5e monster damage over-punishes it. 0.9 (was 0.8): once the
-   * XP-bank wiring was fixed the party stopped over-levelling into deadly bands and 0.8 left the
-   * sim at a ~92% naive win rate; 0.9 brings it back to ~67%.
+   * disengaging or kiting, so raw 5e monster damage over-punishes it. 0.9 held the band-model
+   * sim at ~67%; the grid move (monsters start `GRID.START_SEPARATION` away and spend a round or
+   * two closing) pushed the naive win rate to ~96%, and `START_SEPARATION` (not this scale) is
+   * the lever that brought it back to ~67%.
    */
   MONSTER_DAMAGE_SCALE: 0.9,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
+
+  /**
+   * Grid-combat knobs. `START_SEPARATION` is the column gap between the party's deployment edge
+   * and the monsters' (see `GridEncounter.assignStartPositions`). The band model had monsters
+   * effectively one move from the party; a wide grid gap hands the auto-party several free
+   * ranged rounds while the monsters close, which spiked the naive win rate. Keep it tight.
+   */
+  GRID: {
+    START_SEPARATION: 6,
+  },
 
   /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */
   XP_DISPLAY_SCALE: 0.15,

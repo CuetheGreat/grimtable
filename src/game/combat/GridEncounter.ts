@@ -12,6 +12,7 @@ import { Encounter, type Combatant } from '../../engine/encounter';
 import { rollDie } from '../../engine/dice';
 import { Character } from '../../engine/character';
 import { Seed } from '../rng/seed';
+import { TUNING } from '../config/tuning';
 import type { Party } from '../party/Party';
 import { Monster } from './Monster';
 import {
@@ -191,8 +192,15 @@ export class GridEncounter {
       }
     };
 
-    place(partyRefs, [1, 2, 3], partyStart);
-    place(monsters, [bf.width - 2, bf.width - 3, bf.width - 4], monsterStart);
+    // Party on the left edge; monsters `START_SEPARATION` columns further in (kept tight so the
+    // fight joins fast — a wide gap hands the party free ranged rounds; see TUNING.GRID).
+    const partyCols = [1, 2, 3];
+    const sep = Math.max(2, TUNING.GRID.START_SEPARATION);
+    const monsterCols = [partyCols[2] + sep, partyCols[1] + sep, partyCols[0] + sep].map((x) =>
+      Math.min(x, bf.width - 2),
+    );
+    place(partyRefs, partyCols, partyStart);
+    place(monsters, monsterCols, monsterStart);
     return out;
   }
 
