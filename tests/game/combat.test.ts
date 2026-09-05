@@ -8,10 +8,12 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import type { Coord } from '../../src/game/combat/grid';
 import { CombatLog } from '../../src/game/combat/events';
 import { resolvePcAttack, resolveMonsterAttack, smiteDiceCount } from '../../src/game/combat/resolveAttack';
-import { runAutoEncounter, resolveDeathSaveTurn } from '../../src/game/combat/turnLoop';
+import { resolveDeathSaveTurn } from '../../src/game/combat/deathSaves';
+import { runAutoEncounter } from '../helpers/combatScenario';
 import { Party } from '../../src/game/party/Party';
 import { Character } from '../../src/engine/character';
 import { applyClassFeatures } from '../../src/game/progression/classFeatures';
@@ -152,58 +154,29 @@ describe('Monster', () => {
   });
 });
 
-describe('BandEncounter', () => {
-  test('rolls initiative for every combatant', async () => {
-    initializeRNG('init');
-    wireDiceToSeededRng();
-    const enc = new BandEncounter({ party: await makeParty(), monsters: await goblins(3) });
-    const order = enc.initiativeOrder();
-    expect(order).toHaveLength(7);
-    expect(new Set(order)).toEqual(
-      new Set(['Bram', 'Sable', 'Wren', 'Piety', 'Goblin 1', 'Goblin 2', 'Goblin 3']),
-    );
-  });
+// PCs down column 9, monsters column 10 — everyone in melee reach unless a test repositions.
+function adjacentStart(pcs: string[], monsters: string[]): {
+  partyStart: Record<string, Coord>;
+  monsterStart: Record<string, Coord>;
+} {
+  const col = (names: string[], x: number): Record<string, Coord> =>
+    Object.fromEntries(names.map((n, i) => [n, { x, y: 4 + i }]));
+  return { partyStart: col(pcs, 9), monsterStart: col(monsters, 10) };
+}
 
-  test('moving out of the melee band while an enemy is there provokes', async () => {
-    initializeRNG('move');
-    wireDiceToSeededRng();
-    const party = await makeParty();
-    const mons = await goblins(2);
-    const enc = new BandEncounter({
-      party,
-      monsters: mons,
-      partyBands: { Bram: 'melee', Sable: 'near', Wren: 'far', Piety: 'near' },
-      monsterBands: { [mons[0].name]: 'melee', [mons[1].name]: 'melee' },
-    });
-    const mv = enc.move('Bram', 'out');
-    expect(mv.from).toBe('melee');
-    expect(mv.to).toBe('near');
-    expect(mv.provokedBy.sort()).toEqual([mons[0].name, mons[1].name].sort());
-    // Moving between non-melee bands provokes nobody.
-    const mv2 = enc.move('Sable', 'out');
-    expect(mv2.provokedBy).toEqual([]);
-  });
-
-  test("a combatant can retreat from 'far' to the 'distant' backline", async () => {
-    initializeRNG('retreat');
-    wireDiceToSeededRng();
-    const party = await makeParty();
-    const mons = await goblins(1);
-    const enc = new BandEncounter({
-      party,
-      monsters: mons,
-      partyBands: { Wren: 'far' },
-    });
-    const mv = enc.move('Wren', 'out');
-    expect(mv.from).toBe('far');
-    expect(mv.to).toBe('distant');
-    expect(mv.provokedBy).toEqual([]);
-    expect(enc.bandOf('Wren')).toBe('distant');
-  });
-});
+/** One PC at (9,7), every monster stacked down column 10 beside it — all in melee reach. */
+function meleeStart(pc: string, mons: { name: string }[]): {
+  partyStart: Record<string, Coord>;
+  monsterStart: Record<string, Coord>;
+} {
+  return {
+    partyStart: { [pc]: { x: 9, y: 7 } },
+    monsterStart: Object.fromEntries(mons.map((m, i) => [m.name, { x: 10, y: 6 + i }])),
+  };
+}
 
 describe('resolveAttack', () => {
-  test('a thrown melee weapon (dagger) strikes at melee reach only — not across bands', async () => {
+  test('a thrown melee weapon (dagger) strikes at melee reach only — not across the field', async () => {
     initializeRNG('dagger-reach');
     wireDiceToSeededRng();
     const party = await makeParty();
@@ -211,46 +184,46 @@ describe('resolveAttack', () => {
     sable.inventory.length = 0;
     sable.addItem({ name: 'Dagger' });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Sable: 'melee', Bram: 'near', Wren: 'far', Piety: 'near' },
-      monsterBands: { [mons[0].name]: 'near' },
+      partyStart: { Sable: { x: 9, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 } }, // 10 ft — outside a dagger's 5 ft reach
     });
     const log = new CombatLog();
 
-    // The goblin is one band away; a dagger is a melee strike, so this can't land.
+    // The goblin is 10 ft away; a dagger is a melee strike, so this can't land.
     const out = resolvePcAttack(enc, 'Sable', mons[0].name, log);
     expect(out.kind === 'attack' && out.outcome).toBe('miss');
     expect(mons[0].hp).toBe(mons[0].maxHp);
 
-    // Same band: now it connects (hit or miss on the roll, but it's a real attack).
-    enc.setBand(mons[0].name, 'melee');
+    // Adjacent: now it connects (hit or miss on the roll, but it's a real attack).
+    enc.setPos(mons[0].name, { x: 10, y: 7 });
     let guard = 0;
     while (!mons[0].isDown() && guard++ < 30) resolvePcAttack(enc, 'Sable', mons[0].name, log);
     expect(mons[0].isDown()).toBe(true);
   });
 
-  test('a PC melee attack needs the melee band; hits reduce monster HP; a kill logs "defeated"', async () => {
+  test('a PC melee attack needs to be adjacent; hits reduce monster HP; a kill logs "defeated"', async () => {
     initializeRNG('atk');
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'near', Sable: 'near', Wren: 'far', Piety: 'near' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      partyStart: { Bram: { x: 9, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 12, y: 7 } }, // 15 ft away
     });
     const log = new CombatLog();
 
-    // Out of reach from 'near'.
+    // Out of reach.
     const miss = resolvePcAttack(enc, 'Bram', mons[0].name, log);
     expect(miss.kind === 'attack' && miss.outcome).toBe('miss');
     expect(mons[0].hp).toBe(7);
 
     // Close and strike until the goblin drops.
-    enc.setBand('Bram', 'melee');
+    enc.setPos('Bram', { x: 11, y: 7 });
     let guard = 0;
     while (!mons[0].isDown() && guard++ < 20) resolvePcAttack(enc, 'Bram', mons[0].name, log);
     expect(mons[0].isDown()).toBe(true);
@@ -262,11 +235,10 @@ describe('resolveAttack', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'melee', Sable: 'near', Wren: 'far', Piety: 'near' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...adjacentStart(['Bram'], [mons[0].name]),
     });
     const log = new CombatLog();
 
@@ -290,11 +262,10 @@ describe('resolveAttack', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'melee', Sable: 'melee', Wren: 'melee', Piety: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...adjacentStart(['Bram', 'Sable', 'Wren', 'Piety'], [mons[0].name]),
     });
     const log = new CombatLog();
     const bram = party.member('Bram')!;
@@ -319,11 +290,11 @@ describe('resolveAttack', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'melee', Sable: 'far', Wren: 'far', Piety: 'far' },
-      monsterBands: { [mons[0].name]: 'far' },
+      partyStart: { Bram: { x: 5, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 13, y: 7 } }, // 40 ft — a bow shot, not adjacent
     });
     const log = new CombatLog();
     const bram = party.member('Bram')!;
@@ -349,7 +320,7 @@ describe('death saves', () => {
     initializeRNG('death');
     wireDiceToSeededRng();
     const party = await makeParty();
-    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const enc = new GridEncounter({ party, monsters: await goblins(1) });
     const log = new CombatLog();
     const wren = party.member('Wren')!;
     // Drop to exactly 0 — a bigger overkill (>= maxHP) would now be instant death, no saves.
@@ -387,7 +358,7 @@ describe('runAutoEncounter', () => {
   test('a fresh party clears three goblins and banks their XP', async () => {
     initializeRNG('auto-win');
     wireDiceToSeededRng();
-    const enc = new BandEncounter({ party: await makeParty(), monsters: await goblins(3) });
+    const enc = new GridEncounter({ party: await makeParty(), monsters: await goblins(3) });
     const log = new CombatLog();
     const result = runAutoEncounter(enc, log);
     expect(result.outcome).toBe('party-victory');
@@ -405,10 +376,10 @@ describe('runAutoEncounter', () => {
       { length: 6 },
       (_, i) => new Monster(bearBlock, { instanceLabel: `Bear ${i + 1}` }),
     );
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: await makeParty(),
       monsters: bears,
-      monsterBands: Object.fromEntries(bears.map((b) => [b.name, 'melee' as const])),
+      monsterStart: Object.fromEntries(bears.map((b, i) => [b.name, { x: 9 + (i % 3), y: 4 + Math.floor(i / 3) }])),
     });
     const log = new CombatLog();
     const result = runAutoEncounter(enc, log);
@@ -416,16 +387,15 @@ describe('runAutoEncounter', () => {
     expect(enc.party.isWiped()).toBe(true);
   });
 
-  test('resolves a fight with a combatant seeded at the distant band (regression: A9)', async () => {
+  test('resolves a fight with monsters spread far across the board (they close, then engage)', async () => {
     initializeRNG('distant-band');
     wireDiceToSeededRng();
     const mons = await goblins(2);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: await makeParty(),
       monsters: mons,
-      partyBands: { Bram: 'melee', Sable: 'melee', Wren: 'near', Piety: 'near' },
-      // Pre-fix, BAND_INDEX had no 'distant' key -> NaN in the move-distance sort.
-      monsterBands: { [mons[0].name]: 'distant', [mons[1].name]: 'far' },
+      partyStart: { Bram: { x: 2, y: 7 }, Sable: { x: 2, y: 8 } },
+      monsterStart: { [mons[0].name]: { x: 18, y: 2 }, [mons[1].name]: { x: 17, y: 12 } },
     });
     const result = runAutoEncounter(enc, new CombatLog(), { maxRounds: 40 });
     expect(['party-victory', 'party-defeat']).toContain(result.outcome);
@@ -460,11 +430,10 @@ describe('Goliath Giant Ancestry rider', () => {
     expect(might.max).toBe(karn.proficiencyBonus);
 
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Karn: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...meleeStart('Karn', mons),
     });
     const log = new CombatLog();
     let guard = 0;
@@ -506,11 +475,10 @@ describe('Dueling fighting style — two-handed weapon exclusion (review fix)', 
       wireDiceToSeededRng();
       const p = new Party({ members: [fighter(fightingStyle)] });
       const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
-      const enc = new BandEncounter({
+      const enc = new GridEncounter({
         party: p,
         monsters: mons,
-        partyBands: { Karn: 'melee' },
-        monsterBands: { [mons[0].name]: 'melee' },
+        ...meleeStart('Karn', mons),
       });
       const ev = resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog());
       if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
@@ -557,11 +525,10 @@ describe('Great Weapon Fighting', () => {
       wireDiceToSeededRng();
       const p = new Party({ members: [fighter(fightingStyle)] });
       const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
-      const enc = new BandEncounter({
+      const enc = new GridEncounter({
         party: p,
         monsters: mons,
-        partyBands: { Karn: 'melee' },
-        monsterBands: { [mons[0].name]: 'melee' },
+        ...meleeStart('Karn', mons),
       });
       const ev = resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog());
       if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
@@ -595,11 +562,10 @@ describe('Great Weapon Fighting', () => {
     const p = new Party({ members: [c] });
     const block = (await loadStatBlock('goblin')) as SrdStatBlock;
     const mons = [new Monster(block, { instanceLabel: 'Goblin 1' })];
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Karn: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...meleeStart('Karn', mons),
     });
     // No assertion on damage value (RNG-dependent) -- this just proves the call doesn't throw
     // and confirms wieldedTwoHanded correctly gates the reroll (covered precisely by
@@ -612,11 +578,10 @@ describe('Great Weapon Fighting', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [fighter('great-weapon')] });
     const mons = await goblins(2);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Karn: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+      ...meleeStart('Karn', mons),
     });
     // Confirms this is an automatic rider (KTD5) -- it must not throw or behave differently
     // when reached via runAutoEncounter instead of a direct resolvePcAttack call.
@@ -661,11 +626,10 @@ describe('Monk Stunning Strike', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [monk(level, focusPoints)] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Grip: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...meleeStart('Grip', mons),
     });
     return { p, mons, enc, log: new CombatLog() };
   }
@@ -700,11 +664,10 @@ describe('Monk Stunning Strike', () => {
       instanceLabel: 'Rats',
     });
     expect(swarm.conditionImmunities()).toContain('stunned');
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: [swarm],
-      partyBands: { Grip: 'melee' },
-      monsterBands: { Rats: 'melee' },
+      ...meleeStart('Grip', [swarm]),
     });
     const log = new CombatLog();
     for (let i = 0; i < 5 && !swarm.isDown(); i++) resolvePcAttack(enc, 'Grip', 'Rats', log);
@@ -735,11 +698,10 @@ describe('Monk Stunning Strike', () => {
     applyClassFeatures(fighter);
     const p = new Party({ members: [fighter] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Bram: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
+      ...meleeStart('Bram', mons),
     });
     resolvePcAttack(enc, 'Bram', mons[0].name, new CombatLog());
     expect(mons[0].hasCondition('Stunned')).toBe(false);
@@ -753,11 +715,10 @@ describe('Monk Stunning Strike', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [monk(5, 3)] });
     const mons = await goblins(2);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Grip: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+      ...meleeStart('Grip', mons),
     });
     runAutoEncounter(enc, new CombatLog());
     // turnLoop.ts calls resolvePcAttack with no CombatSession — Focus Points only move if the
@@ -790,11 +751,10 @@ describe('Ranger Hunter — Colossus Slayer (subclass hook)', () => {
       const p = new Party({ members: [ranger()] });
       const mons = await goblins(1);
       mons[0].takeDamage(Math.floor(mons[0].maxHp * (1 - targetFraction)));
-      const enc = new BandEncounter({
+      const enc = new GridEncounter({
         party: p,
         monsters: mons,
-        partyBands: { Aria: 'melee' },
-        monsterBands: { [mons[0].name]: 'melee' },
+        ...meleeStart('Aria', mons),
       });
       const ev = resolvePcAttack(enc, 'Aria', mons[0].name, new CombatLog());
       if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
@@ -819,7 +779,7 @@ describe('concentration on weapon damage (regression: A6)', () => {
     wireDiceToSeededRng();
     const bearBlock = (await loadStatBlock('brown-bear')) as SrdStatBlock;
     const b = new Monster(bearBlock, { instanceLabel: 'Bruin' });
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: new Party({
         members: [
           {
@@ -833,8 +793,7 @@ describe('concentration on weapon damage (regression: A6)', () => {
         ],
       }),
       monsters: [b],
-      partyBands: { Mage: 'melee' },
-      monsterBands: { Bruin: 'melee' },
+      ...meleeStart('Mage', [b]),
     });
     const caster = enc.party.member('Mage')!; // the encounter's own instance, not a stale copy
     caster.startConcentration('bless');
@@ -861,10 +820,9 @@ describe('condition lifecycle in the auto-resolver', () => {
     wireDiceToSeededRng();
     const b = await bear();
     b.addCondition('Stunned', { roundsRemaining: 1 });
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: await makeParty(),
       monsters: [b],
-      monsterBands: { [b.name]: 'melee' },
     });
     const log = new CombatLog();
     runAutoEncounter(enc, log, { maxRounds: 8 });
@@ -881,10 +839,9 @@ describe('condition lifecycle in the auto-resolver', () => {
     wireDiceToSeededRng();
     const b = await bear();
     b.addCondition('Unconscious'); // indefinite, as a Sleep-style effect would leave it
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: await makeParty(),
       monsters: [b],
-      monsterBands: { [b.name]: 'melee' },
     });
     const log = new CombatLog();
     runAutoEncounter(enc, log, { maxRounds: 4 });
@@ -896,7 +853,7 @@ describe('condition lifecycle in the auto-resolver', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     party.member('Bram')!.addCondition('Poisoned', { roundsRemaining: 2 });
-    const enc = new BandEncounter({ party, monsters: await goblins(3) });
+    const enc = new GridEncounter({ party, monsters: await goblins(3) });
     runAutoEncounter(enc, new CombatLog(), { maxRounds: 10 });
     // Character.tickConditions() is now called at each PC turn start; pre-fix it had no caller.
     expect(party.member('Bram')!.hasCondition('Poisoned')).toBe(false);

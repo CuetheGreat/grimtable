@@ -171,3 +171,22 @@ export function advanceTo(session: CombatSession, name: string, guard = 40): voi
     session.endTurn();
   }
 }
+
+/**
+ * Drives a `GridEncounter` to a terminal state via `CombatSession.runToEnd()` and mirrors the
+ * events into `log`. A thin stand-in for the deleted `turnLoop.runAutoEncounter` so the older
+ * combat tests keep their shape.
+ */
+export function runAutoEncounter(
+  enc: GridEncounter,
+  log: import('../../src/game/combat/events').CombatLog,
+  opts?: { maxRounds?: number; spellbook?: CombatOptions['spellbook'] },
+): { outcome: 'party-victory' | 'party-defeat'; xpEarned: number; rounds: number } {
+  const session = new CombatSession(enc, { spellbook: opts?.spellbook });
+  session.runToEnd((opts?.maxRounds ?? 40) * 60);
+  for (const e of session.log.events) log.push(e);
+  const outcome = session.outcome() === 'party-defeat' ? 'party-defeat' : 'party-victory';
+  const xpEarned = session.xpEarned();
+  log.push({ kind: 'end', outcome, xpEarned });
+  return { outcome, xpEarned, rounds: session.turnState().round };
+}
