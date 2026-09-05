@@ -8,7 +8,7 @@
 
 import { Character } from '../../engine/character';
 import { Monster } from './Monster';
-import type { BandEncounter } from './BandEncounter';
+import type { GridEncounter } from './GridEncounter';
 import type { CombatLog } from './events';
 import { SRD_CONDITION_TO_GAME } from '../../data/conditionMap';
 
@@ -16,7 +16,7 @@ type Ref = Character | Monster;
 
 /** Applies `amount` damage to a target ref, emitting downed/defeated/death-save/concentration events. */
 export function dealDamage(
-  enc: BandEncounter,
+  enc: GridEncounter,
   targetId: string,
   amount: number,
   log: CombatLog,
@@ -86,7 +86,7 @@ export function concentrationCheckOnDamage(ref: Character, dmg: number, log: Com
 }
 
 /** Heals a target (Character only in practice) and logs nothing structured beyond the caller's event. */
-export function healTarget(enc: BandEncounter, targetId: string, amount: number): number {
+export function healTarget(enc: GridEncounter, targetId: string, amount: number): number {
   const slot = enc.slot(targetId);
   if (!slot) return 0;
   if (slot.ref instanceof Character) return slot.ref.heal(Math.max(0, Math.floor(amount)));
@@ -98,7 +98,7 @@ export function healTarget(enc: BandEncounter, targetId: string, amount: number)
  * it was applied and emits a `condition` event.
  */
 export function applyCondition(
-  enc: BandEncounter,
+  enc: GridEncounter,
   targetId: string,
   condition: string,
   log: CombatLog,

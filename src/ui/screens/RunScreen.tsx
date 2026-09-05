@@ -655,6 +655,7 @@ function CombatView() {
   const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
+  const [moving, setMoving] = useState(false);
 
   const actorId = combat?.turn?.actorId;
   // Drop any half-picked action the moment the turn advances (render-phase guard, not an effect).
@@ -662,23 +663,43 @@ function CombatView() {
   if (actorId !== seenActor) {
     setSeenActor(actorId);
     setPending(null);
+    setMoving(false);
   }
 
   useEffect(() => {
-    if (!pending) return;
+    if (!pending && !moving) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPending(null);
+      if (e.key === 'Escape') {
+        setPending(null);
+        setMoving(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pending]);
+  }, [pending, moving]);
 
   if (!combat) return null;
-  const bands: Array<'melee' | 'near' | 'far' | 'distant'> = ['melee', 'near', 'far', 'distant'];
   const intentByMonster = new Map(combat.intents.map((i) => [i.monsterId, i]));
   const groups = groupByAction(combat.choices);
+  const moveChoice = combat.choices.find(
+    (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
+  );
+  const bf = combat.battlefield;
+  const CELL = 26;
+  const wallSet = new Set(bf.walls);
+  const diffSet = new Set(bf.difficult);
+  const coverSet = new Set(bf.halfCover);
+  const reachSet = new Set(
+    moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
+  );
+  const tokenAt = new Map(combat.tokens.map((c) => [c.y * bf.width + c.x, c]));
 
   const pickAction = (a: TrayAction) => {
+    if (a.subChoices[0]?.kind === 'move') {
+      setMoving(true);
+      setPending(null);
+      return;
+    }
     if (a.noTarget || a.subChoices.length === 1) {
       execute({ type: 'combatChoice', choice: a.subChoices[0] } as GameAction);
       setPending(null);
@@ -692,35 +713,75 @@ function CombatView() {
     if (sub) execute({ type: 'combatChoice', choice: sub } as GameAction);
     setPending(null);
   };
+  const moveTo = (x: number, y: number) => {
+    execute({
+      type: 'combatChoice',
+      choice: { kind: 'moveTo', dest: { x, y }, path: [], label: 'Move' },
+    } as GameAction);
+    setMoving(false);
+  };
 
   return (
     <div style={S.combat}>
       <InitiativeStrip order={combat.order} activeId={actorId} round={combat.turn?.round ?? 1} />
-      <div style={S.lanes}>
-        {bands.map((b) => (
-          <div key={b} className={`gt-lane gt-lane--${b}`} style={S.lane}>
-            <span style={S.laneLabel}>{b}</span>
-            <div style={S.tokens}>
-              {combat.bands
-                .filter((c) => c.band === b)
-                .map((c) => {
-                  const isTarget = !!pending && pending.targetIds.includes(c.id);
-                  return (
-                    <Token
-                      key={c.id}
-                      c={c}
-                      active={c.id === actorId}
-                      fx={fx.filter((f) => f.targetId === c.id)}
-                      previewed={pending ? isTarget : previewed.includes(c.id)}
-                      selectable={isTarget}
-                      onSelect={selectTarget}
-                      intent={c.side === 'monsters' ? intentByMonster.get(c.id) : undefined}
-                    />
-                  );
-                })}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${bf.width}, ${CELL}px)`,
+          gridTemplateRows: `repeat(${bf.height}, ${CELL}px)`,
+          gap: 1,
+          margin: '0 auto',
+          width: 'max-content',
+          maxWidth: '100%',
+          overflow: 'auto',
+        }}
+      >
+        {Array.from({ length: bf.width * bf.height }, (_, i) => {
+          const x = i % bf.width;
+          const y = Math.floor(i / bf.width);
+          const tok = tokenAt.get(i);
+          const isReach = reachSet.has(i);
+          const isTarget = !!tok && !!pending && pending.targetIds.includes(tok.id);
+          const bg = wallSet.has(i)
+            ? 'var(--pitch)'
+            : diffSet.has(i)
+              ? 'color-mix(in srgb, var(--oxblood) 22%, var(--slab))'
+              : coverSet.has(i)
+                ? 'color-mix(in srgb, var(--brass) 20%, var(--slab))'
+                : 'var(--slab)';
+          return (
+            <div
+              key={i}
+              onClick={isReach ? () => moveTo(x, y) : undefined}
+              style={{
+                width: CELL,
+                height: CELL,
+                background: bg,
+                outline: isReach
+                  ? '1px solid var(--brass-lit)'
+                  : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
+                outlineOffset: -1,
+                cursor: isReach ? 'pointer' : undefined,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                position: 'relative',
+              }}
+            >
+              {tok && (
+                <Token
+                  c={tok}
+                  active={tok.id === actorId}
+                  fx={fx.filter((f) => f.targetId === tok.id)}
+                  previewed={pending ? isTarget : previewed.includes(tok.id)}
+                  selectable={isTarget}
+                  onSelect={selectTarget}
+                  intent={tok.side === 'monsters' ? intentByMonster.get(tok.id) : undefined}
+                />
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="gt-frame" style={S.actionBar}>
@@ -933,7 +994,8 @@ function MonsterRoster({
 type BandCombatant = {
   id: string;
   side: 'party' | 'monsters';
-  band: string;
+  x: number;
+  y: number;
   hp: number;
   maxHp: number;
   down: boolean;
@@ -2431,11 +2493,11 @@ function formatEvent(e: CombatEvent): string {
     case 'round':
       return `— Round ${e.round} —`;
     case 'turn':
-      return `${e.actor}'s turn (${e.band})`;
+      return `${e.actor}'s turn`;
     case 'attack':
       return `${e.attacker} → ${e.target}: ${e.weapon} [${e.natural}] ${e.outcome}${
         e.damage ? ` ${e.damage} ${e.damageType}` : ''
-      }${e.mode !== 'normal' ? ` (${e.mode})` : ''}`;
+      }${e.cover ? ` (${e.cover} cover)` : ''}${e.mode !== 'normal' ? ` (${e.mode})` : ''}`;
     case 'save':
       return `${e.who} ${e.ability} ${e.dc ? `vs ${e.dc} ` : ''}[${e.natural || ''}] ${
         e.success ? 'ok' : 'fail'

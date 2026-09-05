@@ -8,15 +8,13 @@
 import { Character } from '../../engine/character';
 import { rollD20, rollDamage, rollDie } from '../../engine/dice';
 import { proficiencyBonusForLevel } from '../../engine/character';
-import type { BandEncounter } from './BandEncounter';
+import type { GridEncounter } from './GridEncounter';
 import { Monster } from './Monster';
 import type { CombatLog } from './events';
 import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
 import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
 import { spellAttackAdvDis } from './resolveAttack';
-import { reaches } from './bands';
-import type { Band } from './bands';
 
 export interface CastOptions {
   /** Slot level to cast at. Ignored for a cantrip. */
@@ -87,7 +85,7 @@ export function targetSave(
  * Resolve a cast. Returns { cast: false, reason } without side effects if the caster has no slot.
  */
 export function resolveSpell(
-  enc: BandEncounter,
+  enc: GridEncounter,
   casterId: string,
   effect: SpellEffect,
   opts: CastOptions,
@@ -133,11 +131,10 @@ export function resolveSpell(
     switch (effect.kind) {
       case 'attack-damage': {
         const ac = targetAC(tRef);
-        // Past the spell's stated range is an automatic miss. CombatSession already filters
-        // these out of the cast menu; this guards the auto-resolver and any direct caller.
-        const casterBand = enc.bandOf(casterId) as Band;
-        const targetBand = enc.bandOf(targetId) as Band;
-        if (effect.range > 5 && !reaches(casterBand, targetBand, effect.range)) {
+        // Past the spell's stated range, or with no line of sight, is an automatic miss.
+        // CombatSession already filters these out of the cast menu; this guards the
+        // auto-resolver and any direct caller.
+        if (effect.range > 5 && !enc.canReach(casterId, targetId, effect.range)) {
           log.push({
             kind: 'attack',
             attacker: caster.name,

@@ -9,8 +9,8 @@
 
 import { Character, type Condition } from '../../engine/character';
 import { rollD20, rollDamage, rollDie, parseNotation } from '../../engine/dice';
-import type { BandEncounter } from './BandEncounter';
-import { bandsBetween, feetToBandSteps, inMeleeReach, reaches } from './bands';
+import type { GridEncounter } from './GridEncounter';
+import { chebyshevFeet, templateSquares, type Coord } from './grid';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
 import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapons';
@@ -92,16 +92,15 @@ function mergeAdvDis(...states: AdvState[]): { advantage: boolean; disadvantage:
  * within 5 ft). Exported for `resolveSpell.ts`, which previously rolled these flat.
  */
 export function spellAttackAdvDis(
-  enc: BandEncounter,
+  enc: GridEncounter,
   casterId: string,
   targetId: string,
 ): { advantage: boolean; disadvantage: boolean } {
   const casterSlot = enc.slot(casterId);
   const targetSlot = enc.slot(targetId);
   if (!casterSlot || !targetSlot) return { advantage: false, disadvantage: false };
-  const withinMelee = inMeleeReach(casterSlot.band, targetSlot.band);
-  const casterInMelee =
-    casterSlot.band === 'melee' && enc.enemiesOf(casterId).some((e) => e.band === 'melee');
+  const withinMelee = enc.isAdjacent(casterId, targetId);
+  const casterInMelee = enc.adjacentEnemies(casterId).length > 0;
   return mergeAdvDis(
     selfAdvDis(casterSlot.ref.conditions),
     targetAdvDis(targetSlot.ref.conditions, withinMelee),
@@ -141,7 +140,7 @@ interface AttackShape {
 }
 
 function runAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   attackerId: string,
   targetId: string,
   shape: AttackShape,
@@ -150,12 +149,12 @@ function runAttack(
 ): CombatEvent {
   const attackerSlot = enc.slot(attackerId)!;
   const targetSlot = enc.slot(targetId)!;
-  const withinMelee = inMeleeReach(attackerSlot.band, targetSlot.band);
+  const withinMelee = enc.isAdjacent(attackerId, targetId);
   const [normalRange, longRange] = shape.rangeFeet;
-  const gap = bandsBetween(attackerSlot.band, targetSlot.band);
+  const gapFt = chebyshevFeet(enc.posOf(attackerId), enc.posOf(targetId));
 
-  // Range/reach gating: out past the weapon's long range is an automatic miss.
-  if (!reaches(attackerSlot.band, targetSlot.band, longRange)) {
+  // Range/reach gating: past the weapon's long range, or with no line of sight, is an auto-miss.
+  if (!enc.canReach(attackerId, targetId, longRange)) {
     const ev: CombatEvent = {
       kind: 'attack',
       attacker: shape.attackerName,
@@ -172,12 +171,9 @@ function runAttack(
     log.push(ev);
     return ev;
   }
-  const rangedInMelee =
-    shape.ranged &&
-    attackerSlot.band === 'melee' &&
-    enc.enemiesOf(attackerId).some((e) => e.band === 'melee');
+  const rangedInMelee = shape.ranged && enc.adjacentEnemies(attackerId).length > 0;
   // Beyond normal range (but within long range) is at disadvantage.
-  const longShot = gap > feetToBandSteps(normalRange);
+  const longShot = gapFt > normalRange;
 
   const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
   const self = selfAdvDis(shape.attackerConds);
@@ -189,10 +185,14 @@ function runAttack(
     longShot ? { disadvantage: true } : {},
   );
 
-  const targetAC =
+  let targetAC =
     targetSlot.ref instanceof Character
       ? targetSlot.ref.effectiveAC()
       : (targetSlot.ref as Monster).ac;
+  // Board obstacles between the attacker and a non-adjacent target raise the AC the attack faces.
+  const cover = withinMelee ? 'none' : enc.coverBetween(attackerId, targetId);
+  if (cover === 'half') targetAC += 2;
+  else if (cover === 'three-quarters') targetAC += 5;
   const critRange = shape.critRange ?? 20;
   const wouldHit = (r: {
     chosen: number;
@@ -374,6 +374,7 @@ function runAttack(
     damage,
     damageType: shape.damageType,
     mode: roll.mode,
+    ...(cover === 'none' ? {} : { cover }),
   };
   log.push(ev);
   return ev;
@@ -405,7 +406,7 @@ function giantBoonOf(pc: Character): 'fire' | 'frost' | 'hill' | undefined {
 }
 
 export function resolvePcAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   pcId: string,
   targetId: string,
   log: CombatLog,
@@ -469,11 +470,17 @@ export function resolvePcAttack(
 }
 
 /**
- * Dragonborn Breath Weapon: replaces an attack. Every enemy in the breather's band makes a Dex
- * save vs `8 + CON + PB`; `Nd10` of the Draconic Ancestry damage type (N = 1/2/3/4 at levels
- * 1/5/11/17), halved on a success. Spends one "Breath Weapon" charge. No-op without a charge.
+ * Dragonborn Breath Weapon: replaces an attack. Every enemy caught in a 15-ft cone aimed at
+ * `aim` makes a Dex save vs `8 + CON + PB`; `Nd10` of the Draconic Ancestry damage type
+ * (N = 1/2/3/4 at levels 1/5/11/17), halved on a success. Spends one "Breath Weapon" charge.
+ * No-op without a charge.
  */
-export function resolveBreathWeapon(enc: BandEncounter, pcId: string, log: CombatLog): void {
+export function resolveBreathWeapon(
+  enc: GridEncounter,
+  pcId: string,
+  aim: Coord,
+  log: CombatLog,
+): void {
   const pc = enc.slot(pcId)!.ref as Character;
   if (!pc.useResource('Breath Weapon')) return;
 
@@ -484,10 +491,15 @@ export function resolveBreathWeapon(enc: BandEncounter, pcId: string, log: Comba
     pc.traits.find((t) => t.name.startsWith('Draconic Ancestry: '))?.name ?? ''
   ).split(': ')[1];
   const type = DRACONIC_ANCESTORS[colour] ?? 'fire';
-  const band = enc.bandOf(pcId);
+  const cone = new Set(
+    templateSquares({ shape: 'cone', lengthFt: 15 }, enc.posOf(pcId), aim, {
+      width: enc.battlefield.width,
+      height: enc.battlefield.height,
+    }).map((c) => `${c.x},${c.y}`),
+  );
 
   for (const e of enc.enemiesOf(pcId)) {
-    if (e.band !== band) continue;
+    if (!cone.has(`${e.pos.x},${e.pos.y}`)) continue;
     const ref = enc.slot(e.id)?.ref;
     if (!(ref instanceof Monster)) continue;
     const save = ref.savingThrow('dex', dc);
@@ -510,7 +522,7 @@ export function resolveBreathWeapon(enc: BandEncounter, pcId: string, log: Comba
 
 /** Resolve one of a monster's attack profiles against a target. */
 export function resolveMonsterAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   monId: string,
   targetId: string,
   profile: AttackProfile,

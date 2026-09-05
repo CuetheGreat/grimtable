@@ -5,11 +5,11 @@
  * @module game/combat/events
  */
 
-import type { Band } from './bands';
+import type { Coord } from './grid';
 
 export type CombatEvent =
   | { kind: 'round'; round: number }
-  | { kind: 'turn'; actor: string; band: Band }
+  | { kind: 'turn'; actor: string; pos: Coord }
   | {
       kind: 'attack';
       attacker: string;
@@ -22,6 +22,8 @@ export type CombatEvent =
       damage: number;
       damageType: string;
       mode: 'normal' | 'advantage' | 'disadvantage';
+      /** Cover the target had from board obstacles, when it changed the AC the attack faced. */
+      cover?: 'half' | 'three-quarters';
     }
   | {
       kind: 'save';
@@ -33,7 +35,7 @@ export type CombatEvent =
       success: boolean;
       effect: string;
     }
-  | { kind: 'move'; actor: string; from: Band; to: Band; provokedFrom?: string[] }
+  | { kind: 'move'; actor: string; from: Coord; to: Coord; path?: Coord[]; provokedFrom?: string[] }
   | { kind: 'condition'; who: string; condition: string; applied: boolean; note?: string }
   | { kind: 'downed'; who: string }
   | { kind: 'death-save'; who: string; natural: number; result: 'success' | 'failure' | 'revive'; successes: number; failures: number }

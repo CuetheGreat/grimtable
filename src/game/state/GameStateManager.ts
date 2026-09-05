@@ -84,7 +84,8 @@ import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
-import { BandEncounter } from '../combat/BandEncounter';
+import { GridEncounter } from '../combat/GridEncounter';
+import { makeBattlefield } from '../combat/battlefield';
 import { Monster } from '../combat/Monster';
 import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';
 import { characterToStatBlock } from '../combat/characterToStatBlock';
@@ -767,7 +768,7 @@ export class GameStateManager {
     return this.party.members[0]?.level ?? 1;
   }
 
-  /** Combat-view data for the UI: whose turn, the running log, and the party/monster bands. */
+  /** Combat-view data for the UI: whose turn, the running log, the battlefield, and every token's square. */
   combatView(): {
     events: CombatEvent[];
     turn: { actorId: string; isPC: boolean; round: number } | null;
@@ -781,10 +782,19 @@ export class GameStateManager {
       art?: string;
       img?: string;
     }>;
-    bands: Array<{
+    /** The board: flat `y * width + x` index arrays the UI paints as tile layers. */
+    battlefield: {
+      width: number;
+      height: number;
+      walls: number[];
+      difficult: number[];
+      halfCover: number[];
+    };
+    tokens: Array<{
       id: string;
       side: 'party' | 'monsters';
-      band: string;
+      x: number;
+      y: number;
       hp: number;
       maxHp: number;
       down: boolean;
@@ -798,11 +808,19 @@ export class GameStateManager {
   } | null {
     if (!this.combat) return null;
     const t = this.combat.turnState();
-    const bands = [
+    const enc = this.combat.enc;
+    const posOf = (id: string): { x: number; y: number } => {
+      try {
+        return enc.posOf(id);
+      } catch {
+        return { x: 0, y: 0 };
+      }
+    };
+    const tokens = [
       ...this.party.members.map((m) => ({
         id: m.name,
         side: 'party' as const,
-        band: this.combatBandOf(m.name),
+        ...posOf(m.name),
         hp: Math.max(0, m.hp),
         maxHp: m.maxHP,
         down: m.hp <= 0,
@@ -810,10 +828,10 @@ export class GameStateManager {
         img: undefined as string | undefined,
         conditions: m.conditions.map((c) => c.name),
       })),
-      ...this.combat.enc.allies.map((ally) => ({
+      ...enc.allies.map((ally) => ({
         id: ally.name,
         side: 'party' as const,
-        band: this.combatBandOf(ally.name),
+        ...posOf(ally.name),
         hp: Math.max(0, ally.hp),
         maxHp: ally.maxHp,
         down: ally.isDown(),
@@ -824,7 +842,7 @@ export class GameStateManager {
       ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
         id: mon.name,
         side: 'monsters' as const,
-        band: this.combatBandOf(mon.name),
+        ...posOf(mon.name),
         hp: Math.max(0, mon.hp),
         maxHp: mon.maxHp,
         down: mon.isDown(),
@@ -833,28 +851,33 @@ export class GameStateManager {
         conditions: mon.conditions.map((c) => c.name),
       })),
     ];
-    const byId = new Map(bands.map((b) => [b.id, b]));
-    const order = this.combat.enc
+    const byId = new Map(tokens.map((b) => [b.id, b]));
+    const order = enc
       .initiativeOrder()
       .map((name) => byId.get(name))
-      .filter((b): b is (typeof bands)[number] => !!b)
+      .filter((b): b is (typeof tokens)[number] => !!b)
       .map((b) => ({ id: b.id, side: b.side, down: b.down, art: b.art, img: b.img }));
+    const bf = enc.battlefield;
+    const indices = (pred: (i: number) => boolean): number[] => {
+      const out: number[] = [];
+      for (let i = 0; i < bf.width * bf.height; i++) if (pred(i)) out.push(i);
+      return out;
+    };
     return {
       events: [...this.combat.log.events],
       turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
       choices: this.combat.choices(),
       intents: this.combat.intents(),
       order,
-      bands,
+      battlefield: {
+        width: bf.width,
+        height: bf.height,
+        walls: indices((i) => bf.wall[i] === true),
+        difficult: indices((i) => bf.terrain[i] === 'difficult'),
+        halfCover: indices((i) => bf.halfCover[i] === true),
+      },
+      tokens,
     };
-  }
-
-  private combatBandOf(id: string): string {
-    try {
-      return this.combat?.enc.bandOf(id) ?? '—';
-    } catch {
-      return '—';
-    }
   }
 
   currentRoom(): RoomNode {
@@ -1317,13 +1340,16 @@ export class GameStateManager {
         { seed: `${this.seed}:${roomId}`, kind: next.kind },
       );
       next.hydrated = true;
-      const enc = new BandEncounter({
+      const encSeed = `${this.seed}:${roomId}`;
+      const enc = new GridEncounter({
         party: this.party,
         monsters: this.pendingEncounter.monsters,
         initiativeBonus: this.mods.partyInitiativeBonus,
         allies: this.pendingAlly
           ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
           : undefined,
+        seed: encSeed,
+        battlefield: makeBattlefield(next.kind, encSeed),
       });
       const spellbook = await loadSpellbook(this.party);
       this.combat = new CombatSession(enc, {
@@ -2511,16 +2537,19 @@ export class GameStateManager {
     opts?: { initiativeBonus?: number },
   ): Promise<ActionResult | null> {
     this.pendingEncounter = enc;
-    const band = new BandEncounter({
+    const encSeed = `${this.seed}:${this.currentRoomId}:variant`;
+    const grid = new GridEncounter({
       party: this.party,
       monsters: enc.monsters,
       initiativeBonus: (this.mods.partyInitiativeBonus ?? 0) + (opts?.initiativeBonus ?? 0),
       allies: this.pendingAlly
         ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
         : undefined,
+      seed: encSeed,
+      battlefield: makeBattlefield('combat', encSeed),
     });
     const spellbook = await loadSpellbook(this.party);
-    this.combat = new CombatSession(band, {
+    this.combat = new CombatSession(grid, {
       spellbook,
       startOfCombat: {
         tempHpPerLevel: this.mods.startOfCombatTempHpPerLevel,
