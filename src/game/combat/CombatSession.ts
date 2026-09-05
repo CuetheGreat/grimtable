@@ -962,6 +962,14 @@ export class CombatSession {
         (c) => this.book?.get(c.spellSlug)?.kind === 'heal' && c.targetIds[0] === patient.name,
       );
       if (heal) return heal;
+      // Cleric out of heal spells with a *downed* ally in reach: spend Channel Divinity on
+      // Divine Spark to get them up. (Not for the merely-bloodied case — the resource is scarce.)
+      if (patient.isUnconscious()) {
+        const sparkHeal = choices.find(
+          (c) => c.kind === 'divineSpark' && c.heal && c.targetId === patient.name,
+        );
+        if (sparkHeal) return sparkHeal;
+      }
     }
 
     const isCaster = pc.cantripsKnown.length > 0 || pc.spellsPrepared.length > 0;
@@ -985,6 +993,22 @@ export class CombatSession {
     }
 
     if (!this.turn.hasActed) {
+      // Dragonborn: Breath Weapon replaces the attack when it would catch two or more.
+      const breath = choices.find((c) => c.kind === 'breathWeapon');
+      if (
+        breath &&
+        this.enc.enemiesOf(this.turn.actorId).filter((e) => e.band === band).length >= 2
+      ) {
+        return breath;
+      }
+
+      // Bard: open the fight by handing an inspiration die to an ally (it costs the action, so
+      // only worth it early, before the Bard's own damage matters much).
+      if (this.enc.round <= 1) {
+        const insp = choices.find((c) => c.kind === 'bardicInspiration');
+        if (insp) return insp;
+      }
+
       // AoE the most-crowded enemy band (2+ targets).
       const aoe = casts
         .filter((c) => {
@@ -1010,17 +1034,31 @@ export class CombatSession {
         const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
         if (cantrip) return cantrip;
       }
+
     }
 
     // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack. Prefer a
     // melee swing while something is in the band; fall back to the ranged option otherwise.
     if (attacks.length > 0) {
       const preferred = enemyInBand ? attacks.filter((a) => !a.ranged) : attacks;
-      return [...(preferred.length ? preferred : attacks)].sort(
+      const pool = preferred.length ? preferred : attacks;
+      const chosen = [...pool].sort(
         (a, b) =>
           (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
       )[0];
+      // Paladin: upgrade to the Smite variant against the same target when the extra radiant
+      // likely secures the kill (2-5d8 on top of the weapon hit), or it's the last enemy left.
+      const targetHp = this.enc.slot(chosen.targetId)?.ref.hp ?? 0;
+      const lastEnemy = this.enc.enemiesOf(this.turn.actorId).length === 1;
+      const smite = pool.find((a) => a.targetId === chosen.targetId && a.smiteSlotLevel);
+      if (smite && (targetHp <= 14 || lastEnemy)) return smite;
+      return chosen;
     }
+
+    // Monk: after the Attack action, spend a spare Focus Point on Flurry of Blows — it's a
+    // bonus action, so it never costs the main attack. Keep one point back for Stunning Strike.
+    const flurry = choices.find((c) => c.kind === 'flurryOfBlows');
+    if (flurry && (pc.getResource('Focus Points')?.current ?? 0) > 1) return flurry;
 
     // Non-caster with nothing in reach, or a caster out of everything: try a cantrip anyway.
     if (!this.turn.hasActed) {

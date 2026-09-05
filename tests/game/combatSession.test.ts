@@ -949,3 +949,99 @@ describe('Monk Flurry of Blows', () => {
     expect(p.members[0].getResource('Focus Points')!.current).toBe(3);
   });
 });
+
+describe('suggest() spends class resources (sim-fidelity, section B)', () => {
+  async function meleeVs(seed: string, pc: Character, monsterCount = 1) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = new Party({ members: [pc] });
+    const mons = await goblins(monsterCount);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { [pc.name]: 'melee' },
+      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+    });
+    return { p, mons, enc, session: new CombatSession(enc, {}) };
+  }
+
+  test('a Paladin suggest() upgrades to the Smite attack against a killable target', async () => {
+    const pally = new Character({
+      name: 'Rael',
+      abilityScores: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 14 },
+      maxHP: 30,
+      ac: 16,
+      level: 5,
+      characterClass: 'Paladin',
+      spellSlots: [0, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+      spellSlotsMax: [0, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+    });
+    applyClassFeatures(pally);
+    const { session } = await meleeVs('suggest-smite', pally);
+    const choice = session.suggest();
+    expect(choice.kind).toBe('attack');
+    expect(choice.kind === 'attack' && choice.smiteSlotLevel).toBeTruthy(); // goblin has 7 HP <= 14
+  });
+
+  test('a Monk suggest() spends a spare Focus Point on Flurry of Blows after attacking', async () => {
+    const monk = new Character({
+      name: 'Grip',
+      abilityScores: { str: 10, dex: 16, con: 14, int: 8, wis: 14, cha: 8 },
+      maxHP: 50,
+      ac: 15,
+      level: 5,
+      characterClass: 'Monk',
+      resources: [{ name: 'Focus Points', current: 3, max: 3, recharge: 'both' }],
+    });
+    applyClassFeatures(monk);
+    const { session } = await meleeVs('suggest-flurry', monk, 2);
+    // Spend the Attack action (and any Extra Attacks) first — that's what unlocks Flurry.
+    let guard = 0;
+    while (session.suggest().kind === 'attack' && guard++ < 5) {
+      session.act(session.suggest());
+    }
+    expect(session.suggest().kind).toBe('flurryOfBlows');
+  });
+
+  test('a Cleric suggest() spends Channel Divinity on Divine Spark to raise a downed ally', async () => {
+    const cleric = new Character({
+      name: 'Piety',
+      abilityScores: { str: 10, dex: 10, con: 12, int: 10, wis: 16, cha: 10 },
+      maxHP: 30,
+      ac: 16,
+      level: 5,
+      characterClass: 'Cleric',
+      spellSlots: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // out of heal slots
+      spellSlotsMax: [0, 3, 2, 0, 0, 0, 0, 0, 0, 0],
+      resources: [{ name: 'Channel Divinity', current: 1, max: 1, recharge: 'both' }],
+    });
+    applyClassFeatures(cleric);
+    const downed = new Character({
+      name: 'Bram',
+      abilityScores: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 8 },
+      maxHP: 40,
+      ac: 16,
+      level: 5,
+      characterClass: 'Fighter',
+    });
+    initializeRNG('suggest-spark');
+    wireDiceToSeededRng();
+    const p = new Party({ members: [cleric, downed] });
+    const mons = await goblins(1);
+    const enc = new BandEncounter({
+      party: p,
+      monsters: mons,
+      partyBands: { Piety: 'melee', Bram: 'melee' },
+      monsterBands: { [mons[0].name]: 'melee' },
+    });
+    p.member('Bram')!.takeDamage(p.member('Bram')!.maxHP); // down, not dead
+    const session = new CombatSession(enc, {});
+    let guard = 0;
+    while (session.turnState().actorId !== 'Piety' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    const choice = session.suggest();
+    expect(choice.kind).toBe('divineSpark');
+    expect(choice.kind === 'divineSpark' && choice.heal && choice.targetId === 'Bram').toBe(true);
+  });
+});
