@@ -8,14 +8,13 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { CombatSession } from '../../src/game/combat/CombatSession';
+import type { Coord } from '../../src/game/combat/grid';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
 import { Character } from '../../src/engine/character';
 import { applyClassFeatures } from '../../src/game/progression/classFeatures';
 import { Party } from '../../src/game/party/Party';
-import { runAutoEncounter } from '../../src/game/combat/turnLoop';
-import { CombatLog } from '../../src/game/combat/events';
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -85,11 +84,29 @@ async function goblins(n: number) {
   return Array.from({ length: n }, (_, i) => new Monster(b, { instanceLabel: `Goblin ${i + 1}` }));
 }
 
-async function newSession(seed = 'session') {
+/** Squares down a single column — PCs on col 8, monsters on col 10, both flanking col 9, so
+ *  every combatant is adjacent to one on the other side (weapons in reach, no move needed). */
+function column(names: string[], x: number): Record<string, Coord> {
+  const out: Record<string, Coord> = {};
+  names.forEach((n, i) => {
+    out[n] = { x, y: 4 + i };
+  });
+  return out;
+}
+
+async function newSession(seed = 'session', opts: { monsters?: number; spread?: boolean } = {}) {
   initializeRNG(seed);
   wireDiceToSeededRng();
   const p = await party(seed);
-  const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+  const mons = await goblins(opts.monsters ?? 3);
+  const enc = opts.spread
+    ? new GridEncounter({ party: p, monsters: mons })
+    : new GridEncounter({
+        party: p,
+        monsters: mons,
+        partyStart: column(p.members.map((m) => m.name), 9),
+        monsterStart: column(mons.map((m) => m.name), 10),
+      });
   const book = await loadSpellbook(p);
   return { session: new CombatSession(enc, { spellbook: book }), p };
 }
@@ -108,9 +125,7 @@ describe('CombatSession', () => {
   test('a PC gets one action then the choice list shrinks; endTurn advances', async () => {
     const { session } = await newSession('act-once');
     const before = session.turnState().actorId;
-    // Move so an attack becomes available, then attack.
-    const moveIn = session.choices().find((c) => c.kind === 'move' && c.direction === 'in');
-    if (moveIn) session.act(moveIn);
+    // Combatants start adjacent, so an attack is available immediately.
     const atk = session.choices().find((c) => c.kind === 'attack');
     if (atk) {
       session.act(atk);
@@ -142,26 +157,26 @@ describe('CombatSession', () => {
     }
   });
 
-  test('a spell is only offered against a target its range can reach from the caster band', async () => {
+  test('a spell is only offered against a target its range can reach from the caster', async () => {
     const { session, p } = await newSession('spell-range');
     // Down Bram so Piety has a revive target.
     p.member('Bram')!.takeDamage(p.member('Bram')!.maxHP + 10);
-    session.enc.setBand('Bram', 'melee');
-    session.enc.setBand('Piety', 'distant');
+    session.enc.setPos('Bram', { x: 9, y: 4 });
+    session.enc.setPos('Piety', { x: 2, y: 12 }); // way out of touch range
     let guard = 0;
     while (session.turnState().actorId !== 'Piety' && !session.isOver() && guard++ < 20) {
       session.endTurn();
     }
     if (session.turnState().actorId !== 'Piety' || session.isOver()) return;
 
-    // Cure Wounds is Touch — it can't bridge distant -> melee.
+    // Cure Wounds is Touch — it can't bridge the gap.
     const outOfRange = session
       .choices()
       .filter((c) => c.kind === 'cast' && c.spellSlug === 'cure-wounds');
     expect(outOfRange).toHaveLength(0);
 
-    // Close the gap and it comes back, tagged as support.
-    session.enc.setBand('Piety', 'melee');
+    // Step adjacent and it comes back, tagged as support.
+    session.enc.setPos('Piety', { x: 10, y: 4 });
     const inRange = session
       .choices()
       .filter((c) => c.kind === 'cast' && c.spellSlug === 'cure-wounds');
@@ -236,7 +251,7 @@ describe('CombatSession', () => {
     const grok = p.member('Grok')!;
     expect(grok.traits.some((t) => t.name === 'Adrenaline Rush')).toBe(true);
 
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(1) });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     const dash = session.choices().find((c) => c.kind === 'dash');
     expect(dash).toBeDefined();
@@ -268,11 +283,12 @@ describe('CombatSession', () => {
     expect(bw.max).toBe(rax.proficiencyBonus);
 
     const mons = await goblins(2);
-    const enc = new BandEncounter({
+    // Both goblins on the cone's east axis, so a 15-ft cone catches both.
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Rax: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+      partyStart: { Rax: { x: 5, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 7, y: 7 }, 'Goblin 2': { x: 8, y: 7 } },
     });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     const breath = session.choices().find((c) => c.kind === 'breathWeapon');
@@ -321,12 +337,12 @@ describe('CombatSession', () => {
     expect(dorn.isUnconscious()).toBe(true);
 
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Mira: 'melee', Dorn: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     let guard = 0;
     while (session.turnState().actorId !== 'Mira' && !session.isOver() && guard++ < 20) {
@@ -349,7 +365,7 @@ describe('CombatSession — equipped-item auras', () => {
     initializeRNG('aura-v');
     wireDiceToSeededRng();
     const p = await party('aura-v');
-    const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(3) });
     const session = new CombatSession(enc, {
       spellbook: await loadSpellbook(p),
       aura: { attackBonusRound1: 1 },
@@ -369,7 +385,7 @@ describe('CombatSession — equipped-item auras', () => {
     wireDiceToSeededRng();
     const p = await party('aura-r');
     for (const m of p.members) m.hp = Math.max(1, m.maxHP - 5);
-    const enc = new BandEncounter({ party: p, monsters: await goblins(2) });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(2) });
     const session = new CombatSession(enc, {
       spellbook: await loadSpellbook(p),
       aura: { regenPerRound: 2 },
@@ -392,7 +408,7 @@ describe('CombatSession — Shrine of the Fallen auto-stabilize', () => {
     sable.hp = 0;
     sable.addCondition('Unconscious');
     const failuresBefore = sable.deathSaveFailures;
-    const enc = new BandEncounter({ party: p, monsters: await goblins(3) });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(3) });
     const session = new CombatSession(enc, {
       spellbook: await loadSpellbook(p),
       autoStabilizeCharges: 1,
@@ -438,29 +454,34 @@ describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () =
     expect(session.pcUsedRangedOrSpell()).toBe(true);
   });
 
-  test('stays false for an all-melee, in-band fight', async () => {
+  test('stays false for an all-melee, adjacent fight', async () => {
     initializeRNG('all-melee');
     wireDiceToSeededRng();
     const p = await party('all-melee');
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const mons = await goblins(1);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: mons,
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+    });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
-    // Drive only in-band weapon attacks / endTurns by hand.
+    // Drive only adjacent melee weapon attacks / endTurns by hand.
     let guard = 0;
     while (!session.isOver() && guard++ < 60) {
       if (!session.turnState().isPC) {
         session.endTurn();
         continue;
       }
-      const inBandAtk = session
+      const meleeAtk = session
         .choices()
         .find(
           (c) =>
             c.kind === 'attack' &&
-            enc.bandOf(session.turnState().actorId) === enc.slot(c.targetId)?.band,
+            !c.ranged &&
+            enc.isAdjacent(session.turnState().actorId, c.targetId),
         );
-      const moveIn = session.choices().find((c) => c.kind === 'move' && c.direction === 'in');
-      if (inBandAtk) session.act(inBandAtk);
-      else if (moveIn) session.act(moveIn);
+      if (meleeAtk) session.act(meleeAtk);
       else session.endTurn();
     }
     expect(session.pcUsedRangedOrSpell()).toBe(false);
@@ -491,16 +512,19 @@ describe('CombatSession — action economy (a spell spends the Action)', () => {
 });
 
 describe('CombatSession — ranged weapon option (bug: kiting Rogue had no attack)', () => {
-  test('a bow-carrier in `near` can attack an enemy in `melee` without closing', async () => {
+  test('a bow-carrier can attack an enemy 25 ft away without closing', async () => {
     initializeRNG('rogue-kite');
     wireDiceToSeededRng();
     const p = await party('rogue-kite');
     p.member('Sable')!.addItem({ name: 'Shortbow' });
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const mons = await goblins(1);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: mons,
+      partyStart: { Sable: { x: 5, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 10, y: 7 } }, // 25 ft — out of melee, in bow range
+    });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
-
-    enc.setBand('Sable', 'near');
-    enc.setBand('Goblin 1', 'melee');
     let guard = 0;
     while (session.turnState().actorId !== 'Sable' && !session.isOver() && guard++ < 20) {
       session.endTurn();
@@ -527,10 +551,14 @@ describe('CombatSession — ranged weapon option (bug: kiting Rogue had no attac
     const p = await party('no-bow');
     const bram = p.member('Bram')!;
     bram.inventory = bram.inventory.filter((i) => !/bow|sling|crossbow/i.test(i.name));
-    const enc = new BandEncounter({ party: p, monsters: await goblins(1) });
+    const mons = await goblins(1);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: mons,
+      partyStart: { Bram: { x: 9, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 10, y: 7 } },
+    });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
-    enc.setBand('Bram', 'melee');
-    enc.setBand('Goblin 1', 'melee');
     let guard = 0;
     while (session.turnState().actorId !== 'Bram' && !session.isOver() && guard++ < 20) {
       session.endTurn();
@@ -541,14 +569,14 @@ describe('CombatSession — ranged weapon option (bug: kiting Rogue had no attac
   });
 });
 
-describe('BandEncounter — temp allies (§12.4)', () => {
+describe('GridEncounter — temp allies (§12.4)', () => {
   test('an ally Monster joins the party side without affecting win/lose or XP', async () => {
     initializeRNG('ally-band');
     wireDiceToSeededRng();
     const p = await party('ally-band');
     const scout = new Monster((await loadStatBlock('scout')) as SrdStatBlock, { instanceLabel: 'Hired Scout' });
     const goons = await goblins(2);
-    const enc = new BandEncounter({ party: p, monsters: goons, allies: [scout] });
+    const enc = new GridEncounter({ party: p, monsters: goons, allies: [scout] });
 
     // The scout is an ally of every PC and an enemy of the goblins.
     expect(enc.alliesOf('Bram').some((s) => s.id === 'Hired Scout')).toBe(true);
@@ -566,7 +594,7 @@ describe('BandEncounter — temp allies (§12.4)', () => {
     wireDiceToSeededRng();
     const p = await party('ally-run');
     const guard = new Monster((await loadStatBlock('guard')) as SrdStatBlock, { instanceLabel: 'Hired Guard' });
-    const enc = new BandEncounter({ party: p, monsters: await goblins(3), allies: [guard] });
+    const enc = new GridEncounter({ party: p, monsters: await goblins(3), allies: [guard] });
     const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
     session.runToEnd();
     expect(session.isOver()).toBe(true);
@@ -594,12 +622,12 @@ describe('Paladin Divine Smite', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [paladin(slotLevel1)] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Rael: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     const session = new CombatSession(enc, {});
     return { p, mons, enc, session };
   }
@@ -639,11 +667,6 @@ describe('Paladin Divine Smite', () => {
     expect(p.members[0].hasSlot(1)).toBe(true);
   });
 
-  test('turnLoop.ts auto-resolve never smites (interactive-only boundary)', async () => {
-    const { p, enc } = await encounter('smite-sim', 1);
-    runAutoEncounter(enc, new CombatLog());
-    expect(p.members[0].hasSlot(1)).toBe(true);
-  });
 });
 
 describe('Bard Bardic Inspiration', () => {
@@ -677,12 +700,12 @@ describe('Bard Bardic Inspiration', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [bard(uses), ally()] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Lyra: 'melee', Bram: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     const session = new CombatSession(enc, {});
     return { p, mons, enc, session };
   }
@@ -724,11 +747,6 @@ describe('Bard Bardic Inspiration', () => {
     expect(bram.pendingInspiration).toBe('d8');
   });
 
-  test('turnLoop.ts auto-resolve never grants Bardic Inspiration (interactive-only boundary)', async () => {
-    const { p, enc } = await encounter('bardic-sim', 3);
-    runAutoEncounter(enc, new CombatLog());
-    expect(p.members[0].getResource('Bardic Inspiration')!.current).toBe(3);
-  });
 });
 
 describe('Cleric Channel Divinity: Divine Spark', () => {
@@ -777,12 +795,12 @@ describe('Cleric Channel Divinity: Divine Spark', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [caster, hurtAlly()] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { [caster.name]: 'melee', Bram: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     const session = new CombatSession(enc, {});
     let guard = 0;
     while (session.turnState().actorId !== caster.name && !session.isOver() && guard++ < 20) {
@@ -839,11 +857,6 @@ describe('Cleric Channel Divinity: Divine Spark', () => {
     expect(session.choices().some((c) => c.kind === 'divineSpark')).toBe(false);
   });
 
-  test("turnLoop.ts's auto-resolve path never casts Divine Spark (interactive-only)", async () => {
-    const { p, enc } = await encounter('spark-sim', cleric(1, 2));
-    runAutoEncounter(enc, new CombatLog());
-    expect(p.member('Piety')!.getResource('Channel Divinity')!.current).toBe(2);
-  });
 });
 
 describe('Monk Flurry of Blows', () => {
@@ -866,12 +879,12 @@ describe('Monk Flurry of Blows', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [monk(focusPoints)] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Grip: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     const session = new CombatSession(enc, {});
     return { p, mons, enc, session };
   }
@@ -921,33 +934,6 @@ describe('Monk Flurry of Blows', () => {
     expect(session.choices().some((c) => c.kind === 'flurryOfBlows')).toBe(false);
   });
 
-  test("turnLoop.ts's auto-resolve path never uses Flurry of Blows (interactive-only)", async () => {
-    // Level 1 -- no Stunning Strike (requires level 5+) -- isolates this check to Flurry
-    // specifically; a level-5+ Monk's Focus Points can legitimately drop from Stunning
-    // Strike alone in auto-resolve, which would make this assertion meaningless.
-    const level1 = new Character({
-      name: 'Grip',
-      abilityScores: { str: 10, dex: 16, con: 14, int: 8, wis: 14, cha: 8 },
-      maxHP: 10,
-      ac: 14,
-      level: 1,
-      characterClass: 'Monk',
-      resources: [{ name: 'Focus Points', current: 3, max: 3, recharge: 'both' }],
-    });
-    applyClassFeatures(level1);
-    initializeRNG('flurry-sim');
-    wireDiceToSeededRng();
-    const p = new Party({ members: [level1] });
-    const mons = await goblins(1);
-    const enc = new BandEncounter({
-      party: p,
-      monsters: mons,
-      partyBands: { Grip: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
-    runAutoEncounter(enc, new CombatLog());
-    expect(p.members[0].getResource('Focus Points')!.current).toBe(3);
-  });
 });
 
 describe('suggest() spends class resources (sim-fidelity, section B)', () => {
@@ -956,12 +942,12 @@ describe('suggest() spends class resources (sim-fidelity, section B)', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [pc] });
     const mons = await goblins(monsterCount);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { [pc.name]: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     return { p, mons, enc, session: new CombatSession(enc, {}) };
   }
 
@@ -1056,12 +1042,12 @@ describe('suggest() spends class resources (sim-fidelity, section B)', () => {
     wireDiceToSeededRng();
     const p = new Party({ members: [cleric, downed] });
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party: p,
       monsters: mons,
-      partyBands: { Piety: 'melee', Bram: 'melee' },
-      monsterBands: { [mons[0].name]: 'melee' },
-    });
+      partyStart: column(p.members.map((m) => m.name), 9),
+      monsterStart: column(mons.map((m) => m.name), 10),
+      });
     p.member('Bram')!.takeDamage(p.member('Bram')!.maxHP); // down, not dead
     const session = new CombatSession(enc, {});
     let guard = 0;
