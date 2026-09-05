@@ -70,23 +70,25 @@ export const SPELL_OVERLAY: Record<string, SpellOverlay> = {
   'vicious-mockery': { kind: 'save-damage', onSave: 'none' },
   'produce-flame': { kind: 'attack-damage', onSave: 'none' },
 
-  // --- Save-for-half AoE damage --- (SRD shape_type/shape_size drives the template; line needs
-  //     an explicit length since its shape_size is the 5-ft width)
-  fireball: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  'burning-hands': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  thunderwave: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  shatter: { kind: 'save-damage', onSave: 'half', aoe: 'band' },
+  // --- Save-for-half AoE damage --- The SRD `shape_type`/`shape_size` pair drives the grid
+  //     template (see `deriveTemplate`): sphere / cube / cone / line all resolve to their real
+  //     geometry. `aoe: 'band'` is only the last-resort fallback for a record with *no* shape,
+  //     so it belongs on genuine spheres only; a `line` still needs an explicit length since
+  //     its `shape_size` is the 5-ft width.
+  fireball: { kind: 'save-damage', onSave: 'half', aoe: 'band' }, // 20-ft sphere
+  'burning-hands': { kind: 'save-damage', onSave: 'half' }, // 15-ft cone (SRD shape)
+  thunderwave: { kind: 'save-damage', onSave: 'half' }, // 15-ft cube (SRD shape)
+  shatter: { kind: 'save-damage', onSave: 'half', aoe: 'band' }, // 10-ft sphere
   'lightning-bolt': {
     kind: 'save-damage',
     onSave: 'half',
-    aoe: 'band',
     template: { shape: 'line', lengthFt: 100, widthFt: 5 },
   },
-  'cone-of-cold': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  'ice-storm': { kind: 'save-damage', onSave: 'half', aoe: 'band' },
-  fear: { kind: 'save-condition', onSave: 'negate', condition: 'Frightened', aoe: 'band' },
-  'faerie-fire': { kind: 'save-condition', onSave: 'negate', condition: 'Faerie Fire', aoe: 'band' },
-  'hypnotic-pattern': { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated', aoe: 'band' },
+  'cone-of-cold': { kind: 'save-damage', onSave: 'half' }, // 60-ft cone (SRD shape)
+  'ice-storm': { kind: 'save-damage', onSave: 'half', aoe: 'band' }, // no SRD shape → 20-ft sphere
+  fear: { kind: 'save-condition', onSave: 'negate', condition: 'Frightened' }, // 30-ft cone
+  'faerie-fire': { kind: 'save-condition', onSave: 'negate', condition: 'Faerie Fire' }, // 20-ft cube
+  'hypnotic-pattern': { kind: 'save-condition', onSave: 'negate', condition: 'Incapacitated' }, // 30-ft cube
 
   // --- Single-target attack-roll damage ---
   'guiding-bolt': { kind: 'attack-damage', onSave: 'none' },

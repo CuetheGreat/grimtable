@@ -1059,3 +1059,63 @@ describe('suggest() spends class resources (sim-fidelity, section B)', () => {
     expect(choice.kind === 'divineSpark' && choice.heal && choice.targetId === 'Bram').toBe(true);
   });
 });
+
+describe('CombatSession — movement wiring', () => {
+  async function fighterVsGoblin(seed: string, bram: Coord, goblin: Coord) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const p = await party(seed);
+    const mons = await goblins(1);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: mons,
+      partyStart: { Bram: bram, Wren: { x: 1, y: 1 }, Piety: { x: 2, y: 1 }, Sable: { x: 3, y: 1 } },
+      monsterStart: { 'Goblin 1': goblin },
+    });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    return { session, enc, p };
+  }
+
+  test('a moveTo beyond feetLeft is clipped to the movement budget, never walked for free', async () => {
+    const { session, enc } = await fighterVsGoblin('move-clip', { x: 5, y: 7 }, { x: 20, y: 7 });
+    let guard = 0;
+    while (session.turnState().actorId !== 'Bram' && !session.isOver() && guard++ < 20) {
+      session.endTurn();
+    }
+    if (session.turnState().actorId !== 'Bram') return;
+
+    const budgetFt = session.turnState().feetLeft;
+    expect(budgetFt).toBeGreaterThan(0);
+    // Ask to sprint 15 squares in one moveTo (UI sends only `dest`, `path: []`).
+    session.act({ kind: 'moveTo', dest: { x: 20, y: 7 }, path: [], label: 'run' });
+
+    const end = enc.posOf('Bram');
+    const movedFt = Math.max(Math.abs(end.x - 5), Math.abs(end.y - 7)) * 5;
+    expect(movedFt).toBeLessThanOrEqual(budgetFt); // clipped, not teleported
+    expect(end.x).toBeLessThan(20);
+    expect(session.turnState().feetLeft).toBeGreaterThanOrEqual(0);
+  });
+
+  test('Disengage stops provoking after the turn it was used, not forever', async () => {
+    const { session } = await fighterVsGoblin('diseng-leak', { x: 9, y: 7 }, { x: 10, y: 7 });
+    const toBram = () => {
+      let guard = 0;
+      while (session.turnState().actorId !== 'Bram' && !session.isOver() && guard++ < 30) {
+        session.endTurn();
+      }
+      return session.turnState().actorId === 'Bram' && !session.isOver();
+    };
+
+    if (!toBram()) return;
+    session.act({ kind: 'disengage', label: 'Disengage' });
+    session.endTurn();
+
+    if (!toBram()) return; // Bram's next turn, a full round later
+    const events = session.act({ kind: 'moveTo', dest: { x: 4, y: 7 }, path: [], label: 'fall back' });
+    const move = events.find((e) => e.kind === 'move');
+    expect(move).toBeTruthy();
+    // The `disengage:` flag must have been cleared at endTurn — leaving the goblin's reach
+    // now provokes an opportunity attack again.
+    expect(move && 'provokedFrom' in move && move.provokedFrom).toContain('Goblin 1');
+  });
+});

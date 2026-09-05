@@ -795,6 +795,8 @@ export class GameStateManager {
       side: 'party' | 'monsters';
       x: number;
       y: number;
+      /** Squares per side the token occupies (Large = 2, Huge = 3, Gargantuan = 4; else 1). */
+      size: number;
       hp: number;
       maxHp: number;
       down: boolean;
@@ -812,7 +814,10 @@ export class GameStateManager {
     const posOf = (id: string): { x: number; y: number } => {
       try {
         return enc.posOf(id);
-      } catch {
+      } catch (err) {
+        // Should never happen now that the token list is sourced from `enc` itself. Warn
+        // loudly rather than silently stacking a token at the origin.
+        console.warn(`combatView: no grid position for "${id}"`, err);
         return { x: 0, y: 0 };
       }
     };
@@ -821,6 +826,7 @@ export class GameStateManager {
         id: m.name,
         side: 'party' as const,
         ...posOf(m.name),
+        size: 1,
         hp: Math.max(0, m.hp),
         maxHp: m.maxHP,
         down: m.hp <= 0,
@@ -832,6 +838,7 @@ export class GameStateManager {
         id: ally.name,
         side: 'party' as const,
         ...posOf(ally.name),
+        size: ally.footprint,
         hp: Math.max(0, ally.hp),
         maxHp: ally.maxHp,
         down: ally.isDown(),
@@ -839,10 +846,11 @@ export class GameStateManager {
         img: ally.block.image,
         conditions: ally.conditions.map((c) => c.name),
       })),
-      ...(this.pendingEncounter?.monsters ?? []).map((mon) => ({
+      ...enc.monsters.map((mon) => ({
         id: mon.name,
         side: 'monsters' as const,
         ...posOf(mon.name),
+        size: mon.footprint,
         hp: Math.max(0, mon.hp),
         maxHp: mon.maxHp,
         down: mon.isDown(),

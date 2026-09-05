@@ -123,7 +123,7 @@ export function resolveSpell(
     targets = enc
       .enemiesOf(casterId)
       .concat(enc.alliesOf(casterId))
-      .filter((s) => hit.has(`${s.pos.x},${s.pos.y}`))
+      .filter((s) => enc.cellsOf(s.id).some((c) => hit.has(`${c.x},${c.y}`)))
       .map((s) => s.id);
   } else {
     // Non-templated multi-target: an ally-facing cluster spell (Mass Healing Word, Bless) hits
@@ -135,6 +135,23 @@ export function resolveSpell(
         ? opts.targetIds.length
         : targetCountForCast(effect, slotLevel || effect.level);
     targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
+    // Range + line-of-sight gate for the offensive non-templated branches. The per-target
+    // `switch` below only re-checked this in `attack-damage`, so `suggest()` / `runToEnd()` /
+    // any direct caller could land Hold Person, a save-damage bolt or Magic Missile through a
+    // wall or past range. (`CombatSession.castChoices` pre-filters interactive play; this guards
+    // the rest.) Heal / buff branches target allies the caller chose and are left as-is.
+    const offensive =
+      effect.kind === 'attack-damage' ||
+      effect.kind === 'save-damage' ||
+      effect.kind === 'save-condition' ||
+      effect.kind === 'auto-damage';
+    if (offensive) {
+      const had = targets.length;
+      targets = targets.filter((id) => enc.canReach(casterId, id, effect.range));
+      if (had > 0 && targets.length === 0) {
+        return { cast: false, reason: 'no target in range / line of sight' };
+      }
+    }
   }
 
   if (!effect.isCantrip) {

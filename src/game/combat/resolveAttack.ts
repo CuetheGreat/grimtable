@@ -10,7 +10,7 @@
 import { Character, type Condition } from '../../engine/character';
 import { rollD20, rollDamage, rollDie, parseNotation } from '../../engine/dice';
 import type { GridEncounter } from './GridEncounter';
-import { chebyshevFeet, templateSquares, type Coord } from './grid';
+import { templateSquares, type Coord } from './grid';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
 import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapons';
@@ -151,7 +151,7 @@ function runAttack(
   const targetSlot = enc.slot(targetId)!;
   const withinMelee = enc.isAdjacent(attackerId, targetId);
   const [normalRange, longRange] = shape.rangeFeet;
-  const gapFt = chebyshevFeet(enc.posOf(attackerId), enc.posOf(targetId));
+  const gapFt = enc.feetBetween(attackerId, targetId);
 
   // Range/reach gating: past the weapon's long range, or with no line of sight, is an auto-miss.
   if (!enc.canReach(attackerId, targetId, longRange)) {
@@ -499,7 +499,7 @@ export function resolveBreathWeapon(
   );
 
   for (const e of enc.enemiesOf(pcId)) {
-    if (!cone.has(`${e.pos.x},${e.pos.y}`)) continue;
+    if (!enc.cellsOf(e.id).some((c) => cone.has(`${c.x},${c.y}`))) continue;
     const ref = enc.slot(e.id)?.ref;
     if (!(ref instanceof Monster)) continue;
     const save = ref.savingThrow('dex', dc);

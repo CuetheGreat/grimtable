@@ -23,7 +23,7 @@ import {
 } from './resolveAttack';
 import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveDeathSaveTurn } from './deathSaves';
-import { chebyshev, chebyshevFeet, pathCostFt, templateSquares, within, type Coord } from './grid';
+import { chebyshev, chebyshevFeet, pathCostFt, templateSquares, type Coord } from './grid';
 import { entryCostFt } from './battlefield';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
@@ -513,20 +513,20 @@ export class CombatSession {
         const bounds = { width: this.enc.battlefield.width, height: this.enc.battlefield.height };
         const alliesById = new Set(allies.map((a) => a.id));
         const seen = new Set<string>();
+        // Footprint-aware, to match `resolveSpell`: a Large+ creature is a legal placement /
+        // is caught when *any* of its occupied cells qualifies, not just its anchor square.
+        const inTemplate = (id: string, squares: Set<string>) =>
+          this.enc.cellsOf(id).some((c) => squares.has(`${c.x},${c.y}`));
         const placements = directional
           ? enemies
-          : enemies.filter(
-              (e) => within(casterPos, e.pos, eff.range) && this.enc.lineOfSightPos(casterPos, e.pos),
-            );
+          : enemies.filter((e) => this.enc.canReach(actorId, e.id, eff.range));
         for (const spot of placements) {
           const squares = new Set(
             templateSquares(tmpl, directional ? casterPos : spot.pos, spot.pos, bounds).map(
               (c) => `${c.x},${c.y}`,
             ),
           );
-          const caught = [...enemies, ...allies].filter((c) =>
-            squares.has(`${c.pos.x},${c.pos.y}`),
-          );
+          const caught = [...enemies, ...allies].filter((c) => inTemplate(c.id, squares));
           const nEnemies = caught.filter((c) => !alliesById.has(c.id)).length;
           const nAllies = caught.length - nEnemies;
           if (nEnemies === 0) continue;
@@ -613,15 +613,29 @@ export class CombatSession {
         // until the player picks a square and it comes back as 'moveTo'.
         break;
       case 'moveTo': {
-        const path =
+        const requested =
           choice.path.length > 1
             ? choice.path
             : (this.enc.pathBetween(actorId, choice.dest) ?? [this.enc.posOf(actorId)]);
+        // Clip to what `feetLeft` actually pays for. The UI only offers reachable squares, but a
+        // direct `combatChoice` call can hand us a farther `dest`; walking it for free let a PC
+        // teleport across the board.
+        const cost = (c: Coord) => entryCostFt(this.enc.battlefield, c);
+        let spent = 0;
+        let cut = requested.length;
+        for (let i = 1; i < requested.length; i++) {
+          spent += cost(requested[i]);
+          if (spent > this.turn.feetLeft) {
+            cut = i;
+            break;
+          }
+        }
+        const path = requested.slice(0, cut);
         const disengaged = this.dodgers.has(`disengage:${actorId}`);
         const mv = this.enc.move(actorId, path, { disengaged });
         this.turn.feetLeft = Math.max(
           0,
-          this.turn.feetLeft - pathCostFt(path, (c) => entryCostFt(this.enc.battlefield, c)),
+          this.turn.feetLeft - pathCostFt(path, cost),
         );
         this.log.push({
           kind: 'move',
@@ -804,7 +818,10 @@ export class CombatSession {
 
   /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
   endTurn(): void {
+    // Clear both keys: `dodge` stores the bare id, `disengage` stores `disengage:<id>`.
+    // Missing the second one leaves a PC permanently un-provokable after one Disengage.
     this.dodgers.delete(this.turn.actorId);
+    this.dodgers.delete(`disengage:${this.turn.actorId}`);
     // A PC knocked out during their own turn (e.g. by an opportunity attack while moving) still
     // owes this turn's death save — `advanceThroughNonPlayers` below starts from the *next*
     // slot, so it would otherwise skip them until next round.
@@ -826,6 +843,10 @@ export class CombatSession {
   private beginTurn(actorId: string): TurnState {
     const slot = this.enc.slot(actorId)!;
     const isPC = slot.ref instanceof Character;
+    // Monsters carry no `feetLeft` budget by design: their only movement is the single
+    // pre-attack close-in step in `runMonsterTurn`, taken when nothing is already in reach.
+    // A monster in reach of one PC deliberately does not reposition to a lower-HP target or
+    // spread out of a party AoE — the naive-play balance sim is tuned against this behaviour.
     const feet = isPC ? this.pcSpeed(actorId) : 0;
     // Barbarian Path of the Berserker — Frenzy: an extra attack each turn while Raging (a
     // stand-in for the SRD bonus-action attack).

@@ -18,12 +18,13 @@ export const TUNING = {
   /**
    * Rolled monster damage is multiplied by this before it lands (after crit/bonus dice, before
    * Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never spends a turn
-   * disengaging or kiting, so raw 5e monster damage over-punishes it. 0.9 held the band-model
-   * sim at ~67%; the grid move (monsters start `GRID.START_SEPARATION` away and spend a round or
-   * two closing) pushed the naive win rate to ~96%, and `START_SEPARATION` (not this scale) is
-   * the lever that brought it back to ~67%.
+   * disengaging or kiting, so raw 5e monster damage over-punishes it. History: 0.9 held the
+   * *band-model* sim at ~67%. The grid migration (real AoE templates, footprint math, an
+   * in-band start formation) left naive alpha-strikes far stronger than the band model assumed
+   * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
+   * scale is now the lever. 1.25 brings the 24-seed naive win rate back to ~67% (TPKs f7–f15).
    */
-  MONSTER_DAMAGE_SCALE: 0.9,
+  MONSTER_DAMAGE_SCALE: 1.25,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,

@@ -18,6 +18,7 @@ import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import { blankBattlefield } from '../../src/game/combat/battlefield';
 import type { Coord } from '../../src/game/combat/grid';
 import { CombatLog } from '../../src/game/combat/events';
 import { resolveSpell } from '../../src/game/combat/resolveSpell';
@@ -598,5 +599,37 @@ describe('resolveSpell in combat', () => {
     expect(log.ofKind('concentration').some((e) => e.broken && e.spell === 'Hold Person')).toBe(
       true,
     );
+  });
+
+  test('a non-templated offensive spell will not land through a wall (auto-resolver path)', async () => {
+    initializeRNG('spell-wall');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const bf = blankBattlefield();
+    bf.wall[7 * bf.width + 13] = true; // wall square between caster and target
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      battlefield: bf,
+      partyStart: { Piety: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 16, y: 7 } }, // in Hold Person's 60 ft, but wall-occluded
+    });
+    const piety = party.member('Piety')!;
+    piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
+    piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
+    const slotsBefore = piety.spellSlots[2];
+
+    const r = resolveSpell(
+      enc,
+      'Piety',
+      await spell('hold-person'),
+      { slotLevel: 2, targetIds: ['Goblin 1'] },
+      new CombatLog(),
+    );
+
+    expect(r.cast).toBe(false);
+    expect(mons[0].hasCondition('Paralyzed')).toBe(false);
+    expect(piety.spellSlots[2]).toBe(slotsBefore); // slot not burned
   });
 });

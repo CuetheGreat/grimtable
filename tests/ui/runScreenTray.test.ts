@@ -74,3 +74,46 @@ describe('groupByAction — Bardic Inspiration reachability', () => {
     expect(support).toBeUndefined();
   });
 });
+
+describe('groupByAction — class-feature actions that only fired via Auto-resolve before', () => {
+  test('Breath Weapon lands in the Attack group as a one-click (no-target) action', () => {
+    const breath: CombatChoice = { kind: 'breathWeapon', aim: { x: 4, y: 4 }, label: 'Breath Weapon' };
+    const attack = groupByAction([breath]).find((g) => g.title === 'Attack');
+    expect(attack).toBeDefined();
+    const action = attack!.actions.find((a) => a.subChoices[0]?.kind === 'breathWeapon');
+    expect(action).toBeDefined();
+    expect(action!.noTarget).toBe(true);
+  });
+
+  test("Healer's Kit collapses to one Support action with a sub-choice per target", () => {
+    const a: CombatChoice = { kind: 'healKit', targetId: 'Bram', label: "Healer's Kit → Bram" };
+    const b: CombatChoice = { kind: 'healKit', targetId: 'Wren', label: "Healer's Kit → Wren" };
+    const support = groupByAction([a, b]).find((g) => g.title === 'Support')!;
+    const action = support.actions.find((x) => x.key === 'healKit')!;
+    expect(action.subChoices).toEqual([a, b]);
+    expect(action.targetIds).toEqual(['Bram', 'Wren']);
+    expect(action.noTarget).toBe(false);
+  });
+
+  test('Divine Spark surfaces both its heal and damage variants under one Support action', () => {
+    const heal: CombatChoice = { kind: 'divineSpark', targetId: 'Bram', heal: true, label: 'Divine Spark → Bram' };
+    const zap: CombatChoice = { kind: 'divineSpark', targetId: 'Goblin 1', heal: false, label: 'Divine Spark → Goblin 1' };
+    const support = groupByAction([heal, zap]).find((g) => g.title === 'Support')!;
+    const action = support.actions.find((x) => x.key === 'divineSpark')!;
+    expect(action.subChoices).toEqual([heal, zap]);
+    expect(action.targetIds).toEqual(['Bram', 'Goblin 1']);
+  });
+
+  test('Flurry of Blows surfaces in the Spells group with a sub-choice per enemy', () => {
+    const f1: CombatChoice = { kind: 'flurryOfBlows', targetId: 'Goblin 1', label: 'Flurry of Blows → Goblin 1' };
+    const f2: CombatChoice = { kind: 'flurryOfBlows', targetId: 'Goblin 2', label: 'Flurry of Blows → Goblin 2' };
+    const spells = groupByAction([f1, f2]).find((g) => g.title === 'Spells')!;
+    const action = spells.actions.find((x) => x.key === 'flurryOfBlows')!;
+    expect(action.subChoices).toEqual([f1, f2]);
+    expect(action.targetIds).toEqual(['Goblin 1', 'Goblin 2']);
+  });
+
+  test('none of the four offered: no phantom groups', () => {
+    expect(groupByAction([])).toEqual([]);
+  });
+});

@@ -84,6 +84,20 @@ describe('start placement', () => {
     const enc = await makeEnc('override', { partyStart: { Bram: { x: 10, y: 7 } } });
     expect(enc.posOf('Bram')).toEqual({ x: 10, y: 7 });
   });
+
+  test('seed jitter actually varies the formation across seeds', async () => {
+    // The `:positions` sub-seed drives an in-place shuffle of the free column squares. A prior
+    // bug shuffled a throwaway `slice`, so every seed opened in the identical formation.
+    const names = ['Bram', 'Wren', 'Piety', 'Sable'];
+    const layoutFor = async (seed: string) => {
+      const enc = await makeEnc(seed);
+      return names.map((n) => ckey(enc.posOf(n))).join('|');
+    };
+    const a = await layoutFor('jitter-a');
+    const b = await layoutFor('jitter-b');
+    const c = await layoutFor('jitter-c');
+    expect(new Set([a, b, c]).size).toBeGreaterThan(1);
+  });
 });
 
 describe('move / opportunity attacks', () => {
@@ -180,6 +194,25 @@ describe('sight / reach / cover / flanking', () => {
     expect(enc.flanked('Goblin 1', 'Bram')).toBe(true); // Sable is directly opposite
     enc.setPos('Sable', { x: 9, y: 8 }); // now same side as Bram
     expect(enc.flanked('Goblin 1', 'Bram')).toBe(false);
+  });
+
+  test('flanking a Large (2×2) target pivots on one consistent target cell', async () => {
+    const p = await party('flank-lg');
+    const ogreBlock = (await loadStatBlock('ogre')) as SrdStatBlock;
+    const ogre = new Monster(ogreBlock, { instanceLabel: 'Ogre' });
+    expect(ogre.footprint).toBe(2);
+    // Ogre body occupies { (12,7),(13,7),(12,8),(13,8) }. Both flankers sit diagonally
+    // opposite across the ogre's NW corner cell (12,7): Bram SW of it, Sable NE of it.
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [ogre],
+      seed: 'flank-lg',
+      partyStart: { Bram: { x: 11, y: 8 }, Sable: { x: 13, y: 6 } },
+      monsterStart: { Ogre: { x: 12, y: 7 } },
+    });
+    expect(enc.flanked('Ogre', 'Bram')).toBe(true);
+    enc.setPos('Sable', { x: 11, y: 6 }); // now NW — same side as Bram relative to (12,7)
+    expect(enc.flanked('Ogre', 'Bram')).toBe(false);
   });
 });
 

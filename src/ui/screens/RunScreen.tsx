@@ -771,15 +771,33 @@ function CombatView() {
               }}
             >
               {tok && (
-                <Token
-                  c={tok}
-                  active={tok.id === actorId}
-                  fx={fx.filter((f) => f.targetId === tok.id)}
-                  previewed={pending ? isTarget : previewed.includes(tok.id)}
-                  selectable={isTarget}
-                  onSelect={selectTarget}
-                  intent={tok.side === 'monsters' ? intentByMonster.get(tok.id) : undefined}
-                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    // A Large+ token spans its whole footprint (n cells + the 1px gaps between).
+                    width: tok.size * CELL + (tok.size - 1),
+                    height: tok.size * CELL + (tok.size - 1),
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 3,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <span style={{ pointerEvents: 'auto' }}>
+                    <Token
+                      c={tok}
+                      active={tok.id === actorId}
+                      fx={fx.filter((f) => f.targetId === tok.id)}
+                      previewed={pending ? isTarget : previewed.includes(tok.id)}
+                      selectable={isTarget}
+                      onSelect={selectTarget}
+                      intent={tok.side === 'monsters' ? intentByMonster.get(tok.id) : undefined}
+                    />
+                  </span>
+                </div>
               )}
             </div>
           );
@@ -923,34 +941,45 @@ export function groupByAction(
     }));
   };
 
-  // One tray action for Bardic Inspiration, one sub-choice per eligible ally (same
-  // one-action-many-targets shape as attacks/casts).
-  const bardicInspirations = choices.filter(
-    (c): c is Extract<CombatChoice, { kind: 'bardicInspiration' }> =>
-      c.kind === 'bardicInspiration',
-  );
-  const bardicInspirationActions: TrayAction[] = bardicInspirations.length
-    ? [
-        {
-          key: 'bardicInspiration',
-          label: 'Bardic Inspiration',
-          subChoices: bardicInspirations,
-          targetIds: uniq(bardicInspirations.flatMap(targetsOf)),
-          noTarget: false,
-        },
-      ]
-    : [];
+  // Collapse every choice of one kind into a single tray action, one sub-choice per target
+  // (the same one-action-many-targets shape as attacks/casts). Bardic Inspiration, Healer's
+  // Kit, Divine Spark and Flurry of Blows all use this.
+  const targetGroup = (kind: CombatChoice['kind'], key: string, label: string): TrayAction[] => {
+    const subs = choices.filter((c) => c.kind === kind);
+    if (subs.length === 0) return [];
+    return [
+      {
+        key,
+        label,
+        subChoices: subs,
+        targetIds: uniq(subs.flatMap(targetsOf)),
+        noTarget: false,
+      },
+    ];
+  };
+
+  // Dragonborn Breath Weapon: `choices()` emits a single entry with the aim square already
+  // picked, so it fires on one click like Dash / Second Wind.
+  const breathWeapon = choices.filter((c) => c.kind === 'breathWeapon');
 
   return [
-    { title: 'Attack', actions: attackActions },
+    { title: 'Attack', actions: [...attackActions, ...asFlat(breathWeapon)] },
     {
       title: 'Support',
       actions: [
         ...castActions(casts.filter((c) => c.castKind === 'support')),
-        ...bardicInspirationActions,
+        ...targetGroup('bardicInspiration', 'bardicInspiration', 'Bardic Inspiration'),
+        ...targetGroup('healKit', 'healKit', "Healer's Kit"),
+        ...targetGroup('divineSpark', 'divineSpark', 'Divine Spark'),
       ],
     },
-    { title: 'Spells', actions: castActions(casts.filter((c) => c.castKind === 'attack')) },
+    {
+      title: 'Spells',
+      actions: [
+        ...castActions(casts.filter((c) => c.castKind === 'attack')),
+        ...targetGroup('flurryOfBlows', 'flurryOfBlows', 'Flurry of Blows'),
+      ],
+    },
     { title: 'Move', actions: asFlat(flat) },
     { title: '', actions: asFlat(endTurn) },
   ].filter((g) => g.actions.length > 0);
@@ -962,7 +991,14 @@ const EMPTY_PREVIEW: string[] = [];
 function targetsOf(choice: CombatChoice): string[] {
   if (choice.kind === 'attack') return [choice.targetId];
   if (choice.kind === 'cast') return choice.targetIds;
-  if (choice.kind === 'bardicInspiration') return [choice.targetId];
+  if (
+    choice.kind === 'bardicInspiration' ||
+    choice.kind === 'healKit' ||
+    choice.kind === 'divineSpark' ||
+    choice.kind === 'flurryOfBlows'
+  ) {
+    return [choice.targetId];
+  }
   return [];
 }
 
@@ -998,6 +1034,8 @@ type BandCombatant = {
   side: 'party' | 'monsters';
   x: number;
   y: number;
+  /** Squares per side (Large = 2, Huge = 3, Gargantuan = 4; else 1). */
+  size: number;
   hp: number;
   maxHp: number;
   down: boolean;
@@ -1114,7 +1152,8 @@ function Token({
   const lastShake = [...fx].reverse().find((f) => f.shake > 0);
   const classes = [active && 'gt-turnmark', previewed && 'gt-targetmark'].filter(Boolean).join(' ');
 
-  const DIAM = 35;
+  // Circle scales with the creature's grid footprint: Medium ~35, Large ~72, Huge ~110, Gargantuan ~148.
+  const DIAM = 35 + Math.max(0, (c.size ?? 1) - 1) * 37;
   const ring = active
     ? 'var(--brass-lit)'
     : previewed || selectable
@@ -1185,7 +1224,7 @@ function Token({
         }}
       >
         {isParty ? (
-          <Sigil cls={c.art ?? ''} size={22} />
+          <Sigil cls={c.art ?? ''} size={Math.round(DIAM * 0.62)} />
         ) : (
           <Portrait src={c.img} size={DIAM} wound className="gt-portrait--torn">
             <span style={S.portraitInitial}>{c.id[0]?.toUpperCase()}</span>

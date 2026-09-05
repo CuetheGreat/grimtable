@@ -16,7 +16,6 @@ import { TUNING } from '../config/tuning';
 import type { Party } from '../party/Party';
 import { Monster } from './Monster';
 import {
-  adjacent,
   chebyshevFeet,
   coverBetween as coverBetweenPos,
   flanking,
@@ -172,23 +171,61 @@ export class GridEncounter {
       return cells;
     };
 
+    const claimed = new Set<string>();
+    const footprintFree = (a: Coord, n: number): boolean => {
+      for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+        const c = { x: a.x + dx, y: a.y + dy };
+        if (c.x >= bf.width || c.y >= bf.height || isWallAt(bf, c) || claimed.has(`${c.x},${c.y}`)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const claim = (a: Coord, n: number): void => {
+      for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+        claimed.add(`${a.x + dx},${a.y + dy}`);
+      }
+    };
+
     const place = (
       refs: Array<Character | Monster>,
       cols: number[],
       overrides?: Record<string, Coord>,
     ) => {
       const free = columnSquares(cols);
-      // A little jitter so runs don't all open in an identical formation.
-      if (free.length > refs.length) rng.shuffle(free.slice(0, Math.min(free.length, refs.length + 4)));
-      let cursor = 0;
+      // A little jitter so runs don't all open in an identical formation. `slice` returns a
+      // copy, so shuffle the prefix and write it back over the live array the loop iterates.
+      if (free.length > refs.length) {
+        const k = Math.min(free.length, refs.length + 4);
+        const head = rng.shuffle(free.slice(0, k));
+        for (let i = 0; i < k; i++) free[i] = head[i];
+      }
       for (const ref of refs) {
+        const n = ref instanceof Monster ? ref.footprint : 1;
         const override = overrides?.[ref.name];
         if (override) {
           out.set(ref.name, override);
+          claim(override, n);
           continue;
         }
-        const spot = free[cursor++] ?? { x: cols[0], y: Math.min(bf.height - 1, cursor) };
+        // Prefer any in-band cell whose n×n block is free; only widen the column band (which
+        // can push a token toward the enemy) once every listed square is taken.
+        let spot: Coord | undefined = free.find((c) => footprintFree(c, n));
+        if (!spot) {
+          const rightward = cols[0] < cols[cols.length - 1];
+          outer: for (const base of free) {
+            for (let ex = 1; ex < 6; ex++) {
+              const anchor = { x: rightward ? base.x + ex : base.x - ex, y: base.y };
+              if (footprintFree(anchor, n)) {
+                spot = anchor;
+                break outer;
+              }
+            }
+          }
+        }
+        spot ??= { x: Math.min(cols[0], bf.width - n), y: Math.max(0, bf.height - n) };
         out.set(ref.name, spot);
+        claim(spot, n);
       }
     };
 
@@ -267,9 +304,10 @@ export class GridEncounter {
   }
 
   /* ---------------------------------------------------------------------- */
-  /*  Position                                                              */
+  /*  Position — footprint-aware (Large = 2×2, Huge = 3×3, Gargantuan = 4×4) */
   /* ---------------------------------------------------------------------- */
 
+  /** The anchor (top-left) square of a combatant's footprint. */
   posOf(id: string): Coord {
     return this.mustSlot(id).pos;
   }
@@ -278,9 +316,67 @@ export class GridEncounter {
     this.mustSlot(id).pos = pos;
   }
 
-  /** Living combatants whose square is within `feet` of `center` (Chebyshev). */
+  /** Squares per side this combatant occupies: 1 for PCs/allies, size-derived for monsters. */
+  footprintOf(id: string): number {
+    return this.footprintOfSlot(this.mustSlot(id));
+  }
+
+  private footprintOfSlot(slot: GridSlot): number {
+    return slot.ref instanceof Monster ? slot.ref.footprint : 1;
+  }
+
+  /** Every square a combatant occupies. */
+  cellsOf(id: string): Coord[] {
+    return this.slotCells(this.mustSlot(id));
+  }
+
+  private slotCells(slot: GridSlot): Coord[] {
+    const n = this.footprintOfSlot(slot);
+    const out: Coord[] = [];
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+      out.push({ x: slot.pos.x + dx, y: slot.pos.y + dy });
+    }
+    return out;
+  }
+
+  /** Least Chebyshev distance (in squares) between any cell of `a` and any cell of `b`. */
+  private cellGap(a: GridSlot, b: GridSlot): number {
+    let min = Infinity;
+    for (const ca of this.slotCells(a)) {
+      for (const cb of this.slotCells(b)) {
+        const d = Math.max(Math.abs(ca.x - cb.x), Math.abs(ca.y - cb.y));
+        if (d < min) min = d;
+      }
+    }
+    return min;
+  }
+
+  /** The closest pair of occupied squares between two combatants — used for LoS / cover. */
+  private nearestCells(a: GridSlot, b: GridSlot): [Coord, Coord] {
+    let best: [Coord, Coord] = [a.pos, b.pos];
+    let min = Infinity;
+    for (const ca of this.slotCells(a)) {
+      for (const cb of this.slotCells(b)) {
+        const d = Math.max(Math.abs(ca.x - cb.x), Math.abs(ca.y - cb.y));
+        if (d < min) {
+          min = d;
+          best = [ca, cb];
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Chebyshev distance in feet between two combatants (nearest footprint cells). */
+  feetBetween(aId: string, bId: string): number {
+    return this.cellGap(this.mustSlot(aId), this.mustSlot(bId)) * 5;
+  }
+
+  /** Living combatants any of whose squares are within `feet` of `center` (Chebyshev). */
   combatantsInRadius(center: Coord, feet: number): GridSlot[] {
-    return [...this.slots.values()].filter((s) => !this.isDown(s) && within(center, s.pos, feet));
+    return [...this.slots.values()].filter(
+      (s) => !this.isDown(s) && this.slotCells(s).some((c) => within(center, c, feet)),
+    );
   }
 
   enemiesOf(id: string): GridSlot[] {
@@ -296,12 +392,12 @@ export class GridEncounter {
   }
 
   isAdjacent(aId: string, bId: string): boolean {
-    return adjacent(this.posOf(aId), this.posOf(bId));
+    return this.cellGap(this.mustSlot(aId), this.mustSlot(bId)) <= 1;
   }
 
   adjacentEnemies(id: string): GridSlot[] {
-    const p = this.posOf(id);
-    return this.enemiesOf(id).filter((e) => adjacent(p, e.pos));
+    const me = this.mustSlot(id);
+    return this.enemiesOf(id).filter((e) => this.cellGap(me, e) <= 1);
   }
 
   /* ---------------------------------------------------------------------- */
@@ -313,32 +409,44 @@ export class GridEncounter {
   }
 
   lineOfSight(aId: string, bId: string): boolean {
-    return this.lineOfSightPos(this.posOf(aId), this.posOf(bId));
+    const [ca, cb] = this.nearestCells(this.mustSlot(aId), this.mustSlot(bId));
+    return this.lineOfSightPos(ca, cb);
   }
 
-  /** Within `rangeFeet` (Chebyshev) *and* with an unobstructed line — the range gate for attacks and spells. */
+  /** Within `rangeFeet` (nearest footprint cells) *and* with an unobstructed line. */
   canReach(fromId: string, toId: string, rangeFeet: number): boolean {
-    const from = this.posOf(fromId);
-    const to = this.posOf(toId);
-    if (!within(from, to, Math.max(5, rangeFeet))) return false;
-    return this.lineOfSightPos(from, to);
+    if (this.feetBetween(fromId, toId) > Math.max(5, rangeFeet)) return false;
+    return this.lineOfSight(fromId, toId);
   }
 
   /** Cover the target has from the attacker, from board obstacles only (creatures do not grant cover here). */
   coverBetween(attackerId: string, targetId: string): 'none' | 'half' | 'three-quarters' {
-    return coverBetweenPos(this.posOf(attackerId), this.posOf(targetId), (c) =>
-      obstacleAt(this.battlefield, c),
-    );
+    const [ca, cb] = this.nearestCells(this.mustSlot(attackerId), this.mustSlot(targetId));
+    return coverBetweenPos(ca, cb, (c) => obstacleAt(this.battlefield, c));
   }
 
   /** 5e flanking: a conscious ally of `attackerId` adjacent to the target on the directly opposite side. */
   flanked(targetId: string, attackerId: string): boolean {
-    const target = this.posOf(targetId);
-    const attacker = this.posOf(attackerId);
-    if (!adjacent(target, attacker)) return false;
-    return this.alliesOf(attackerId).some(
-      (ally) => !this.isIncapacitated(ally) && flanking(target, attacker, ally.pos),
-    );
+    const target = this.mustSlot(targetId);
+    const attacker = this.mustSlot(attackerId);
+    if (this.cellGap(target, attacker) > 1) return false;
+    // Pivot BOTH the attacker-side and ally-side "opposite sides" tests on one consistent
+    // target cell — the one nearest the attacker. The prior code took the ally-side target
+    // cell from `nearestCells(target, ally)`, a *different* cell for a Large+ target, so the
+    // opposite-sides check compared against the wrong reference and could misreport.
+    const [tc, ac] = this.nearestCells(target, attacker);
+    const nearestCellTo = (cells: Coord[], pivot: Coord): Coord =>
+      cells.reduce((best, c) =>
+        Math.max(Math.abs(c.x - pivot.x), Math.abs(c.y - pivot.y)) <
+        Math.max(Math.abs(best.x - pivot.x), Math.abs(best.y - pivot.y))
+          ? c
+          : best,
+      );
+    return this.alliesOf(attackerId).some((ally) => {
+      if (this.isIncapacitated(ally) || this.cellGap(target, ally) > 1) return false;
+      const alc = nearestCellTo(this.slotCells(ally), tc);
+      return flanking(tc, ac, alc);
+    });
   }
 
   zonesAt(c: Coord): Zone[] {
@@ -359,20 +467,32 @@ export class GridEncounter {
   private moveOptsFor(moverId: string): MoveOpts {
     const bf = this.battlefield;
     const mover = this.mustSlot(moverId);
+    const n = this.footprintOfSlot(mover);
+    // Every square any other living combatant sits on, mapped to that combatant.
     const occupied = new Map<string, GridSlot>();
     for (const s of this.slots.values()) {
       if (s.id === moverId || this.isDown(s)) continue;
-      occupied.set(`${s.pos.x},${s.pos.y}`, s);
+      for (const c of this.slotCells(s)) occupied.set(`${c.x},${c.y}`, s);
     }
+    // Every square of the mover's n×n footprint anchored at `a`.
+    const footprint = (a: Coord): Coord[] => {
+      const cells: Coord[] = [];
+      for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+        cells.push({ x: a.x + dx, y: a.y + dy });
+      }
+      return cells;
+    };
     return {
-      bounds: { width: bf.width, height: bf.height },
-      passable: (c) => {
-        if (isWallAt(bf, c)) return false;
-        const occ = occupied.get(`${c.x},${c.y}`);
-        return !occ || occ.side === mover.side; // pass through allies, never through enemies
-      },
-      costAt: (c) => entryCostFt(bf, c),
-      blockStop: (c) => occupied.has(`${c.x},${c.y}`),
+      // Shrink the anchor's legal range so the whole footprint stays on the board.
+      bounds: { width: bf.width - (n - 1), height: bf.height - (n - 1) },
+      passable: (a) =>
+        footprint(a).every((c) => {
+          if (isWallAt(bf, c)) return false;
+          const occ = occupied.get(`${c.x},${c.y}`);
+          return !occ || occ.side === mover.side; // pass through allies, never through enemies
+        }),
+      costAt: (a) => entryCostFt(bf, a),
+      blockStop: (a) => footprint(a).some((c) => occupied.has(`${c.x},${c.y}`)),
     };
   }
 
@@ -413,16 +533,30 @@ export class GridEncounter {
     const slot = this.mustSlot(id);
     const from = slot.pos;
     const to = path.length > 0 ? path[path.length - 1] : from;
+    const n = this.footprintOfSlot(slot);
 
-    const provokedBy =
-      opts?.disengaged
-        ? []
-        : this.enemiesOf(id)
-            .filter(
-              (e) =>
-                !this.isIncapacitated(e) && adjacent(e.pos, from) && !adjacent(e.pos, to),
-            )
-            .map((e) => e.id);
+    // Least Chebyshev between an enemy's cells and the mover's n×n footprint at a given anchor.
+    const gapToFootprint = (e: GridSlot, anchor: Coord): number => {
+      let min = Infinity;
+      for (const ec of this.slotCells(e)) {
+        for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+          const d = Math.max(Math.abs(ec.x - (anchor.x + dx)), Math.abs(ec.y - (anchor.y + dy)));
+          if (d < min) min = d;
+        }
+      }
+      return min;
+    };
+
+    const provokedBy = opts?.disengaged
+      ? []
+      : this.enemiesOf(id)
+          .filter(
+            (e) =>
+              !this.isIncapacitated(e) &&
+              gapToFootprint(e, from) <= 1 &&
+              gapToFootprint(e, to) > 1,
+          )
+          .map((e) => e.id);
 
     slot.pos = to;
     return { from, to, provokedBy };

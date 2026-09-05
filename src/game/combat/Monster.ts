@@ -84,6 +84,23 @@ export class Monster {
     this.proficiencyBonus = block.proficiency_bonus ?? Math.max(2, Math.ceil(this.cr / 4) + 1);
   }
 
+  /**
+   * How many squares per side this creature occupies on the grid (5e space):
+   * Tiny/Small/Medium = 1, Large = 2, Huge = 3, Gargantuan = 4.
+   */
+  get footprint(): number {
+    switch ((this.block.size ?? 'Medium').toLowerCase()) {
+      case 'large':
+        return 2;
+      case 'huge':
+        return 3;
+      case 'gargantuan':
+        return 4;
+      default:
+        return 1;
+    }
+  }
+
   abilityScore(a: MonsterAbility): number {
     return (this.block[ABILITY_FIELD[a]] as number | undefined) ?? 10;
   }
