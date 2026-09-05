@@ -69,13 +69,43 @@ function championCritRange(level: number): number {
 }
 
 /**
+ * SRD 2024 gives each class exactly one subclass, chosen at level 3. There's nothing to pick,
+ * so `applyClassFeatures` auto-assigns it at level 3+ (a `PartyMemberChoice.subclass`, if the
+ * creation UI ever offers alternatives, still wins). Names match the `name` field in
+ * `public/srd2024/subclasses/*.json`.
+ */
+export const SUBCLASS_BY_CLASS: Record<string, string> = {
+  Barbarian: 'Path of the Berserker',
+  Bard: 'College of Lore',
+  Cleric: 'Life Domain',
+  Druid: 'Circle of the Land',
+  Fighter: 'Champion',
+  Monk: 'Warrior of the Open Hand',
+  Paladin: 'Oath of Devotion',
+  Ranger: 'Hunter',
+  Rogue: 'Thief',
+  Sorcerer: 'Draconic Sorcery',
+  Warlock: 'Fiend Patron',
+  Wizard: 'Evoker',
+};
+
+/** The SRD subclass level (3 for every 2024 class). */
+export const SUBCLASS_LEVEL = 3;
+
+/**
  * Rebuilds `character.featureState` for its current class/subclass/level. Preserves an already-
  * chosen `fightingStyle` across re-applies.
  */
 export function applyClassFeatures(character: Character): void {
   const cls = character.characterClass ?? '';
-  const sub = character.subclass;
   const level = character.level ?? 1;
+
+  // Auto-assign the class's sole SRD subclass at level 3 (SRD 2024 has one per class, so
+  // there is nothing to pick). An explicit `character.subclass` from creation still wins.
+  if (!character.subclass && level >= SUBCLASS_LEVEL && SUBCLASS_BY_CLASS[cls]) {
+    character.subclass = SUBCLASS_BY_CLASS[cls];
+  }
+  const sub = character.subclass;
   const prev = (character.featureState ?? {}) as Partial<FeatureState>;
 
   const fs: FeatureState = {

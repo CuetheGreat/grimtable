@@ -767,7 +767,15 @@ export class CombatSession {
     const slot = this.enc.slot(actorId)!;
     const isPC = slot.ref instanceof Character;
     const steps = isPC ? bandMoveBudget(this.pcSpeed(actorId)) : 0;
-    const attacks = isPC ? featureState(slot.ref as Character).extraAttacks + 1 : 0;
+    // Barbarian Path of the Berserker — Frenzy: an extra attack each turn while Raging (a
+    // stand-in for the SRD bonus-action attack).
+    const frenzy =
+      isPC &&
+      (slot.ref as Character).subclass === 'Path of the Berserker' &&
+      (slot.ref as Character).hasCondition('Raging');
+    const attacks = isPC
+      ? featureState(slot.ref as Character).extraAttacks + 1 + (frenzy ? 1 : 0)
+      : 0;
     return {
       actorId,
       isPC,

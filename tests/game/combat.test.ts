@@ -766,6 +766,53 @@ describe('Monk Stunning Strike', () => {
   });
 });
 
+describe('Ranger Hunter — Colossus Slayer (subclass hook)', () => {
+  function ranger(): Character {
+    const c = new Character({
+      name: 'Aria',
+      abilityScores: { str: 10, dex: 16, con: 12, int: 10, wis: 12, cha: 8 },
+      maxHP: 40,
+      ac: 14,
+      level: 5,
+      characterClass: 'Ranger',
+      subclass: 'Hunter',
+    });
+    applyClassFeatures(c);
+    return c;
+  }
+
+  async function meanDamageVs(seed: string, targetFraction: number, n: number): Promise<number> {
+    let hits = 0;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      initializeRNG(`${seed}-${i}`);
+      wireDiceToSeededRng();
+      const p = new Party({ members: [ranger()] });
+      const mons = await goblins(1);
+      mons[0].takeDamage(Math.floor(mons[0].maxHp * (1 - targetFraction)));
+      const enc = new BandEncounter({
+        party: p,
+        monsters: mons,
+        partyBands: { Aria: 'melee' },
+        monsterBands: { [mons[0].name]: 'melee' },
+      });
+      const ev = resolvePcAttack(enc, 'Aria', mons[0].name, new CombatLog());
+      if (ev.kind === 'attack' && (ev.outcome === 'hit' || ev.outcome === 'crit')) {
+        hits++;
+        total += ev.damage;
+      }
+    }
+    return total / Math.max(1, hits);
+  }
+
+  test('+1d8 against a target already below its HP maximum, nothing against a full-HP target', async () => {
+    const vsFull = await meanDamageVs('hunter-full', 1.0, 60);
+    const vsHurt = await meanDamageVs('hunter-hurt', 0.6, 60);
+    // 1d8 averages 4.5; allow generous slack for variance across 60 seeded hits.
+    expect(vsHurt - vsFull).toBeGreaterThan(2);
+  });
+});
+
 describe('concentration on weapon damage (regression: A6)', () => {
   test('a concentrating PC hit by a monster weapon rolls a CON save and can drop the spell', async () => {
     initializeRNG('conc-weapon');

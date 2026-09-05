@@ -35,6 +35,7 @@ import {
   MUSICAL_INSTRUMENTS,
 } from '../../../game/progression/originFeats';
 import { listSpells2024 } from '../../../data/srdSource';
+import { SUBCLASS_BY_CLASS } from '../../../game/progression/classFeatures';
 import { rollAndAssignAbilityScores } from '../../../game/progression/rollScores';
 import {
   createParty,
@@ -1152,6 +1153,11 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                           patch(active, { fightingStyle: v as DraftPC['fightingStyle'] })
                         }
                       />
+                    )}
+                    {SUBCLASS_BY_CLASS[draft.className] && (
+                      <span style={{ ...S.dim, fontSize: '0.76rem', lineHeight: 1.4 }}>
+                        Subclass: {SUBCLASS_BY_CLASS[draft.className]} — unlocks at level 3
+                      </span>
                     )}
                   </div>
                   <div style={S.field}>

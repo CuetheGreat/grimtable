@@ -63,6 +63,21 @@ describe('applyClassFeatures', () => {
     expect(featureState(bare('Fighter', 15, 'Champion')).critRange).toBe(18);
   });
 
+  test('the sole SRD subclass is auto-assigned at level 3, not before', () => {
+    expect(bare('Fighter', 2).subclass).toBeUndefined();
+    expect(bare('Fighter', 3).subclass).toBe('Champion');
+    expect(bare('Cleric', 3).subclass).toBe('Life Domain');
+    expect(bare('Rogue', 5).subclass).toBe('Thief');
+    // ...and the auto-assign reaches the one wired hook without an explicit pick.
+    expect(featureState(bare('Fighter', 3)).critRange).toBe(19);
+  });
+
+  test('an explicit subclass is never overwritten by the auto-assign', () => {
+    const c = bare('Fighter', 5, 'Champion');
+    applyClassFeatures(c);
+    expect(c.subclass).toBe('Champion');
+  });
+
   // This test checks only that applyClassFeatures computes the right *values* per level -- it
   // is not behavioral coverage for the mechanics themselves. Those live in
   // tests/game/weapons.test.ts (Martial Arts die) and tests/game/combat.test.ts /

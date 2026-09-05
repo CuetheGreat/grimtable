@@ -39,5 +39,27 @@ mechanical features instead.
 | Wizard    | Arcane Recovery           | No mechanical model.                                                                                            |
 | all       | Level-20 capstones         | Not modelled.                                                                                                    |
 
+## Subclasses
+
+SRD 2024 gives each class exactly one subclass at level 3, so there is nothing to pick.
+`applyClassFeatures` auto-assigns it (`SUBCLASS_BY_CLASS`, `classFeatures.ts`) at level 3+;
+`PartyMemberChoice.subclass` overrides if a future UI offers alternatives. Party creation
+shows the assignment as a read-only line (`PartyWizard.tsx`).
+
+Wired subclass hooks (all keyed on `character.subclass`):
+
+| Subclass | Class | Effect |
+| --- | --- | --- |
+| Champion | Fighter | Improved crit range — 19 at L3, 18 at L15 (`featureState.critRange`, `classFeatures.ts`) |
+| Life Domain | Cleric | Disciple of Life — a non-cantrip healing spell restores an extra `2 + spell level` (`resolveSpell.ts` `heal`) |
+| Hunter | Ranger | Colossus Slayer — `+1d8` against a creature below its HP maximum, approximated once per attack (`resolveAttack.ts` `resolvePcAttack`) |
+| Evoker | Wizard | Potent Cantrip — a save-for-none damage cantrip still deals half on a successful save (`resolveSpell.ts` `save-damage`) |
+| Path of the Berserker | Barbarian | Frenzy — one extra attack each turn while Raging (`CombatSession.ts` `beginTurn`) |
+
+Not yet wired: Thief, College of Lore (Cutting Words — needs a reaction window), Oath of
+Devotion (Sacred Weapon — Channel Divinity + a timed buff), Warrior of the Open Hand,
+Circle of the Land, Draconic Sorcery, Fiend Patron — each needs an engine capability or
+a class this game doesn't fully support yet.
+
 See `deferredMechanics.md` for the parallel species-trait/origin-feat backlog and its
 per-engine-subsystem grouping convention.

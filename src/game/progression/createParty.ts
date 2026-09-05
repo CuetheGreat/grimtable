@@ -54,6 +54,9 @@ export interface PartyMemberChoice {
   /** Fighter/Paladin/Ranger Fighting Style. Unset falls back to applyClassFeatures's hardcoded
    *  default ('defense' for Fighter/Paladin, 'archery' for Ranger). */
   fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon';
+  /** Subclass name. SRD 2024 has one per class, so this is normally left unset and
+   *  `applyClassFeatures` auto-assigns it at level 3; set it only to override. */
+  subclass?: string;
 }
 
 /** Builds one Character's CharacterOptions from a choice + its rolled base ability scores. */
@@ -89,7 +92,7 @@ export async function createPartyMember(
     choice.fightingStyle && styleEligible
       ? { ...options, featureState: { ...options.featureState, fightingStyle: choice.fightingStyle } }
       : options;
-  return { ...withStyle, isPlayerCharacter: true };
+  return { ...withStyle, subclass: choice.subclass ?? withStyle.subclass, isPlayerCharacter: true };
 }
 
 /**

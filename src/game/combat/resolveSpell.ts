@@ -185,7 +185,12 @@ export function resolveSpell(
       case 'save-damage': {
         const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
         let dmg = dice ? Math.max(0, rollDamage(dice, false).total) : 0;
-        if (save.success) dmg = effect.onSave === 'half' ? Math.floor(dmg / 2) : 0;
+        if (save.success) {
+          // Wizard Evoker — Potent Cantrip: a save-for-none cantrip still deals half.
+          const halfOnSave =
+            effect.onSave === 'half' || (effect.isCantrip && caster.subclass === 'Evoker');
+          dmg = halfOnSave ? Math.floor(dmg / 2) : 0;
+        }
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),
@@ -239,7 +244,16 @@ export function resolveSpell(
       }
       case 'heal': {
         if (!dice) break;
-        const healed = healTarget(enc, targetId, rollDamage(dice, false).total + spellMod(caster));
+        // Cleric Life Domain — Disciple of Life: a spell of level 1+ heals an extra 2 + its level.
+        const lifeBonus =
+          caster.subclass === 'Life Domain' && !effect.isCantrip
+            ? 2 + (slotLevel || effect.level)
+            : 0;
+        const healed = healTarget(
+          enc,
+          targetId,
+          rollDamage(dice, false).total + spellMod(caster) + lifeBonus,
+        );
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),

@@ -431,6 +431,17 @@ export function resolvePcAttack(
   const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery + inspiration;
   const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
 
+  // Ranger Hunter — Hunter's Prey (Colossus Slayer): +1d8 against a creature already below its
+  // HP maximum. Approximated as once per attack (like Savage Attacker), not strictly per turn.
+  // A Rogue can't be a Hunter, so this never competes with Sneak Attack for `bonusDamageDice`.
+  const targetRef = enc.slot(targetId)?.ref;
+  const targetHurt =
+    !!targetRef &&
+    (targetRef instanceof Character
+      ? targetRef.hp < targetRef.maxHP
+      : targetRef.hp < (targetRef as Monster).maxHp);
+  const hunterPrey = pc.subclass === 'Hunter' && targetHurt ? '1d8' : undefined;
+
   return runAttack(
     enc,
     pcId,
@@ -445,7 +456,7 @@ export function resolvePcAttack(
       rangeFeet: weaponRange(weapon.stats),
       attackerConds: pc.conditions,
       critRange: feat.critRange,
-      bonusDamageDice: opts?.sneakDice,
+      bonusDamageDice: opts?.sneakDice ?? hunterPrey,
       savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
       giantBoon: giantBoonOf(pc),
       smiteSlotLevel: opts?.smiteSlotLevel,

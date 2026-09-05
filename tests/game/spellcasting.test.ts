@@ -447,6 +447,56 @@ describe('resolveSpell in combat', () => {
     expect(log.ofKind('attack').at(-1)!.mode).toBe('disadvantage');
   });
 
+  test('Life Domain — Disciple of Life adds 2 + spell level to a healing spell (subclass hook)', async () => {
+    const party = await makeParty();
+    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const cw = await spell('cure-wounds');
+    const piety = party.member('Piety')!;
+    piety.spellSlots = [0, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+    const bram = party.member('Bram')!;
+    bram.maxHP = 200; // headroom so neither heal hits the overheal cap
+
+    initializeRNG('life-domain');
+    wireDiceToSeededRng();
+    bram.hp = 1;
+    resolveSpell(enc, 'Piety', cw, { slotLevel: 1, targetIds: ['Bram'] }, new CombatLog());
+    const plainHeal = bram.hp - 1;
+
+    initializeRNG('life-domain'); // identical dice sequence
+    wireDiceToSeededRng();
+    bram.hp = 1;
+    piety.subclass = 'Life Domain';
+    resolveSpell(enc, 'Piety', cw, { slotLevel: 1, targetIds: ['Bram'] }, new CombatLog());
+    expect(bram.hp - 1 - plainHeal).toBe(2 + 1); // +2 + slot level
+  });
+
+  test('Evoker — Potent Cantrip: a saved save-for-none cantrip still deals half (subclass hook)', async () => {
+    initializeRNG('potent-cantrip');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const wren = party.member('Wren')!;
+    wren.subclass = 'Evoker';
+    const acid = await spell('acid-splash');
+    expect(acid.kind).toBe('save-damage');
+    let sawSavedHit = false;
+    for (let i = 0; i < 80 && !sawSavedHit; i++) {
+      const mons = await goblins(1);
+      const enc = new BandEncounter({
+        party,
+        monsters: mons,
+        partyBands: { Wren: 'near' },
+        monsterBands: { [mons[0].name]: 'near' },
+      });
+      const log = new CombatLog();
+      resolveSpell(enc, 'Wren', acid, { slotLevel: 0, targetIds: [mons[0].name] }, log);
+      const save = log.ofKind('save').at(-1)!;
+      if (save.success) {
+        sawSavedHit = true;
+        expect(mons[0].maxHp - mons[0].hp).toBeGreaterThan(0); // half, not zero
+      }
+    }
+    expect(sawSavedHit).toBe(true);
+  });
 
   test('Cure Wounds revives a downed ally', async () => {
     initializeRNG('cure');

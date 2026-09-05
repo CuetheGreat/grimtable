@@ -1003,6 +1003,34 @@ describe('suggest() spends class resources (sim-fidelity, section B)', () => {
     expect(session.suggest().kind).toBe('flurryOfBlows');
   });
 
+  test('Berserker Frenzy grants an extra attack each turn while Raging', async () => {
+    const mk = (subclass: string) => {
+      const c = new Character({
+        name: 'Krug',
+        abilityScores: { str: 17, dex: 12, con: 16, int: 8, wis: 10, cha: 8 },
+        maxHP: 60,
+        ac: 14,
+        level: 5,
+        characterClass: 'Barbarian',
+        subclass,
+      });
+      applyClassFeatures(c);
+      c.addCondition('Raging'); // fromJSON in Party preserves it, so beginTurn sees it
+      return c;
+    };
+    const raging = async (seed: string, subclass: string) => {
+      const { session } = await meleeVs(seed, mk(subclass));
+      let g = 0;
+      while (session.turnState().actorId !== 'Krug' && g++ < 10) session.endTurn();
+      return session.turnState().attacksLeft;
+    };
+    // Plain Barbarian L5: 1 attack + Extra Attack = 2. Berserker adds one more while Raging.
+    const plain = await raging('frenzy-plain', 'Berserker Understudy');
+    const zerk = await raging('frenzy-zerk', 'Path of the Berserker');
+    expect(plain).toBe(2);
+    expect(zerk).toBe(plain + 1);
+  });
+
   test('a Cleric suggest() spends Channel Divinity on Divine Spark to raise a downed ally', async () => {
     const cleric = new Character({
       name: 'Piety',
