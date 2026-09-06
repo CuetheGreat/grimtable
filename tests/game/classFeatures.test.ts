@@ -11,7 +11,7 @@ import { resolveLevelUp } from '../../src/engine/characterBuilder';
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { CombatSession } from '../../src/game/combat/CombatSession';
 
 beforeAll(() => {
@@ -63,13 +63,36 @@ describe('applyClassFeatures', () => {
     expect(featureState(bare('Fighter', 15, 'Champion')).critRange).toBe(18);
   });
 
-  test('Barbarian rage damage, Monk martial-arts die, Paladin smite, Bard die', () => {
+  test('the sole SRD subclass is auto-assigned at level 3, not before', () => {
+    expect(bare('Fighter', 2).subclass).toBeUndefined();
+    expect(bare('Fighter', 3).subclass).toBe('Champion');
+    expect(bare('Cleric', 3).subclass).toBe('Life Domain');
+    expect(bare('Rogue', 5).subclass).toBe('Thief');
+    // ...and the auto-assign reaches the one wired hook without an explicit pick.
+    expect(featureState(bare('Fighter', 3)).critRange).toBe(19);
+  });
+
+  test('an explicit subclass is never overwritten by the auto-assign', () => {
+    const c = bare('Fighter', 5, 'Champion');
+    applyClassFeatures(c);
+    expect(c.subclass).toBe('Champion');
+  });
+
+  // This test checks only that applyClassFeatures computes the right *values* per level -- it
+  // is not behavioral coverage for the mechanics themselves. Those live in
+  // tests/game/weapons.test.ts (Martial Arts die) and tests/game/combat.test.ts /
+  // tests/game/combatSession.test.ts (Stunning Strike, Divine Smite, Bardic Inspiration).
+  test('feature-state values are computed correctly per level (data only, not behavioral)', () => {
     expect(featureState(bare('Barbarian', 8)).rageDamage).toBe(2);
     expect(featureState(bare('Barbarian', 16)).rageDamage).toBe(4);
     expect(featureState(bare('Monk', 5)).martialArtsDie).toBe('1d8');
     expect(featureState(bare('Monk', 5)).stunningStrike).toBe(true);
     expect(featureState(bare('Paladin', 2)).divineSmite).toBe(true);
     expect(featureState(bare('Bard', 10)).bardicDie).toBe('d10');
+  });
+
+  test('Divine Smite is available from level 1 (SRD 5.2, not the 2014 level-2 gate)', () => {
+    expect(featureState(bare('Paladin', 1)).divineSmite).toBe(true);
   });
 
   test('a default Fighting Style is set and adds a Defense +1 AC trait', () => {
@@ -135,11 +158,16 @@ describe('features in combat', () => {
 
   test('a level-5 Fighter can take two weapon attacks on one turn', async () => {
     const { party, mons } = await fighterVsGoblins(5);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Bram: 'melee' },
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'melee' as const])),
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: {
+        'Goblin 1': { x: 11, y: 7 },
+        'Goblin 2': { x: 11, y: 8 },
+        'Goblin 3': { x: 9, y: 7 },
+        'Goblin 4': { x: 10, y: 8 },
+      },
     });
     const s = new CombatSession(enc, {});
     // It's Bram's turn (solo party).

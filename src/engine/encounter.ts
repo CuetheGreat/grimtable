@@ -10,7 +10,7 @@ import { addConditionToList, removeConditionFromList, type Condition } from './c
  * A combatant's position relative to whoever's turn it was when last declared. Descriptive only:
  * once declared, the label doesn't track whose turn it currently is.
  */
-export type Zone = 'melee' | 'near' | 'far';
+export type Zone = 'melee' | 'near' | 'far' | 'distant';
 
 export interface Combatant {
   name: string;

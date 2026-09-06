@@ -11,21 +11,17 @@ import { Character, type CharacterOptions } from '../../engine/character';
 export interface PartyOptions {
   members: CharacterOptions[];
   gold?: number;
-  /** Member names, front of the marching line first. Defaults to member order. */
-  marchingOrder?: string[];
 }
 
 export interface PartyJSON {
   members: CharacterOptions[];
   gold: number;
-  marchingOrder: string[];
 }
 
 export class Party {
   members: Character[];
   /** Shared gold pool -- individual Characters keep their own `gold` at 0 for party-based play. */
   gold: number;
-  marchingOrder: string[];
 
   constructor(options: PartyOptions) {
     if (options.members.length === 0) {
@@ -33,10 +29,6 @@ export class Party {
     }
     this.members = options.members.map((m) => Character.fromJSON(m));
     this.gold = options.gold ?? 0;
-    this.marchingOrder =
-      options.marchingOrder && options.marchingOrder.length === this.members.length
-        ? options.marchingOrder
-        : this.members.map((m) => m.name);
   }
 
   /** A member by name. */
@@ -82,18 +74,36 @@ export class Party {
   /** Long rest for the whole party (a rest room, or after a floor boss). */
   longRestAll(): void {
     for (const m of this.members) m.longRest();
+    this.musicianInspiration();
   }
 
   /** Short rest for the whole party. */
   shortRestAll(): void {
     for (const m of this.members) m.shortRest();
+    this.musicianInspiration();
+  }
+
+  /**
+   * Musician (origin feat): after a rest, the bard-at-heart hands Heroic Inspiration to up to
+   * their Proficiency Bonus of allies who don't already hold it.
+   */
+  private musicianInspiration(): void {
+    const bard = this.members.find((m) => (m.feats ?? []).includes('Musician'));
+    if (!bard) return;
+    let given = 0;
+    for (const m of this.members) {
+      if (given >= bard.proficiencyBonus) break;
+      if (m !== bard && !m.hasInspiration) {
+        m.grantInspiration();
+        given++;
+      }
+    }
   }
 
   toJSON(): PartyJSON {
     return {
       members: this.members.map((m) => m.toJSON()),
       gold: this.gold,
-      marchingOrder: this.marchingOrder,
     };
   }
 
@@ -101,7 +111,6 @@ export class Party {
     return new Party({
       members: json.members,
       gold: json.gold,
-      marchingOrder: json.marchingOrder,
     });
   }
 }

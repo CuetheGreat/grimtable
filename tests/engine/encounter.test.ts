@@ -524,6 +524,13 @@ describe("Encounter", () => {
       assert.equal(result.zone, "near");
     });
 
+    test("accepts the 'distant' backline band", () => {
+      const e = new Encounter([makeCombatant({ name: "A" })]);
+      const result = e.setZone("A", "distant");
+      assert.equal(result.zone, "distant");
+      assert.equal(e.combatants[0].zone, "distant");
+    });
+
     test("a freshly constructed Encounter's combatants all start with zone: undefined", () => {
       const e = new Encounter([makeCombatant({ name: "A" }), makeCombatant({ name: "B" })]);
       assert.equal(e.combatants[0].zone, undefined);

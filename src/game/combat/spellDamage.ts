@@ -8,7 +8,7 @@
 
 import { Character } from '../../engine/character';
 import { Monster } from './Monster';
-import type { BandEncounter } from './BandEncounter';
+import type { GridEncounter } from './GridEncounter';
 import type { CombatLog } from './events';
 import { SRD_CONDITION_TO_GAME } from '../../data/conditionMap';
 
@@ -16,17 +16,20 @@ type Ref = Character | Monster;
 
 /** Applies `amount` damage to a target ref, emitting downed/defeated/death-save/concentration events. */
 export function dealDamage(
-  enc: BandEncounter,
+  enc: GridEncounter,
   targetId: string,
   amount: number,
   log: CombatLog,
+  damageType?: string,
 ): void {
   const slot = enc.slot(targetId);
   if (!slot) return;
   const ref = slot.ref as Ref;
-  const dmg = Math.max(0, Math.floor(amount));
+  let dmg = Math.max(0, Math.floor(amount));
 
   if (ref instanceof Character) {
+    // Species / feat damage resistance (Dwarven Resilience, Fiendish Legacy, …).
+    if (damageType && ref.resistsDamageType(damageType)) dmg = Math.floor(dmg / 2);
     if (ref.isUnconscious()) {
       // A downed PC taking damage loses a death save (two if it was a crit; callers pass the
       // pre-doubled amount so we can't tell — count one here, the melee coup-de-grace path in
@@ -45,17 +48,15 @@ export function dealDamage(
     }
     const before = ref.hp;
     ref.takeDamage(dmg);
-    if (ref.isConcentrating() && dmg > 0) {
-      const dc = Math.max(10, Math.floor(dmg / 2));
-      const check = ref.rollAbilityCheck('con', dc, { isSavingThrow: true, proficient: hasConSaveProf(ref) });
-      if (!check.success) {
-        const spell = ref.concentratingOn!.spell;
-        ref.breakConcentration();
-        log.push({ kind: 'concentration', who: ref.name, spell, broken: true, dc });
-      }
+    concentrationCheckOnDamage(ref, dmg, log);
+    if (before > 0 && ref.hp === 0) {
+      log.push({ kind: 'downed', who: ref.name });
+      // Massive damage (overkill >= HP max) is instant death — no death saves to roll.
+      if (ref.isDead()) log.push({ kind: 'dead', who: ref.name });
     }
-    if (before > 0 && ref.hp === 0) log.push({ kind: 'downed', who: ref.name });
   } else {
+    // Monster damage resistance / immunity / vulnerability, symmetric with the PC branch above.
+    dmg = Math.floor(dmg * ref.damageMultiplier(damageType));
     ref.takeDamage(dmg);
     if (ref.isDown()) log.push({ kind: 'defeated', who: ref.name, xp: ref.xp });
   }
@@ -65,8 +66,27 @@ function hasConSaveProf(c: Character): boolean {
   return (c.savingThrowProficiencies ?? []).includes('con');
 }
 
+/**
+ * A concentrating Character makes a CON save (DC = max(10, floor(damage/2))) whenever they take
+ * damage; a failure drops the spell. Shared by spell damage (`dealDamage`) and weapon damage
+ * (`resolveAttack.ts`) — before, only the spell path ran this, so a weapon hit never broke it.
+ */
+export function concentrationCheckOnDamage(ref: Character, dmg: number, log: CombatLog): void {
+  if (!ref.isConcentrating() || dmg <= 0) return;
+  const dc = Math.max(10, Math.floor(dmg / 2));
+  const check = ref.rollAbilityCheck('con', dc, {
+    isSavingThrow: true,
+    proficient: hasConSaveProf(ref),
+  });
+  if (!check.success) {
+    const spell = ref.concentratingOn!.spell;
+    ref.breakConcentration();
+    log.push({ kind: 'concentration', who: ref.name, spell, broken: true, dc });
+  }
+}
+
 /** Heals a target (Character only in practice) and logs nothing structured beyond the caller's event. */
-export function healTarget(enc: BandEncounter, targetId: string, amount: number): number {
+export function healTarget(enc: GridEncounter, targetId: string, amount: number): number {
   const slot = enc.slot(targetId);
   if (!slot) return 0;
   if (slot.ref instanceof Character) return slot.ref.heal(Math.max(0, Math.floor(amount)));
@@ -78,7 +98,7 @@ export function healTarget(enc: BandEncounter, targetId: string, amount: number)
  * it was applied and emits a `condition` event.
  */
 export function applyCondition(
-  enc: BandEncounter,
+  enc: GridEncounter,
   targetId: string,
   condition: string,
   log: CombatLog,

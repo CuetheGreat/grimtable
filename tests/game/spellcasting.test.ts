@@ -13,10 +13,13 @@ import {
 import { Character } from '../../src/engine/character';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
+import { hydrateSpellcasting } from '../../src/game/progression/hydrateSpellcasting';
 import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
-import { BandEncounter } from '../../src/game/combat/BandEncounter';
+import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import { blankBattlefield } from '../../src/game/combat/battlefield';
+import type { Coord } from '../../src/game/combat/grid';
 import { CombatLog } from '../../src/game/combat/events';
 import { resolveSpell } from '../../src/game/combat/resolveSpell';
 
@@ -46,6 +49,12 @@ describe('parseSpell', () => {
     expect(diceForCast(fb, 3, 5)).toBe('8d6');
     expect(diceForCast(fb, 5, 5)).toBe('10d6');
     expect(diceForCast(fb, 9, 20)).toBe('14d6');
+  });
+
+  test('range in feet is carried through (Touch = 0)', async () => {
+    expect((await spell('fireball')).range).toBe(150);
+    expect((await spell('cure-wounds')).range).toBe(0);
+    expect((await spell('cure-wounds')).rangeText.toLowerCase()).toBe('touch');
   });
 
   test('Fire Bolt: attack-roll cantrip that scales by character level', async () => {
@@ -230,59 +239,123 @@ const CHOICES: PartyMemberChoice[] = [
 ];
 
 async function makeParty(seed = 'spellcast') {
-  const scores = CHOICES.map((c, i) =>
-    rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
+  const scores = CHOICES.map(
+    (c, i) => rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders);
 }
 
 describe('hydrateSpellcasting (via createParty)', () => {
-  test('a level-1 Wizard gets two 1st-level slots and a spell list', async () => {
+  test('a level-1 Wizard prepares the class-table count plus the Sage Magic Initiate grant', async () => {
     const party = await makeParty();
     const wren = party.member('Wren')!;
+    // Magic Initiate adds no slot for a caster.
     expect(wren.spellSlotsMax).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(wren.spellSlots).toEqual([0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
-    expect(wren.cantripsKnown.length).toBeGreaterThan(0);
-    expect(wren.spellsPrepared).toContain('magic-missile');
+    // Wizard L1 table: 3 cantrips + 4 prepared; Sage's Magic Initiate adds 2 more cantrips + 1 spell.
+    expect(wren.cantripsKnown).toHaveLength(5);
+    expect(wren.spellsPrepared).toHaveLength(5);
+    expect(wren.spellsPrepared).toContain('magic-missile'); // priority pick survives the cap
   });
 
   test('the Fighter gets no slots', async () => {
     const party = await makeParty();
     expect(party.member('Bram')!.spellSlotsMax).toEqual([]);
   });
+
+  test('prepared/cantrip counts follow the class progression table at higher levels', async () => {
+    const cleric = new Character({
+      name: 'Cle',
+      abilityScores: { str: 10, dex: 10, con: 12, int: 10, wis: 16, cha: 10 },
+      maxHP: 20,
+      ac: 14,
+      level: 3,
+      characterClass: 'Cleric',
+      spellSlotsMax: slotsForClassLevel('Cleric', 3).slotsMax,
+      spellSlots: [...slotsForClassLevel('Cleric', 3).slotsMax],
+    });
+    await hydrateSpellcasting(cleric);
+    // Cleric L3: 3 cantrips, 6 prepared — not the whole ~30-spell class list.
+    expect(cleric.cantripsKnown).toHaveLength(3);
+    expect(cleric.spellsPrepared).toHaveLength(6);
+    expect(cleric.spellsPrepared).toContain('healing-word'); // the priority set pins the key heal
+  });
 });
 
 describe('resolveSpell in combat', () => {
   async function goblins(n: number) {
     const block = (await loadStatBlock('goblin')) as SrdStatBlock;
-    return Array.from({ length: n }, (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }));
+    return Array.from(
+      { length: n },
+      (_, i) => new Monster(block, { instanceLabel: `Goblin ${i + 1}` }),
+    );
   }
+
+  // Grid squares standing in for the old band labels, measured toward the monster cluster.
+  const NEAR: Coord = { x: 9, y: 7 }; // ~15 ft from the cluster
+  const FAR: Coord = { x: 3, y: 7 }; //  ~45 ft — out of touch range, inside Fireball's 150 ft
+  const MELEE: Coord = { x: 11, y: 7 }; // adjacent to a monster at (12,7)
+  const CLUSTER: Coord = { x: 12, y: 7 };
+  const clustered = (mons: Monster[], c: Coord = CLUSTER): Record<string, Coord> => {
+    const spots: Coord[] = [
+      c,
+      { x: c.x, y: c.y + 1 },
+      { x: c.x + 1, y: c.y },
+      { x: c.x, y: c.y - 1 },
+      { x: c.x + 1, y: c.y + 1 },
+    ];
+    return Object.fromEntries(mons.map((m, i) => [m.name, spots[i] ?? { x: c.x + 2, y: c.y + i }]));
+  };
 
   test('a cantrip costs no slot; a leveled spell spends one', async () => {
     initializeRNG('cast-slot');
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      partyBands: { Wren: 'near', Bram: 'near', Piety: 'near', Sable: 'near' },
-      monsterBands: { [mons[0].name]: 'near' },
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
     });
     const log = new CombatLog();
     const wren = party.member('Wren')!;
 
     const before = wren.spellSlots[1];
-    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('fire-bolt'),
+      { slotLevel: 0, targetIds: [mons[0].name] },
+      log,
+    );
     expect(wren.spellSlots[1]).toBe(before); // cantrip
 
-    const r = resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    const r = resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     expect(r.cast).toBe(true);
     expect(wren.spellSlots[1]).toBe(before - 1);
 
     // Out of slots -> refused, no mutation.
-    resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
-    const r2 = resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
+    const r2 = resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     expect(r2.cast).toBe(false);
   });
 
@@ -291,9 +364,20 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons, partyBands: { Wren: 'near' } });
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
+    });
     const log = new CombatLog();
-    resolveSpell(enc, 'Wren', await spell('magic-missile'), { slotLevel: 1, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('magic-missile'),
+      { slotLevel: 1, targetIds: [mons[0].name] },
+      log,
+    );
     const atk = log.ofKind('attack').at(-1)!;
     expect(atk.outcome).toBe('hit');
     expect(atk.damage).toBeGreaterThanOrEqual(3 * 2); // 3 darts, each >= 2
@@ -305,11 +389,11 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(3);
-    const enc = new BandEncounter({
+    const enc = new GridEncounter({
       party,
       monsters: mons,
-      monsterBands: Object.fromEntries(mons.map((m) => [m.name, 'near' as const])),
-      partyBands: { Wren: 'far' },
+      monsterStart: clustered(mons),
+      partyStart: { Wren: FAR },
     });
     // Give Wren a real 3rd-level slot for the test.
     party.member('Wren')!.spellSlotsMax = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
@@ -319,7 +403,7 @@ describe('resolveSpell in combat', () => {
       enc,
       'Wren',
       await spell('fireball'),
-      { slotLevel: 3, targetIds: mons.map((m) => m.name) },
+      { slotLevel: 3, targetIds: [], origin: CLUSTER },
       log,
     );
     const saves = log.ofKind('save').filter((s) => s.ability === 'dex');
@@ -328,16 +412,131 @@ describe('resolveSpell in combat', () => {
     expect(party.member('Wren')!.spellSlots[3]).toBe(1);
   });
 
+  test('a fire-immune monster takes zero from Fireball, even on a failed save (regression: monster damage typing)', async () => {
+    initializeRNG('fire-immune-spell');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const wyrmling = new Monster((await loadStatBlock('gold-dragon-wyrmling')) as SrdStatBlock, {
+      instanceLabel: 'Wyrmling',
+    });
+    const enc = new GridEncounter({
+      party,
+      monsters: [wyrmling],
+      monsterStart: { Wyrmling: CLUSTER },
+      partyStart: { Wren: FAR },
+    });
+    party.member('Wren')!.spellSlotsMax = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
+    party.member('Wren')!.spellSlots = [0, 4, 3, 2, 0, 0, 0, 0, 0, 0];
+    resolveSpell(
+      enc,
+      'Wren',
+      await spell('fireball'),
+      { slotLevel: 3, targetIds: [], origin: CLUSTER },
+      new CombatLog(),
+    );
+    expect(wyrmling.hp).toBe(wyrmling.maxHp);
+  });
+
+  test('a spell attack rolls with advantage against a Restrained target (regression: A5)', async () => {
+    initializeRNG('spell-adv');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      partyStart: { Wren: NEAR },
+      monsterStart: clustered(mons),
+    });
+    mons[0].addCondition('Restrained');
+    const log = new CombatLog();
+    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    expect(log.ofKind('attack').at(-1)!.mode).toBe('advantage');
+  });
+
+  test('a spell attack rolls with disadvantage when cast with an enemy in melee (regression: A5)', async () => {
+    initializeRNG('spell-disadv');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(2);
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      partyStart: { Wren: MELEE },
+      monsterStart: { [mons[0].name]: { x: 12, y: 7 }, [mons[1].name]: { x: 11, y: 8 } },
+    });
+    const log = new CombatLog();
+    resolveSpell(enc, 'Wren', await spell('fire-bolt'), { slotLevel: 0, targetIds: [mons[0].name] }, log);
+    expect(log.ofKind('attack').at(-1)!.mode).toBe('disadvantage');
+  });
+
+  test('Life Domain — Disciple of Life adds 2 + spell level to a healing spell (subclass hook)', async () => {
+    const party = await makeParty();
+    const enc = new GridEncounter({ party, monsters: await goblins(1) });
+    const cw = await spell('cure-wounds');
+    const piety = party.member('Piety')!;
+    piety.spellSlots = [0, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+    const bram = party.member('Bram')!;
+    bram.maxHP = 200; // headroom so neither heal hits the overheal cap
+
+    initializeRNG('life-domain');
+    wireDiceToSeededRng();
+    bram.hp = 1;
+    resolveSpell(enc, 'Piety', cw, { slotLevel: 1, targetIds: ['Bram'] }, new CombatLog());
+    const plainHeal = bram.hp - 1;
+
+    initializeRNG('life-domain'); // identical dice sequence
+    wireDiceToSeededRng();
+    bram.hp = 1;
+    piety.subclass = 'Life Domain';
+    resolveSpell(enc, 'Piety', cw, { slotLevel: 1, targetIds: ['Bram'] }, new CombatLog());
+    expect(bram.hp - 1 - plainHeal).toBe(2 + 1); // +2 + slot level
+  });
+
+  test('Evoker — Potent Cantrip: a saved save-for-none cantrip still deals half (subclass hook)', async () => {
+    initializeRNG('potent-cantrip');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const wren = party.member('Wren')!;
+    wren.subclass = 'Evoker';
+    const acid = await spell('acid-splash');
+    expect(acid.kind).toBe('save-damage');
+    let sawSavedHit = false;
+    for (let i = 0; i < 80 && !sawSavedHit; i++) {
+      const mons = await goblins(1);
+      const enc = new GridEncounter({
+        party,
+        monsters: mons,
+        partyStart: { Wren: NEAR },
+        monsterStart: clustered(mons),
+      });
+      const log = new CombatLog();
+      resolveSpell(enc, 'Wren', acid, { slotLevel: 0, targetIds: [], origin: CLUSTER }, log);
+      const save = log.ofKind('save').at(-1)!;
+      if (save.success) {
+        sawSavedHit = true;
+        expect(mons[0].maxHp - mons[0].hp).toBeGreaterThan(0); // half, not zero
+      }
+    }
+    expect(sawSavedHit).toBe(true);
+  });
+
   test('Cure Wounds revives a downed ally', async () => {
     initializeRNG('cure');
     wireDiceToSeededRng();
     const party = await makeParty();
-    const enc = new BandEncounter({ party, monsters: await goblins(1) });
+    const enc = new GridEncounter({ party, monsters: await goblins(1) });
     const log = new CombatLog();
     const bram = party.member('Bram')!;
     bram.takeDamage(bram.maxHP + 5);
     expect(bram.isUnconscious()).toBe(true);
-    resolveSpell(enc, 'Piety', await spell('cure-wounds'), { slotLevel: 1, targetIds: ['Bram'] }, log);
+    resolveSpell(
+      enc,
+      'Piety',
+      await spell('cure-wounds'),
+      { slotLevel: 1, targetIds: ['Bram'] },
+      log,
+    );
     expect(bram.hp).toBeGreaterThan(0);
     expect(bram.isUnconscious()).toBe(false);
   });
@@ -347,7 +546,7 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons, partyBands: { Piety: 'near' } });
+    const enc = new GridEncounter({ party, monsters: mons, partyStart: { Piety: NEAR }, monsterStart: clustered(mons) });
     const piety = party.member('Piety')!;
     piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
@@ -356,7 +555,13 @@ describe('resolveSpell in combat', () => {
     let guard = 0;
     while (!mons[0].hasCondition('Paralyzed') && guard++ < 40) {
       mons[0].removeCondition('Paralyzed');
-      resolveSpell(enc, 'Piety', await spell('hold-person'), { slotLevel: 2, targetIds: [mons[0].name] }, log);
+      resolveSpell(
+        enc,
+        'Piety',
+        await spell('hold-person'),
+        { slotLevel: 2, targetIds: [mons[0].name] },
+        log,
+      );
       if (piety.spellSlots[2] === 0) {
         piety.spellSlots[2] = 3;
       }
@@ -371,12 +576,18 @@ describe('resolveSpell in combat', () => {
     wireDiceToSeededRng();
     const party = await makeParty();
     const mons = await goblins(1);
-    const enc = new BandEncounter({ party, monsters: mons });
+    const enc = new GridEncounter({ party, monsters: mons });
     const piety = party.member('Piety')!;
     piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
     const log = new CombatLog();
-    resolveSpell(enc, 'Piety', await spell('hold-person'), { slotLevel: 2, targetIds: [mons[0].name] }, log);
+    resolveSpell(
+      enc,
+      'Piety',
+      await spell('hold-person'),
+      { slotLevel: 2, targetIds: [mons[0].name] },
+      log,
+    );
     expect(piety.isConcentrating()).toBe(true);
 
     const { dealDamage } = await import('../../src/game/combat/spellDamage');
@@ -385,6 +596,40 @@ describe('resolveSpell in combat', () => {
       dealDamage(enc, 'Piety', 8, log);
     }
     expect(piety.isConcentrating()).toBe(false);
-    expect(log.ofKind('concentration').some((e) => e.broken && e.spell === 'Hold Person')).toBe(true);
+    expect(log.ofKind('concentration').some((e) => e.broken && e.spell === 'Hold Person')).toBe(
+      true,
+    );
+  });
+
+  test('a non-templated offensive spell will not land through a wall (auto-resolver path)', async () => {
+    initializeRNG('spell-wall');
+    wireDiceToSeededRng();
+    const party = await makeParty();
+    const mons = await goblins(1);
+    const bf = blankBattlefield();
+    bf.wall[7 * bf.width + 13] = true; // wall square between caster and target
+    const enc = new GridEncounter({
+      party,
+      monsters: mons,
+      battlefield: bf,
+      partyStart: { Piety: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 16, y: 7 } }, // in Hold Person's 60 ft, but wall-occluded
+    });
+    const piety = party.member('Piety')!;
+    piety.spellSlotsMax = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
+    piety.spellSlots = [0, 4, 3, 0, 0, 0, 0, 0, 0, 0];
+    const slotsBefore = piety.spellSlots[2];
+
+    const r = resolveSpell(
+      enc,
+      'Piety',
+      await spell('hold-person'),
+      { slotLevel: 2, targetIds: ['Goblin 1'] },
+      new CombatLog(),
+    );
+
+    expect(r.cast).toBe(false);
+    expect(mons[0].hasCondition('Paralyzed')).toBe(false);
+    expect(piety.spellSlots[2]).toBe(slotsBefore); // slot not burned
   });
 });

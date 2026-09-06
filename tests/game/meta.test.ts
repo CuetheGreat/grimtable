@@ -68,6 +68,15 @@ describe('metaStore', () => {
     const poor = { ...loadMeta(), currency: 10 };
     expect(buyBoon(poor, 'hardy').ok).toBe(false);
   });
+
+  test('the Auspicious Start reroll boon is in the catalogue and rank-readable', () => {
+    const boon = BOONS.find((b) => b.id === 'lucky-start');
+    expect(boon).toBeDefined();
+    expect(boonRank(loadMeta(), 'lucky-start')).toBe(0);
+    const bought = buyBoon({ ...loadMeta(), currency: 1000 }, 'lucky-start');
+    expect(bought.ok).toBe(true);
+    expect(boonRank(bought.state, 'lucky-start')).toBe(1);
+  });
 });
 
 describe('applyBoons', () => {

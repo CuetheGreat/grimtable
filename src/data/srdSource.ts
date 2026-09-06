@@ -164,8 +164,3 @@ export async function listSpells2024(filter?: {
   }
   return spells;
 }
-
-/** True if the manifest loaded — used to decide whether SRD-backed features are available. */
-export async function srdAvailable(): Promise<boolean> {
-  return (await loadSrdIndex()) !== null;
-}

@@ -30,7 +30,13 @@ export interface Boon {
 
 /** The boon catalogue. Effects are applied at run start in GameStateManager. */
 export const BOONS: Boon[] = [
-  { id: 'veteran', name: "Veteran's Purse", desc: '+150 starting gold per rank.', cost: 120, max: 3 },
+  {
+    id: 'veteran',
+    name: "Veteran's Purse",
+    desc: '+150 starting gold per rank.',
+    cost: 120,
+    max: 3,
+  },
   {
     id: 'field-kit',
     name: 'Field Kit',
@@ -38,7 +44,13 @@ export const BOONS: Boon[] = [
     cost: 150,
     max: 2,
   },
-  { id: 'hardy', name: 'Hardy', desc: '+2 max HP per PC per character level, per rank.', cost: 200, max: 3 },
+  {
+    id: 'hardy',
+    name: 'Hardy',
+    desc: '+2 max HP per PC per character level, per rank.',
+    cost: 200,
+    max: 3,
+  },
   {
     id: 'second-breath',
     name: 'Second Breath',
@@ -52,6 +64,13 @@ export const BOONS: Boon[] = [
     desc: 'The party starts with a +1 Weapon and a +1 Shield.',
     cost: 300,
     max: 1,
+  },
+  {
+    id: 'lucky-start',
+    name: 'Auspicious Start',
+    desc: '+1 ability-score reroll per PC during creation, per rank.',
+    cost: 100,
+    max: 3,
   },
 ];
 
@@ -90,14 +109,6 @@ export function loadMeta(): MetaState {
 export function saveMeta(state: MetaState): void {
   try {
     store?.setItem(META_KEY, JSON.stringify(state));
-  } catch {
-    /* ignore */
-  }
-}
-
-export function resetMeta(): void {
-  try {
-    store?.removeItem(META_KEY);
   } catch {
     /* ignore */
   }

@@ -193,6 +193,24 @@ export interface InventoryItem {
   damageBonus?: number;
   savingThrowBonus?: number;
   abilityCheckBonus?: number;
+  /** Skill-check gear: ability-check tags this item helps with (see game/rooms/skillCheck). */
+  checkTags?: string[];
+  /** Flat bonus added to a check whose tags intersect `checkTags`. */
+  checkTagBonus?: number;
+  /** Grants Advantage on a check whose tags intersect `checkTags`. */
+  checkTagAdvantage?: boolean;
+  /** Damage types this item grants Resistance to while equipped, lowercase (mirrors Trait). */
+  damageResistances?: string[];
+  /** Abilities whose saving throws this item always makes at Advantage while equipped. */
+  saveAdvantageAbilities?: Ability[];
+  /** Condition names this item grants Advantage on saves to avoid or end while equipped. */
+  saveAdvantageVs?: string[];
+  /** Party-wide combat aura: each conscious ally mends this much HP at the start of every round. */
+  auraRegenPerRound?: number;
+  /** Party-wide combat aura: +this to every ally's attack rolls during round 1. */
+  auraAttackBonusRound1?: number;
+  /** Wearer-only: +this to the wearer's movement speed in combat (feeds the grid move budget). */
+  auraSpeedBonus?: number;
   ruleset?: MagicItemRuleset;
   equippedAt?: number;
 }
@@ -209,6 +227,14 @@ export interface Trait {
   damageBonus?: number;
   savingThrowBonus?: number;
   abilityCheckBonus?: number;
+  /** Condition names this trait grants Advantage on saves to avoid or end (e.g. Fey Ancestry -> ['Charmed']). */
+  saveAdvantageVs?: string[];
+  /** Abilities whose saving throws this trait always makes at Advantage (e.g. Gnomish Cunning -> ['int','wis','cha']). */
+  saveAdvantageAbilities?: Ability[];
+  /** Damage types this trait grants Resistance to, lowercase (e.g. Dwarven Resilience -> ['poison']). */
+  damageResistances?: string[];
+  /** Spellcasting ability chosen for spells this trait grants (Elven Lineage / Fiendish Legacy). */
+  spellcastingAbility?: Ability;
 }
 
 /** Descriptive-only companion voice profile (never mechanically read). */
@@ -327,6 +353,12 @@ export interface CharacterOptions {
    */
   featureState?: Record<string, unknown>;
   hasInspiration?: boolean;
+  /** Bard Bardic Inspiration die notation (e.g. "d8") granted to this character, unconsumed.
+   *  Rolled and cleared by consumeBardicInspiration() the next time this character makes an
+   *  attack roll or saving throw. */
+  pendingInspiration?: string;
+  /** Orc Relentless Endurance: spent for the current long-rest cycle. */
+  relentlessEnduranceUsed?: boolean;
   gold?: number;
   persona?: CharacterPersona;
   isPlayerCharacter?: boolean;
@@ -378,6 +410,8 @@ export class Character {
   concentratingOn?: { spell: string; roundsRemaining?: number };
   featureState: Record<string, unknown>;
   hasInspiration: boolean;
+  pendingInspiration?: string;
+  relentlessEnduranceUsed: boolean;
   gold: number;
   persona?: CharacterPersona;
   isPlayerCharacter: boolean;
@@ -434,6 +468,8 @@ export class Character {
     this.concentratingOn = params.concentratingOn;
     this.featureState = params.featureState ?? {};
     this.hasInspiration = params.hasInspiration ?? false;
+    this.pendingInspiration = params.pendingInspiration;
+    this.relentlessEnduranceUsed = params.relentlessEnduranceUsed ?? false;
     this.gold = params.gold ?? 0;
     this.persona = params.persona;
     this.isPlayerCharacter = params.isPlayerCharacter ?? false;
@@ -446,8 +482,47 @@ export class Character {
     return (this.hp <= 0 && this.deathSaveFailures >= 3) || this.exhaustionLevel() >= 6;
   }
 
+  /**
+   * Halfling Luck / Heroic Inspiration reroll of a d20 test. Luck rerolls a natural 1 and the new
+   * die must be used; failing that, a `failed` roll spends Heroic Inspiration (if held) to reroll.
+   * Returns the (possibly new) roll — recomputing total and crit flags, appending the extra die.
+   */
+  applyLuck(roll: D20RollResult, opts?: { failed?: boolean }): D20RollResult {
+    const hasHalflingLuck = this.traits.some((t) => t.name === 'Luck');
+    if (hasHalflingLuck && roll.chosen === 1) return this.rerollD20(roll);
+    if (opts?.failed && this.hasInspiration) {
+      this.hasInspiration = false;
+      return this.rerollD20(roll);
+    }
+    return roll;
+  }
+
+  private rerollD20(roll: D20RollResult): D20RollResult {
+    const die = rollDie(20);
+    return {
+      ...roll,
+      rolls: [...roll.rolls, die],
+      chosen: die,
+      total: die + roll.modifier,
+      isCriticalHit: die === 20,
+      isCriticalMiss: die === 1,
+    };
+  }
+
   isUnconscious(): boolean {
     return this.hp <= 0 && !this.isDead();
+  }
+
+  /**
+   * Stop a downed character from bleeding out: clears both death-save counters but leaves them
+   * unconscious at 0 HP until something heals them. Used at combat end and by out-of-combat
+   * first aid. No-op (returns false) if the character is conscious or already dead.
+   */
+  stabilize(): boolean {
+    if (!this.isUnconscious()) return false;
+    this.deathSaveSuccesses = 0;
+    this.deathSaveFailures = 0;
+    return true;
   }
 
   /**
@@ -463,6 +538,8 @@ export class Character {
       throw new Error(`${this.name} is not unconscious and cannot make death saves.`);
     }
     const result = rollCheck(10);
+    result.roll = this.applyLuck(result.roll, { failed: result.roll.total < 10 });
+    result.success = result.roll.total >= 10;
     if (result.roll.isCriticalHit) {
       this.hp = 1;
       this.deathSaveSuccesses = 0;
@@ -499,6 +576,8 @@ export class Character {
       requiresAction?: boolean;
       requiresSight?: boolean;
       requiresHearing?: boolean;
+      /** Extra flat modifier from the caller (e.g. tag-matched skill-check gear). */
+      bonus?: number;
     },
   ): CheckResult {
     const {
@@ -509,6 +588,7 @@ export class Character {
       requiresAction = true,
       requiresSight,
       requiresHearing,
+      bonus = 0,
     } = options ?? {};
     if (this.isIncapacitated() && !isSavingThrow && requiresAction) {
       throw new Error(`${this.name} is incapacitated and cannot take actions.`);
@@ -536,6 +616,17 @@ export class Character {
       }
     }
 
+    // Traits (or equipped items) that grant blanket Advantage on a whole ability's saves
+    // (e.g. Gnomish Cunning, Mantle of Spell Resistance).
+    let traitAdvantage = false;
+    if (isSavingThrow) {
+      traitAdvantage =
+        this.traits.some((t) => (t.saveAdvantageAbilities ?? []).includes(ability)) ||
+        this.inventory.some(
+          (i) => i.equipped && (i.saveAdvantageAbilities ?? []).includes(ability),
+        );
+    }
+
     let modifier = this.abilityModifier(ability);
     if (proficient) {
       modifier += this.proficiencyBonus;
@@ -545,13 +636,19 @@ export class Character {
     } else {
       modifier += this.equipmentAbilityCheckBonus();
     }
+    modifier += bonus;
     modifier -= 2 * this.exhaustionLevel();
 
     const result = rollCheck(dc, {
       modifier,
-      advantage,
+      advantage: advantage || traitAdvantage,
       disadvantage: disadvantage || conditionDisadvantage,
     });
+    // Halfling Luck / Heroic Inspiration reroll before the outcome is read.
+    if (!autoFail) {
+      result.roll = this.applyLuck(result.roll, { failed: !result.success });
+      result.success = result.roll.total >= dc;
+    }
     if (isSavingThrow) {
       if (result.roll.isCriticalHit) {
         result.success = true;
@@ -651,11 +748,31 @@ export class Character {
    * 0, unless already dead. Returns the resulting hp.
    */
   takeDamage(amount: number): number {
+    const hpBefore = this.hp;
     const absorbed = Math.min(this.tempHP, amount);
     this.tempHP -= absorbed;
-    this.hp = Math.max(this.hp - (amount - absorbed), 0);
+    const toHp = amount - absorbed;
+    this.hp = Math.max(hpBefore - toHp, 0);
     if (this.hp === 0 && !this.isDead()) {
-      this.addCondition('Unconscious');
+      // Damage left over after hitting 0. 5e: if this is >= the HP maximum, it's instant death.
+      const overkill = toHp - hpBefore;
+      // Orc Relentless Endurance: drop to 1 HP instead of 0, once per long rest, unless the
+      // blow would kill outright (overkill >= HP maximum).
+      if (
+        !this.relentlessEnduranceUsed &&
+        overkill < this.maxHP &&
+        this.traits.some((t) => t.name === 'Relentless Endurance')
+      ) {
+        this.hp = 1;
+        this.relentlessEnduranceUsed = true;
+      } else if (overkill >= this.maxHP) {
+        // Massive damage: no death saves, straight to dead. `isDead()` keys off three
+        // failures at 0 HP, so record them; keep Unconscious for a consistent downed state.
+        this.deathSaveFailures = 3;
+        this.addCondition('Unconscious');
+      } else {
+        this.addCondition('Unconscious');
+      }
     }
     return this.hp;
   }
@@ -836,6 +953,28 @@ export class Character {
     this.traits.push(trait);
   }
 
+  /** True if any trait or equipped item grants Advantage on saves to avoid or end the condition. */
+  hasSaveAdvantageAgainst(condition: string): boolean {
+    const want = condition.toLowerCase();
+    return (
+      this.traits.some((t) => (t.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want)) ||
+      this.inventory.some(
+        (i) => i.equipped && (i.saveAdvantageVs ?? []).some((c) => c.toLowerCase() === want),
+      )
+    );
+  }
+
+  /** True if any trait or equipped item grants Resistance to the named damage type. */
+  resistsDamageType(type: string): boolean {
+    const want = type.toLowerCase();
+    return (
+      this.traits.some((t) => (t.damageResistances ?? []).some((d) => d.toLowerCase() === want)) ||
+      this.inventory.some(
+        (i) => i.equipped && (i.damageResistances ?? []).some((d) => d.toLowerCase() === want),
+      )
+    );
+  }
+
   removeTrait(name: string): void {
     const index = this.traits.findIndex((t) => t.name === name);
     if (index === -1) {
@@ -911,6 +1050,33 @@ export class Character {
     this.inventory.splice(index, 1);
   }
 
+  /**
+   * Forge "Enhance": bump an equipped +N item one step, in place. Weapons gain +1 attack and +1
+   * damage; armor and shields gain +1 AC. The item is renamed ("+1 Longsword" -> "+2 Longsword",
+   * "+1 Weapon" -> "+2 Weapon") and stays equipped with the same `equippedAt`. Combat picks the
+   * new bonus up automatically -- `equippedBonusSum` recomputes every call.
+   *
+   * Returns the new name, or null when the item is absent / not equipped / not a "+1 "|"+2 "
+   * line / not a weapon|armor|shield.
+   */
+  upgradeEquipped(itemName: string): { newName: string } | null {
+    const item = this.inventory.find((i) => i.name === itemName && i.equipped);
+    if (!item) return null;
+    const m = /^\+([12]) (.+)$/.exec(item.name);
+    if (!m) return null;
+    const next = Number(m[1]) + 1; // 2 | 3
+    if (item.slot === 'weapon') {
+      item.attackBonus = (item.attackBonus ?? 0) + 1;
+      item.damageBonus = (item.damageBonus ?? 0) + 1;
+    } else if (item.slot === 'armor' || item.slot === 'shield') {
+      item.acBonus = (item.acBonus ?? 0) + 1;
+    } else {
+      return null;
+    }
+    item.name = `+${next} ${m[2]}`;
+    return { newName: item.name };
+  }
+
   addResource(name: string, max: number, recharge: Resource['recharge']): void {
     const existing = this.resources.find((r) => r.name === name);
     if (existing) {
@@ -933,6 +1099,21 @@ export class Character {
 
   getResource(name: string): Resource | undefined {
     return this.resources.find((r) => r.name === name);
+  }
+
+  /** Bard Bardic Inspiration: grants (or replaces) a pending die for this character's next
+   *  attack roll or saving throw. Distinct from grantInspiration() above, which is Heroic
+   *  Inspiration (Human Resourceful) -- a d20 reroll, not a bonus die. */
+  grantBardicInspiration(die: string): void {
+    this.pendingInspiration = die;
+  }
+
+  /** Rolls and clears the pending Bardic Inspiration die, returning its value (0 if none). */
+  consumeBardicInspiration(): number {
+    if (!this.pendingInspiration) return 0;
+    const sides = parseInt(this.pendingInspiration.replace(/^d/, ''), 10);
+    this.pendingInspiration = undefined;
+    return Number.isFinite(sides) ? rollDie(sides) : 0;
   }
 
   addGold(amount: number): void {
@@ -1043,6 +1224,11 @@ export class Character {
     if (this.tempHPExpiry?.type === 'rest') {
       this.clearTempHP();
     }
+    this.relentlessEnduranceUsed = false;
+    // Human Resourceful: Heroic Inspiration whenever you finish a Long Rest.
+    if (this.traits.some((t) => t.name === 'Resourceful')) {
+      this.grantInspiration();
+    }
   }
 
   grantInspiration(): void {
@@ -1121,6 +1307,8 @@ export class Character {
       concentratingOn: this.concentratingOn,
       featureState: this.featureState,
       hasInspiration: this.hasInspiration,
+      pendingInspiration: this.pendingInspiration,
+      relentlessEnduranceUsed: this.relentlessEnduranceUsed,
       gold: this.gold,
       persona: this.persona,
       isPlayerCharacter: this.isPlayerCharacter,

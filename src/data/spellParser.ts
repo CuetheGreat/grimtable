@@ -12,6 +12,7 @@ import type { Srd2024Spell } from './srdTypes';
 import { abilityKeyFromName } from '../engine/srd2024parse';
 import type { Ability } from '../engine/character';
 import { SPELL_OVERLAY, type SpellOverlay } from './spellEffects';
+import type { Template } from '../game/combat/grid';
 
 export type SpellEffectKind =
   | 'attack-damage' // spell attack roll; on hit, damage
@@ -29,6 +30,10 @@ export interface SpellEffect {
   isCantrip: boolean;
   classes: string[];
   kind: SpellEffectKind;
+  /** Range in feet; 0 = Touch / Self. Gates targeting by grid distance. */
+  range: number;
+  /** The raw range string ("Touch", "60 feet", "Self") for tooltips. */
+  rangeText: string;
   /** Ability the target rolls, when the spell calls for a save. */
   saveAbility?: Ability;
   /** 'half' | 'negate' | 'none' — what a successful save does. From the overlay; defaults to 'half' for save-damage. */
@@ -46,6 +51,10 @@ export interface SpellEffect {
   /** From the overlay. */
   condition?: string;
   aoe?: 'band' | 'cluster' | 'single';
+  /** Grid AoE geometry (sphere / cube / cone / line). Present iff this is an area spell —
+   *  `resolveSpell` expands it to squares and hits every creature inside. `undefined` = single/
+   *  multi-target by id. */
+  template?: Template;
   /** Overlay hook for spells that need bespoke handling (e.g. Magic Missile's N darts). */
   special?: SpellOverlay['special'];
   /** Raw SRD description, for `narrative` and for tooltips. */
@@ -98,6 +107,8 @@ export function parseSpell(spell: Srd2024Spell): SpellEffect {
     isCantrip,
     classes: (spell.classes ?? []).map((c) => c.name),
     kind,
+    range: spell.range ?? 0,
+    rangeText: spell.range_text ?? '',
     saveAbility,
     onSave,
     baseDice: overlay.healing || kind === 'heal' || kind === 'attack-damage' || kind === 'save-damage' || kind === 'auto-damage' ? baseDice : undefined,
@@ -108,9 +119,44 @@ export function parseSpell(spell: Srd2024Spell): SpellEffect {
     cantripScaling,
     condition: overlay.condition,
     aoe: overlay.aoe ?? (spell.shape_type ? 'band' : 'single'),
+    template: deriveTemplate(spell, overlay, kind),
     special: overlay.special,
     text: spell.desc,
   };
+}
+
+/**
+ * The grid AoE template for an *offensive* spell, or `undefined`. Prefers an explicit
+ * `overlay.template`, then the SRD `shape_type` + `shape_size` pair, then a fallback from the
+ * coarse `aoe` flag (`cluster` → 10-ft radius, `band` → 20-ft radius) so a save-for-half blast
+ * whose SRD record lacks a shape still lands as an area, not a single target. Heals and buffs
+ * keep the target-by-id path even when their `aoe` is `cluster` (Mass Healing Word, Bless).
+ */
+export function deriveTemplate(
+  spell: Srd2024Spell,
+  overlay: SpellOverlay,
+  kind: SpellEffectKind,
+): Template | undefined {
+  if (kind === 'heal' || kind === 'buff' || kind === 'narrative') return undefined;
+  if (overlay.template) return overlay.template;
+  const size = spell.shape_size ?? 0;
+  switch (spell.shape_type) {
+    case 'sphere':
+    case 'cylinder':
+    case 'emanation':
+      return { shape: 'sphere', radiusFt: size || 20 };
+    case 'cube':
+      return { shape: 'cube', sizeFt: size || 15 };
+    case 'cone':
+      return { shape: 'cone', lengthFt: size || 15 };
+    case 'line':
+      // shape_size is the width; length is unstructured — default to 60 ft.
+      return { shape: 'line', lengthFt: 60, widthFt: size || 5 };
+  }
+  const aoe = overlay.aoe;
+  if (aoe === 'band') return { shape: 'sphere', radiusFt: 20 };
+  if (aoe === 'cluster') return { shape: 'sphere', radiusFt: 10 };
+  return undefined;
 }
 
 function slugOf(spell: Srd2024Spell): string {

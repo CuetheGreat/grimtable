@@ -7,3 +7,4 @@ node-debug.log*
 .vscode/*
 !.vscode/extensions.json
 .idea
+.playwright-mcp/

@@ -5,7 +5,15 @@
  * @module ui/context/GameContext
  */
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { GameStateManager, type RunSnapshot } from '../../game/state/GameStateManager';
 import type { GameAction } from '../../game/state/actions';
 import type { Party } from '../../game/party/Party';
@@ -15,7 +23,15 @@ import { generateDungeon } from '../../game/dungeon/generator';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../game/dungeon/config';
 import { TUNING } from '../../game/config/tuning';
 import { initializeRNG, wireDiceToSeededRng } from '../../game/rng/seed';
-import { saveRun, loadRun, deleteSave, getSaveMeta, type SaveMeta } from '../../game/save/saveSystem';
+import {
+  saveRun,
+  loadRun,
+  deleteSave,
+  getSaveMeta,
+  type SaveMeta,
+} from '../../game/save/saveSystem';
+import { enrichPartyTraits } from '../../game/progression/createParty';
+import { srdFinders } from '../../data/srdFinders';
 import {
   loadMeta,
   saveMeta as persistMeta,
@@ -37,8 +53,10 @@ interface GameContextValue {
   meta: MetaState;
   lastReward: number | null;
   startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
-  continueRun: () => boolean;
+  continueRun: () => Promise<boolean>;
   execute: (action: GameAction) => Promise<void>;
+  /** Fresh action list from the live state machine — call during render. */
+  actionsNow: () => GameAction[];
   buyBoon: (id: string) => void;
   reset: () => void;
 }
@@ -85,7 +103,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     [mount],
   );
 
-  const continueRun = useCallback(() => {
+  const continueRun = useCallback(async () => {
     const { gsm, error } = loadRun();
     if (!gsm) {
       if (error) setNotes([`⚠ ${error}`]);
@@ -93,6 +111,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }
     initializeRNG(gsm.seed);
     wireDiceToSeededRng();
+    // Retrofit species traits / origin feats onto saves made before those systems existed.
+    await enrichPartyTraits(gsm.party, srdFinders);
     mount(gsm);
     setNotes(['You return to the dungeon.']);
     return true;
@@ -129,6 +149,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const actionsNow = useCallback(() => gsmRef.current?.availableActions() ?? [], []);
+
   const buyBoon = useCallback((id: string) => {
     setMeta((prev) => {
       const { state, ok } = buyBoonPure(prev, id);
@@ -161,10 +183,26 @@ export function GameProvider({ children }: { children: ReactNode }) {
       startRun,
       continueRun,
       execute,
+      actionsNow,
       buyBoon,
       reset,
     }),
-    [snapshot, map, party, notes, combat, saveMeta, meta, lastReward, startRun, continueRun, execute, buyBoon, reset],
+    [
+      snapshot,
+      map,
+      party,
+      notes,
+      combat,
+      saveMeta,
+      meta,
+      lastReward,
+      startRun,
+      continueRun,
+      execute,
+      actionsNow,
+      buyBoon,
+      reset,
+    ],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

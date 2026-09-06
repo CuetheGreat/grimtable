@@ -1,5 +1,5 @@
 /**
- * Resolves a single weapon attack — PC->target or monster->target — under the range-band rules
+ * Resolves a single weapon attack — PC->target or monster->target — under the grid range rules
  * and RAW to-hit/crit. Damage on a hit is applied to the live Character/Monster; a hit on a
  * downed PC costs two death-save failures instead. Emits one structured attack event (plus any
  * downed / defeated / death-save events).
@@ -8,17 +8,20 @@
  */
 
 import { Character, type Condition } from '../../engine/character';
-import { rollD20, rollDamage } from '../../engine/dice';
-import type { BandEncounter } from './BandEncounter';
-import { inMeleeReach } from './bands';
+import { rollD20, rollDamage, rollDie, parseNotation } from '../../engine/dice';
+import type { GridEncounter } from './GridEncounter';
+import { templateSquares, type Coord } from './grid';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
-import { resolvePrimaryWeapon } from './weapons';
+import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapons';
 import { featureState } from '../progression/classFeatures';
+import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
 import { TUNING } from '../config/tuning';
+import { targetSave } from './resolveSpell';
+import { applyCondition, concentrationCheckOnDamage } from './spellDamage';
 
 /** Appends a signed modifier to a dice notation: withMod("1d8", 3) -> "1d8+3", (…, 0) -> "1d8". */
-function withMod(dice: string, mod: number): string {
+export function withMod(dice: string, mod: number): string {
   if (mod === 0) return dice;
   return `${dice}${mod > 0 ? '+' : ''}${mod}`;
 }
@@ -64,7 +67,12 @@ function selfAdvDis(conds: Condition[]): AdvState {
   let disadvantage = false;
   for (const c of conds) {
     if (c.name === 'Invisible') advantage = true;
-    if (c.name === 'Poisoned' || c.name === 'Prone' || c.name === 'Restrained' || c.name === 'Blinded')
+    if (
+      c.name === 'Poisoned' ||
+      c.name === 'Prone' ||
+      c.name === 'Restrained' ||
+      c.name === 'Blinded'
+    )
       disadvantage = true;
   }
   return { advantage, disadvantage };
@@ -76,6 +84,30 @@ function mergeAdvDis(...states: AdvState[]): { advantage: boolean; disadvantage:
   return { advantage, disadvantage };
 }
 
+/**
+ * Advantage / disadvantage on a spell attack roll (Fire Bolt, Guiding Bolt, …). Uses the same
+ * inputs a weapon attack does: the target's conditions (Prone/Blinded/Restrained/…), the
+ * caster's conditions (Poisoned/Blinded/…), and casting with a hostile creature in melee reach
+ * (RAW: a ranged attack roll — spell attacks included — is at disadvantage while an enemy is
+ * within 5 ft). Exported for `resolveSpell.ts`, which previously rolled these flat.
+ */
+export function spellAttackAdvDis(
+  enc: GridEncounter,
+  casterId: string,
+  targetId: string,
+): { advantage: boolean; disadvantage: boolean } {
+  const casterSlot = enc.slot(casterId);
+  const targetSlot = enc.slot(targetId);
+  if (!casterSlot || !targetSlot) return { advantage: false, disadvantage: false };
+  const withinMelee = enc.isAdjacent(casterId, targetId);
+  const casterInMelee = enc.adjacentEnemies(casterId).length > 0;
+  return mergeAdvDis(
+    selfAdvDis(casterSlot.ref.conditions),
+    targetAdvDis(targetSlot.ref.conditions, withinMelee),
+    casterInMelee ? { disadvantage: true } : {},
+  );
+}
+
 interface AttackShape {
   attackerName: string;
   weapon: string;
@@ -83,6 +115,8 @@ interface AttackShape {
   damageDice: string;
   damageType: string;
   ranged: boolean;
+  /** `[normal, long]` reach in feet — the range gate and long-range disadvantage use these. */
+  rangeFeet: [number, number];
   attackerConds: Condition[];
   /** Lowest natural d20 that crits (20 normally; 19/18 for a Champion). */
   critRange?: number;
@@ -90,10 +124,23 @@ interface AttackShape {
   bonusDamageDice?: string;
   /** Final damage is multiplied by this (monster attacks use TUNING.MONSTER_DAMAGE_SCALE). */
   damageScale?: number;
+  /** Savage Attacker: roll the weapon's damage dice twice on a hit and keep the higher total. */
+  savageAttacker?: boolean;
+  /** Goliath Giant Ancestry rider, spent from "Giant's Might" on a damaging hit. */
+  giantBoon?: 'fire' | 'frost' | 'hill';
+  /** Paladin Divine Smite: the slot level to expend if this attack lands. The slot is only
+   *  spent inside the hit branch below, so a miss never costs anything. */
+  smiteSlotLevel?: number;
+  /** Great Weapon Fighting: reroll individual 1s/2s on the weapon damage dice, keeping the
+   *  new roll. An automatic rider (not a CombatChoice) -- see the P2 plan's KTD5. */
+  greatWeaponFighting?: boolean;
+  /** The weapon's die size (from parseNotation), needed to reroll individual dice at the
+   *  correct size for greatWeaponFighting. */
+  weaponDieSides?: number;
 }
 
 function runAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   attackerId: string,
   targetId: string,
   shape: AttackShape,
@@ -102,10 +149,12 @@ function runAttack(
 ): CombatEvent {
   const attackerSlot = enc.slot(attackerId)!;
   const targetSlot = enc.slot(targetId)!;
-  const withinMelee = inMeleeReach(attackerSlot.band, targetSlot.band);
+  const withinMelee = enc.isAdjacent(attackerId, targetId);
+  const [normalRange, longRange] = shape.rangeFeet;
+  const gapFt = enc.feetBetween(attackerId, targetId);
 
-  // Range/reach gating.
-  if (!shape.ranged && !withinMelee) {
+  // Range/reach gating: past the weapon's long range, or with no line of sight, is an auto-miss.
+  if (!enc.canReach(attackerId, targetId, longRange)) {
     const ev: CombatEvent = {
       kind: 'attack',
       attacker: shape.attackerName,
@@ -122,10 +171,9 @@ function runAttack(
     log.push(ev);
     return ev;
   }
-  const rangedInMelee =
-    shape.ranged &&
-    attackerSlot.band === 'melee' &&
-    enc.enemiesOf(attackerId).some((e) => e.band === 'melee');
+  const rangedInMelee = shape.ranged && enc.adjacentEnemies(attackerId).length > 0;
+  // Beyond normal range (but within long range) is at disadvantage.
+  const longShot = gapFt > normalRange;
 
   const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
   const self = selfAdvDis(shape.attackerConds);
@@ -134,12 +182,32 @@ function runAttack(
     tgt,
     extra ?? {},
     rangedInMelee ? { disadvantage: true } : {},
+    longShot ? { disadvantage: true } : {},
   );
 
-  const targetAC =
-    targetSlot.ref instanceof Character ? targetSlot.ref.effectiveAC() : (targetSlot.ref as Monster).ac;
-  const roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+  let targetAC =
+    targetSlot.ref instanceof Character
+      ? targetSlot.ref.effectiveAC()
+      : (targetSlot.ref as Monster).ac;
+  // Board obstacles between the attacker and a non-adjacent target raise the AC the attack faces.
+  const cover = withinMelee ? 'none' : enc.coverBetween(attackerId, targetId);
+  if (cover === 'half') targetAC += 2;
+  else if (cover === 'three-quarters') targetAC += 5;
   const critRange = shape.critRange ?? 20;
+  const wouldHit = (r: {
+    chosen: number;
+    isCriticalMiss: boolean;
+    isCriticalHit: boolean;
+    total: number;
+  }) =>
+    r.chosen >= critRange
+      ? !r.isCriticalMiss
+      : r.isCriticalHit || (!r.isCriticalMiss && r.total >= targetAC);
+  let roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+  // Halfling Luck / Heroic Inspiration: PC attacker rerolls a natural 1 or a miss.
+  if (attackerSlot.ref instanceof Character) {
+    roll = attackerSlot.ref.applyLuck(roll, { failed: !wouldHit(roll) });
+  }
   const rolledCrit = roll.chosen >= critRange && !roll.isCriticalMiss;
   const isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
   const hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
@@ -151,10 +219,12 @@ function runAttack(
   else outcome = isCrit ? 'crit' : 'hit';
 
   if (hit) {
-    // A hit on a downed PC in melee is two death-save failures, not damage.
-    if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious() && withinMelee) {
+    // A hit on a downed PC spends death-save failures instead of dealing damage: two within
+    // melee reach (an automatic crit / coup de grace), one from range. Pre-fix a ranged hit
+    // on a 0-HP PC fell through to takeDamage and did nothing at all.
+    if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious()) {
       const c = targetSlot.ref;
-      c.deathSaveFailures = Math.min(c.deathSaveFailures + 2, 3);
+      c.deathSaveFailures = Math.min(c.deathSaveFailures + (withinMelee ? 2 : 1), 3);
       log.push({
         kind: 'death-save',
         who: c.name,
@@ -166,9 +236,35 @@ function runAttack(
       if (c.deathSaveFailures >= 3) log.push({ kind: 'dead', who: c.name });
     } else {
       const dmgRoll = rollDamage(shape.damageDice, isCrit);
+      // Great Weapon Fighting: reroll each individual 1 or 2, keeping the new roll even if
+      // it's also a 1 or 2 (unlike Savage Attacker's roll-twice-keep-higher below, this
+      // mutates the dice actually rolled, not a second independent roll).
+      if (shape.greatWeaponFighting && shape.weaponDieSides) {
+        for (let i = 0; i < dmgRoll.rolls.length; i++) {
+          if (dmgRoll.rolls[i] <= 2) dmgRoll.rolls[i] = rollDie(shape.weaponDieSides);
+        }
+        dmgRoll.total =
+          dmgRoll.rolls.reduce((sum, r) => sum + r, 0) + dmgRoll.modifier + dmgRoll.flatBonus;
+      }
       damage = Math.max(0, dmgRoll.total);
+      if (shape.savageAttacker) {
+        // Roll the weapon dice a second time and keep the better total. Approximated as
+        // once per attack rather than strictly once per turn.
+        damage = Math.max(damage, Math.max(0, rollDamage(shape.damageDice, isCrit).total));
+      }
       if (shape.bonusDamageDice) {
         damage += Math.max(0, rollDamage(shape.bonusDamageDice, isCrit).total);
+      }
+      // Goliath Giant Ancestry rider: fires on a damaging hit while "Giant's Might" has a charge.
+      if (shape.giantBoon && damage > 0 && attackerSlot.ref instanceof Character) {
+        if (attackerSlot.ref.useResource("Giant's Might")) {
+          if (shape.giantBoon === 'fire') damage += Math.max(0, rollDamage('1d10').total);
+          else if (shape.giantBoon === 'frost') damage += Math.max(0, rollDamage('1d6').total);
+          else if (shape.giantBoon === 'hill') {
+            // Route through applyCondition so a Prone-immune target (e.g. an ooze) is respected.
+            applyCondition(enc, targetId, 'Prone', log);
+          }
+        }
       }
       if (shape.damageScale !== undefined) {
         damage = Math.max(1, Math.round(damage * shape.damageScale));
@@ -181,15 +277,87 @@ function runAttack(
         ) {
           damage = Math.floor(damage / 2);
         }
+        // Species / feat damage resistance (Dwarven Resilience, Fiendish Legacy, …).
+        if (targetSlot.ref.resistsDamageType(shape.damageType)) {
+          damage = Math.floor(damage / 2);
+        }
         const before = targetSlot.ref.hp;
         targetSlot.ref.takeDamage(damage);
+        // Weapon damage triggers a concentration check just like spell damage does.
+        concentrationCheckOnDamage(targetSlot.ref, damage, log);
         if (before > 0 && targetSlot.ref.hp === 0) {
           log.push({ kind: 'downed', who: targetSlot.ref.name });
+          // Massive damage (overkill >= HP max) is instant death — no death saves to roll.
+          if (targetSlot.ref.isDead()) log.push({ kind: 'dead', who: targetSlot.ref.name });
         }
       } else {
         const mon = targetSlot.ref as Monster;
+        // Honour the monster's damage resistance / immunity / vulnerability (parsed from the
+        // stat block but, before this, never applied).
+        damage = Math.floor(damage * mon.damageMultiplier(shape.damageType));
         mon.takeDamage(damage);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
+      }
+      // Paladin Divine Smite: expend a spell slot on a confirmed hit for bonus radiant damage.
+      // Slot consumption lives here (not before the roll) so a chosen-but-missed Smite costs
+      // nothing -- SRD timing is "when you hit", decided after the attack roll.
+      if (
+        shape.smiteSlotLevel &&
+        attackerSlot.ref instanceof Character &&
+        attackerSlot.ref.expendSlot(shape.smiteSlotLevel)
+      ) {
+        const targetType =
+          targetSlot.ref instanceof Monster ? targetSlot.ref.block.type?.toLowerCase() : undefined;
+        const dice = smiteDiceCount(shape.smiteSlotLevel, targetType);
+        const smiteDamage = Math.max(0, rollDamage(`${dice}d8`, isCrit).total);
+        damage += smiteDamage;
+        if (targetSlot.ref instanceof Character) targetSlot.ref.takeDamage(smiteDamage);
+        else (targetSlot.ref as Monster).takeDamage(smiteDamage);
+        // No separate log entry: the smite dice are already folded into `damage` above, so the
+        // 'attack' event pushed below reports the combined total. A standalone entry would need
+        // to misuse the 'save' event shape (no real DC/roll exists for a smite), which renders
+        // as a malformed line in the UI log.
+      }
+      // Monk Stunning Strike: a melee hit can spend 1 Focus Point to force a CON save or stun.
+      // Lives here (not caller-supplied like sneakDice) so it fires from both the interactive
+      // CombatSession and the auto-resolve turnLoop, which calls resolvePcAttack with no opts.
+      if (
+        !shape.ranged &&
+        attackerSlot.ref instanceof Character &&
+        attackerSlot.ref.characterClass === 'Monk' &&
+        featureState(attackerSlot.ref).stunningStrike &&
+        !(targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious()) &&
+        !(targetSlot.ref instanceof Monster && targetSlot.ref.isDown()) &&
+        attackerSlot.ref.useResource('Focus Points')
+      ) {
+        const dc = 8 + attackerSlot.ref.proficiencyBonus + attackerSlot.ref.abilityModifier('wis');
+        const save = targetSave(targetSlot.ref, 'con', dc);
+        if (!save.success) {
+          log.push({
+            kind: 'save',
+            who: targetSlot.ref.name,
+            ability: 'con',
+            dc,
+            natural: save.natural,
+            total: save.total,
+            success: false,
+            effect: 'Stunning Strike',
+          });
+          // applyCondition honours a monster's condition immunities (Stunned-immune
+          // constructs/undead) and emits its own applied / immune `condition` event.
+          applyCondition(enc, targetId, 'Stunned', log, { roundsRemaining: 1 });
+        } else {
+          log.push({
+            kind: 'save',
+            who: targetSlot.ref.name,
+            ability: 'con',
+            dc,
+            natural: save.natural,
+            total: save.total,
+            success: true,
+            effect: 'Stunning Strike (resisted)',
+          });
+        }
       }
     }
   }
@@ -206,6 +374,7 @@ function runAttack(
     damage,
     damageType: shape.damageType,
     mode: roll.mode,
+    ...(cover === 'none' ? {} : { cover }),
   };
   log.push(ev);
   return ev;
@@ -216,25 +385,63 @@ function runAttack(
  * damage with a one-handed melee weapon), Champion crit range, and an optional Sneak Attack
  * rider (`sneakDice`, e.g. "3d6") when the caller has established the once-per-turn condition.
  */
+/**
+ * Divine Smite's radiant dice: 2d8 at a 1st-level slot, +1d8 per slot level above 1st (capped
+ * at 5d8 from slot scaling), plus a separate +1d8 if the target is a fiend or undead (not
+ * subject to the 5d8 cap, per SRD).
+ */
+export function smiteDiceCount(slotLevel: number, targetType?: string): number {
+  let dice = Math.min(2 + (slotLevel - 1), 5);
+  if (targetType === 'fiend' || targetType === 'undead') dice += 1;
+  return dice;
+}
+
+/** The Goliath rider `kind` from a `Giant Ancestry: <boon>` trait, or undefined. */
+function giantBoonOf(pc: Character): 'fire' | 'frost' | 'hill' | undefined {
+  const name = pc.traits.find((t) => t.name.startsWith('Giant Ancestry: '))?.name ?? '';
+  if (name.includes("Fire's Burn")) return 'fire';
+  if (name.includes("Frost's Chill")) return 'frost';
+  if (name.includes("Hill's Tumble")) return 'hill';
+  return undefined;
+}
+
 export function resolvePcAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   pcId: string,
   targetId: string,
   log: CombatLog,
-  opts?: AdvState & { sneakDice?: string },
+  opts?: AdvState & { sneakDice?: string; weapon?: ResolvedWeapon; smiteSlotLevel?: number },
 ): CombatEvent {
   const pc = enc.slot(pcId)!.ref as Character;
-  const weapon = resolvePrimaryWeapon(pc);
+  const weapon = opts?.weapon ?? resolvePrimaryWeapon(pc);
   const feat = featureState(pc);
   const abilityMod = pc.abilityModifier(weapon.ability);
 
   const archery = weapon.stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
-  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile;
+  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile && !weapon.stats.twoHanded;
   const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
   const rage = !weapon.stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
+  // Bard Bardic Inspiration: an unspent die on this attacker is consumed on their own attack
+  // roll, whichever character granted it.
+  const inspiration = pc.consumeBardicInspiration();
+  // Great Weapon Fighting: automatic, no scarce resource -- gated on the build (fighting
+  // style) and the weapon actually being wielded two-handed this swing.
+  const greatWeaponFighting =
+    !weapon.stats.ranged && feat.fightingStyle === 'great-weapon' && weapon.wieldedTwoHanded;
 
-  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery;
+  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery + inspiration;
   const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
+
+  // Ranger Hunter — Hunter's Prey (Colossus Slayer): +1d8 against a creature already below its
+  // HP maximum. Approximated as once per attack (like Savage Attacker), not strictly per turn.
+  // A Rogue can't be a Hunter, so this never competes with Sneak Attack for `bonusDamageDice`.
+  const targetRef = enc.slot(targetId)?.ref;
+  const targetHurt =
+    !!targetRef &&
+    (targetRef instanceof Character
+      ? targetRef.hp < targetRef.maxHP
+      : targetRef.hp < (targetRef as Monster).maxHp);
+  const hunterPrey = pc.subclass === 'Hunter' && targetHurt ? '1d8' : undefined;
 
   return runAttack(
     enc,
@@ -247,18 +454,75 @@ export function resolvePcAttack(
       damageDice,
       damageType: weapon.stats.type,
       ranged: !!weapon.stats.ranged,
+      rangeFeet: weaponRange(weapon.stats),
       attackerConds: pc.conditions,
       critRange: feat.critRange,
-      bonusDamageDice: opts?.sneakDice,
+      bonusDamageDice: opts?.sneakDice ?? hunterPrey,
+      savageAttacker: (pc.feats ?? []).includes('Savage Attacker'),
+      giantBoon: giantBoonOf(pc),
+      smiteSlotLevel: opts?.smiteSlotLevel,
+      greatWeaponFighting,
+      weaponDieSides: greatWeaponFighting ? parseNotation(weapon.dice).sides : undefined,
     },
     log,
     opts,
   );
 }
 
+/**
+ * Dragonborn Breath Weapon: replaces an attack. Every enemy caught in a 15-ft cone aimed at
+ * `aim` makes a Dex save vs `8 + CON + PB`; `Nd10` of the Draconic Ancestry damage type
+ * (N = 1/2/3/4 at levels 1/5/11/17), halved on a success. Spends one "Breath Weapon" charge.
+ * No-op without a charge.
+ */
+export function resolveBreathWeapon(
+  enc: GridEncounter,
+  pcId: string,
+  aim: Coord,
+  log: CombatLog,
+): void {
+  const pc = enc.slot(pcId)!.ref as Character;
+  if (!pc.useResource('Breath Weapon')) return;
+
+  const level = pc.level ?? 1;
+  const n = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
+  const dc = 8 + pc.abilityModifier('con') + pc.proficiencyBonus;
+  const colour = (
+    pc.traits.find((t) => t.name.startsWith('Draconic Ancestry: '))?.name ?? ''
+  ).split(': ')[1];
+  const type = DRACONIC_ANCESTORS[colour] ?? 'fire';
+  const cone = new Set(
+    templateSquares({ shape: 'cone', lengthFt: 15 }, enc.posOf(pcId), aim, {
+      width: enc.battlefield.width,
+      height: enc.battlefield.height,
+    }).map((c) => `${c.x},${c.y}`),
+  );
+
+  for (const e of enc.enemiesOf(pcId)) {
+    if (!enc.cellsOf(e.id).some((c) => cone.has(`${c.x},${c.y}`))) continue;
+    const ref = enc.slot(e.id)?.ref;
+    if (!(ref instanceof Monster)) continue;
+    const save = ref.savingThrow('dex', dc);
+    let dmg = Math.max(0, rollDamage(`${n}d10`).total);
+    if (save.success) dmg = Math.floor(dmg / 2);
+    ref.takeDamage(dmg);
+    log.push({
+      kind: 'save',
+      who: ref.name,
+      ability: 'dex',
+      dc,
+      natural: save.natural,
+      total: save.total,
+      success: save.success,
+      effect: `Breath Weapon (${dmg} ${type})`,
+    });
+    if (ref.isDown()) log.push({ kind: 'defeated', who: ref.name, xp: ref.xp });
+  }
+}
+
 /** Resolve one of a monster's attack profiles against a target. */
 export function resolveMonsterAttack(
-  enc: BandEncounter,
+  enc: GridEncounter,
   monId: string,
   targetId: string,
   profile: AttackProfile,
@@ -277,6 +541,7 @@ export function resolveMonsterAttack(
       damageDice: profile.damageDice,
       damageType: profile.damageType,
       ranged: profile.ranged,
+      rangeFeet: profile.rangeFeet,
       attackerConds: mon.conditions,
       damageScale: TUNING.MONSTER_DAMAGE_SCALE,
     },

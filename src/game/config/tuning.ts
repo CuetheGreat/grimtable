@@ -3,21 +3,150 @@
  * combat and dungeon code. Every value here is a deliberate deviation from raw 5e/DMG math to
  * make an auto-resolvable roguelike winnable-but-real.
  *
+ * These numbers were fitted against `tests/playthrough.sim.test.ts` — 24 full 15-floor runs
+ * under a naive auto-player (walks to the boss, fights everything, rests only when badly hurt).
+ * At the values below that harness reports: win rate ~67%, party level 16-19 at the boss,
+ * TPKs spread across floors 7-15, ~3/4 PCs still standing in a typical win. Re-run that test
+ * after touching anything here.
+ *
  * @module game/config/tuning
  */
 
+import type { Tier } from '../rooms/skillCheck';
+
 export const TUNING = {
-  /** Rolled monster damage is multiplied by this before it lands. <1 takes the edge off. */
-  MONSTER_DAMAGE_SCALE: 0.8,
+  /**
+   * Rolled monster damage is multiplied by this before it lands (after crit/bonus dice, before
+   * Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never spends a turn
+   * disengaging or kiting, so raw 5e monster damage over-punishes it. History: 0.9 held the
+   * *band-model* sim at ~67%. The grid migration (real AoE templates, footprint math, an
+   * in-band start formation) left naive alpha-strikes far stronger than the band model assumed
+   * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
+   * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
+   * emanating cone/cube geometry, and downed PCs that actually roll death saves on every turn
+   * each cost the naive party a few points. 1.15 holds the 24-seed win rate at ~75% (TPKs f9–f15).
+   */
+  MONSTER_DAMAGE_SCALE: 1.15,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
 
-  /** Displayed XP is scaled down from the raw multiplier-adjusted budget sum (cosmetic; leveling is milestone). */
+  /**
+   * Grid-combat knobs. `START_SEPARATION` is the column gap between the party's deployment edge
+   * and the monsters' (see `GridEncounter.assignStartPositions`). The band model had monsters
+   * effectively one move from the party; a wide grid gap hands the auto-party several free
+   * ranged rounds while the monsters close, which spiked the naive win rate. Keep it tight.
+   */
+  GRID: {
+    START_SEPARATION: 6,
+  },
+
+  /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */
   XP_DISPLAY_SCALE: 0.15,
+
+  /**
+   * Hybrid leveling. A milestone level is granted on every floor advance (party level >= floor);
+   * on top of that, *display-scaled* encounter XP (`rawXp * XP_DISPLAY_SCALE`) plus flat
+   * `EVENT_XP_ON_SUCCESS` from solved rooms is *banked*, and each time it crosses
+   * `bonusLevelCost` the party gains an extra level (capped at 20). `bonusLevelCost(level) =
+   * round(BASE * (1 + level * SLOPE))`. A greedy clear nets ~4-6 bonus levels over 15 floors
+   * (sim: level 16-19 at the boss); a skip-heavy run nets ~1-2. Deliberately NOT 5e's
+   * `xpThresholdForLevel` (L20 = 355k — far too steep once compressed into one run).
+   *
+   * NOTE: combat banks the *scaled* XP, matching these constants — banking the raw DMG sum
+   * (~6.7x larger) made one deadly fight worth 1-3 bonus levels and the party hit L20 by floor
+   * ~10, which in turn shoved every mid/late room into deadly. See `settleCombatIfOver`.
+   */
+  BONUS_LEVEL_XP_BASE: 220,
+  BONUS_LEVEL_XP_SLOPE: 0.55,
+  /** A solved event / puzzle check contributes this much to the XP bank (feeds bonus leveling). */
+  EVENT_XP_ON_SUCCESS: 40,
+
+  /** God Rooms & Blessings (docs/core-gameplay-design.md §5). Blessings are persistent in-run
+   * modifiers; Favor is the run-scoped currency that buys them. */
+  BLESSING_CAP_PER_RUN: 6,
+  /** Shrine "Offering": pay this % of each PC's max HP (floored at 1 HP) for +1 Favor. */
+  SHRINE_OFFERING_HP_PCT: 15,
+  /** Shrine "Offering": alternative gold cost for +1 Favor. */
+  SHRINE_OFFERING_GOLD: 50,
+  /** Favor spent to petition a declined god for one random lesser Blessing. */
+  GOD_PETITION_FAVOR: 2,
+
+  /** Forge Rooms & Emberstone (docs/core-gameplay-design.md §7). Emberstone is the third
+   * currency (gold / Favor / Emberstone). A run nets ~10-16: elites 1 each, boss 3, two treasure
+   * hoards 2 each, one Cold Anvil salvage ~2. */
+  FORGE: {
+    EMBER_PER_ELITE: 1,
+    EMBER_PER_BOSS: 3,
+    EMBER_PER_HOARD: 2,
+    /** Emberstone to REACH +2 / +3. Drops arrive at +1, so only two steps exist. */
+    ENHANCE_EMBER: { 2: 2, 3: 4 } as Record<number, number>,
+    /** Gold co-cost for the same steps. */
+    ENHANCE_GOLD: { 2: 150, 3: 600 } as Record<number, number>,
+    REFORGE_EMBER: 2,
+    TEMPER_EMBER: 1,
+    TEMPER_DAMAGE: 2,
+  },
+
+  /** Puzzle Rooms (docs/core-gameplay-design.md §6). An interactive X-successes-before-Y-failures
+   * challenge; the player assigns a living PC per obstacle. */
+  PUZZLE: {
+    /** Obstacle tier by act (1|2|3). The vault set-piece overrides with VAULT_TIER. */
+    TIER_BY_ACT: { 1: 'easy', 2: 'medium', 3: 'hard' } as Record<number, Tier>,
+    VAULT_TIER: 'brutal' as Tier,
+    /** [successesNeeded, failuresAllowed] by size. */
+    SIZE: { standard: [3, 3], setpiece: [5, 3] } as Record<string, [number, number]>,
+    /** Full success: reward item rolled this many rarity steps above treasure parity. */
+    FULL_RARITY_STEP: 1,
+    /** Zero-success trap: every living PC loses this % of max HP. */
+    CONSOLATION_DAMAGE_PCT: 10,
+    /** Pressure-Floor / Collapsing-Span per-obstacle failure rider: the assigned PC loses this % max HP. */
+    PRESSURE_FAIL_DAMAGE_PCT: 8,
+    /** Vault attempted with no Vault Key: +this to every obstacle DC. */
+    VAULT_NO_KEY_DC_DELTA: 2,
+    /** Partial success banks this fraction of EVENT_XP_ON_SUCCESS (rounded). */
+    PARTIAL_XP_FRACTION: 0.5,
+  },
+
+  /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC
+   * pays `BASE + pulls * STEP` % of max HP (floored at 1) for one item rolled `RARITY_STEP`
+   * tiers above parity. */
+  BLOOD_ALTAR: { BASE_HP_PCT: 15, STEP_HP_PCT: 5, RARITY_STEP: 1 },
+
+  /** Assorted §12 room payouts/penalties that were previously inline literals. Grouped here so a
+   * tuning pass can see them; the event-table content percentages (`damagePct` etc.) stay
+   * inline as authored content. */
+  ROOMS: {
+    /** Shrine "Mend": heal this fraction of each PC's max HP, party-wide (also lifts one curse). */
+    SHRINE_MEND_HP_FRACTION: 0.25,
+    /** Stash: gold banked at the Stash is returned at the boss times this (interest). */
+    STASH_PAYOUT_MULT: 1.05,
+    /** A hired ally takes this fraction of the party's gold when its contract lapses. */
+    ALLY_DEPARTURE_GOLD_CUT: 0.1,
+    /** Trophy Hall: buff scales one tier per this many lifetime kills, capped at `TROPHY_MAX_TIER`. */
+    TROPHY_KILLS_PER_TIER: 12,
+    TROPHY_MAX_TIER: 3,
+    /** Collapsing Cavern: successes needed before `COLLAPSE_ROUNDS` assignments run out. */
+    COLLAPSE_SUCCESSES: 4,
+    COLLAPSE_ROUNDS: 5,
+    /** Collapsing Cavern timeout: every living PC loses this fraction of max HP (min 1, non-lethal)
+     * and the party is dropped a floor. */
+    COLLAPSE_TIMEOUT_HP_FRACTION: 0.12,
+    /** Collapsing Cavern prize: item rolled this many rarity steps above parity. */
+    COLLAPSE_PRIZE_RARITY_STEP: 1,
+  },
 
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
+
+  /** §12.1 conditional-spawn gates (`game/dungeon/spawnConditions.ts`). A room whose payoff
+   * assumes spare resources only keeps its identity when the party can afford it. */
+  SPAWN_GATES: {
+    /** Gold the party must hold for the "you can afford to spend" rooms (Stash, Cartographer). */
+    GOLD: 300,
+    /** Party average current-HP fraction for the "you can afford to bleed" rooms (Blood Altar). */
+    HP_FRACTION: 0.8,
+  },
 
   /** A combatant at or below this HP fraction is "bloodied" — the auto-AI plays defensively. */
   BLOODIED_FRACTION: 0.4,
@@ -25,11 +154,28 @@ export const TUNING = {
   /** Rounds a Barbarian's Rage lasts (5e: 1 minute = 10 rounds). */
   RAGE_ROUNDS: 10,
 
-  /** Difficulty ramp: fraction-of-run thresholds for the standard combat-room target. */
+  /**
+   * The presentational "Peril" meter (`computeDread`, RunScreen). Purely cosmetic — no engine
+   * or save state. `raw = WOUND_AVG·(1-avgHP) + WOUND_LOW·(1-lowestHP) + DEPTH·(depth^DEPTH_GAMMA)`,
+   * clamped to [0,1]. Gamma > 1 keeps early floors calm (the linear `0.2·depth` had the meter at
+   * ~12% on an untouched floor 2); the wound weights are lower than the old 0.5/0.3 so a
+   * lightly-scratched party reads amber, not near-red.
+   */
+  PERIL: { WOUND_AVG: 0.4, WOUND_LOW: 0.25, DEPTH: 0.2, DEPTH_GAMMA: 1.8 },
+
+  /** Probability of an extra cross-connection between same-width floors is unaffected; this
+   * biases the room-type bag: a kind not placed on a floor accrues debt = its base weight, and
+   * its next-floor pick weight is `base * (1 + debt * ROOM_DEBT_GAIN)`. Placement resets debt. */
+  ROOM_DEBT_GAIN: 0.6,
+
+  /**
+   * Difficulty ramp keyed off *party level* (not floor fraction) — levels and floors drift apart
+   * under hybrid leveling. `combat`: easy at/below `easyMaxLevel`, medium at/below
+   * `mediumMaxLevel`, else hard. `elite`: one band harder. `boss`: always deadly.
+   */
   DIFFICULTY_RAMP: {
-    easyUntil: 0.35,
-    mediumUntil: 0.7,
-    hardUntil: 0.92,
-    // beyond hardUntil -> 'deadly' only for the boss; a plain combat room caps at 'hard'.
+    easyMaxLevel: 4,
+    mediumMaxLevel: 9,
+    hardMaxLevel: 15,
   },
 } as const;

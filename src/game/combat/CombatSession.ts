@@ -1,5 +1,5 @@
 /**
- * Interactive, per-turn combat. Wraps a BandEncounter and steps through initiative: on a PC's
+ * Interactive, per-turn combat. Wraps a GridEncounter and steps through initiative: on a PC's
  * turn it exposes the legal choices (attack / cast / move / dodge / dash / disengage / end turn),
  * `act()` resolves one, and `endTurn()` advances — auto-running monster turns and downed-PC
  * death saves until it is a conscious PC's turn again or combat ends.
@@ -10,30 +10,92 @@
  */
 
 import { Character } from '../../engine/character';
-import { rollDamage } from '../../engine/dice';
+import { parseNotation, rollDamage } from '../../engine/dice';
 import { TUNING } from '../config/tuning';
-import type { BandEncounter } from './BandEncounter';
+import type { GridEncounter } from './GridEncounter';
 import { Monster } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
-import { resolveMonsterAttack, resolvePcAttack } from './resolveAttack';
-import { resolveSpell } from './resolveSpell';
-import { resolveDeathSaveTurn } from './turnLoop';
-import { bandMoveBudget, type Band } from './bands';
-import { resolvePrimaryWeapon } from './weapons';
+import {
+  resolveBreathWeapon,
+  resolveMonsterAttack,
+  resolvePcAttack,
+  withMod,
+} from './resolveAttack';
+import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
+import { resolveDeathSaveTurn } from './deathSaves';
+import { chebyshev, chebyshevFeet, pathCostFt, templateSquares, type Coord } from './grid';
+import { entryCostFt } from './battlefield';
+import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
 
 export type CombatChoice =
-  | { kind: 'attack'; targetId: string; label: string }
-  | { kind: 'cast'; spellSlug: string; slotLevel: number; targetIds: string[]; label: string }
-  | { kind: 'move'; direction: 'in' | 'out'; label: string }
+  | {
+      kind: 'attack';
+      targetId: string;
+      /** Which weapon this swing uses — lets a bow-carrier pick ranged over their melee weapon. */
+      weaponName: string;
+      ranged: boolean;
+      label: string;
+      preview?: string;
+      /** Paladin Divine Smite: the slot level to spend if this swing lands. The slot is only
+       *  expended on a confirmed hit (see resolveAttack.ts), so choosing this and missing costs
+       *  nothing. */
+      smiteSlotLevel?: number;
+    }
+  | {
+      kind: 'cast';
+      spellSlug: string;
+      slotLevel: number;
+      targetIds: string[];
+      label: string;
+      /** 'support' = heal/buff (ally-facing); 'attack' = damage/save (enemy-facing). */
+      castKind: 'support' | 'attack';
+      /** Short "2d10 fire" / "1d8 healing" hint for the UI; absent for a no-dice spell. */
+      preview?: string;
+      /** For a templated (area) spell: the picked square — blast centre for a sphere/cube, aim
+       *  point for a cone/line. Absent for single/multi-target casts. */
+      origin?: Coord;
+      /** Every square the area template covers, for a grid preview. Templated casts only. */
+      zone?: Coord[];
+    }
+  /** Offered once when the actor still has movement; the UI turns `reachable` into clickable
+   *  squares and dispatches the chosen square back as a `moveTo`. */
+  | { kind: 'move'; label: string; reachable: Coord[]; feetLeft: number }
+  /** The resolved move: walk `path` (its last square is `dest`). Synthesised by the UI or `suggest`. */
+  | { kind: 'moveTo'; dest: Coord; path: Coord[]; label: string }
   | { kind: 'dodge'; label: string }
   | { kind: 'dash'; label: string }
   | { kind: 'disengage'; label: string }
   | { kind: 'rage'; label: string }
   | { kind: 'secondWind'; label: string }
+  | { kind: 'breathWeapon'; aim: Coord; label: string; zone?: Coord[] }
+  | { kind: 'healKit'; targetId: string; label: string }
+  | { kind: 'bardicInspiration'; targetId: string; label: string }
+  | { kind: 'divineSpark'; targetId: string; heal: boolean; label: string }
+  | { kind: 'flurryOfBlows'; targetId: string; label: string }
   | { kind: 'endTurn'; label: string };
+
+/**
+ * A read-only preview of what a monster would do if its turn came right now — the same
+ * lowest-HP-first targeting `runMonsterTurn` uses, without resolving anything. Recomputed live
+ * off the current board, so it tracks reality as the party's HP/position changes turn to turn
+ * (the same "recompute after every action" approximation Slay the Spire's intent icons use).
+ */
+export interface MonsterIntent {
+  monsterId: string;
+  /** Predicted target, or null if the monster has no usable attack action at all. */
+  targetId: string | null;
+  /** How many attacks it will make (multiattack), 0 if it has no attack action. */
+  attacks: number;
+  /** Predicted total damage range across all its attacks this turn. */
+  dmgLo: number;
+  dmgHi: number;
+  ranged: boolean;
+  /** True if it must close/open distance before it can land a hit this turn. */
+  willMove: boolean;
+}
 
 export interface TurnState {
   actorId: string;
@@ -43,33 +105,111 @@ export interface TurnState {
   hasActed: boolean;
   /** Weapon attacks still available this turn (1 + Extra Attack). */
   attacksLeft: number;
-  bandStepsLeft: number;
+  /** Feet of movement left this turn. */
+  feetLeft: number;
   dodging: boolean;
   /** Sneak Attack already applied this turn. */
   sneakUsed: boolean;
+  /** The Attack action specifically (not just any action) has been taken this turn -- gates
+   *  Flurry of Blows, which is offered after attacking, not after any other action. */
+  tookAttackAction: boolean;
+  /** Flurry of Blows already used this turn. */
+  flurryUsed: boolean;
 }
 
 export interface CombatOptions {
   spellbook?: Spellbook;
+  /** Blessing-driven start-of-combat effects applied once to every living PC. */
+  startOfCombat?: {
+    /** Temp HP granted per character level (e.g. Dawn's Succor grants `level`). */
+    tempHpPerLevel?: number;
+    /** Grants Heroic Inspiration (one free reroll) — Fortune's Favor. */
+    freeRerolls?: number;
+  };
+  /** Equipped-item combat auras (see game/loot/magicItems aura* fields). Recomputed from the
+   * party's gear each fight — never serialized. */
+  aura?: {
+    /** Each conscious PC mends this at the start of every round (Everburning Censer). */
+    regenPerRound?: number;
+    /** +this to every PC's attack rolls during round 1 (Banner of the Vanguard). */
+    attackBonusRound1?: number;
+  };
+  /** Shrine of the Fallen: the first N PCs to drop this fight auto-stabilize instead of rolling
+   * death saves. `autoStabilizeUsed()` reports how many were spent. */
+  autoStabilizeCharges?: number;
 }
 
+/** Synthetic trait carrying a party aura's round-1 attack bonus; stripped once round 2 opens. */
+const VANGUARD_TRAIT = 'Vanguard';
+
 export class CombatSession {
-  readonly enc: BandEncounter;
+  readonly enc: GridEncounter;
   readonly log = new CombatLog();
   private book?: Spellbook;
   private turn: TurnState;
   private dodgers = new Set<string>();
   private stabilized = new Set<string>();
+  /** PC name → the round in which they last rolled a death save, so each rolls at most once per round. */
+  private deathSaveRound = new Map<string, number>();
   private lastRound = 0;
+  private aura?: CombatOptions['aura'];
+  private autoStabilizeLeft = 0;
+  private autoStabilizeSpent = 0;
+  private pcRangedOrSpell = false;
 
-  constructor(enc: BandEncounter, opts: CombatOptions = {}) {
+  /** How many Shrine-of-the-Fallen charges this fight consumed. */
+  autoStabilizeUsed(): number {
+    return this.autoStabilizeSpent;
+  }
+
+  /** True if any PC cast a spell, used a breath weapon, or made a ranged attack —
+   * i.e. the party did not fight in melee only. Read by an Oath Stone "melee only" oath. */
+  pcUsedRangedOrSpell(): boolean {
+    return this.pcRangedOrSpell;
+  }
+
+  constructor(enc: GridEncounter, opts: CombatOptions = {}) {
     this.enc = enc;
     this.book = opts.spellbook;
+    this.aura = opts.aura;
+    this.autoStabilizeLeft = opts.autoStabilizeCharges ?? 0;
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
-    this.log.push({ kind: 'turn', actor: this.turn.actorId, band: enc.bandOf(this.turn.actorId) });
+    this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
+    this.applyStartOfCombat(opts.startOfCombat);
+    this.applyAuraStart();
     // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
     this.advanceThroughNonPlayers();
+  }
+
+  /** Blessing hook: apply once-per-combat boons to every living PC before the first turn. */
+  private applyStartOfCombat(soc: CombatOptions['startOfCombat']): void {
+    if (!soc) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp <= 0 || pc.isDead()) continue;
+      if (soc.tempHpPerLevel) {
+        pc.addTempHP((pc.level ?? 1) * soc.tempHpPerLevel, { source: 'Blessing' });
+      }
+      if (soc.freeRerolls) pc.grantInspiration();
+    }
+  }
+
+  /** Party-aura round-1 buff: a synthetic +hit trait, stripped when round 2 opens (see `advanceOne`). */
+  private applyAuraStart(): void {
+    const n = this.aura?.attackBonusRound1 ?? 0;
+    if (n <= 0) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp <= 0 || pc.isDead()) continue;
+      if (!pc.traits.some((t) => t.name === VANGUARD_TRAIT)) {
+        pc.addTrait({ name: VANGUARD_TRAIT, source: 'feat', attackBonus: n });
+      }
+    }
+  }
+
+  private stripVanguard(): void {
+    for (const pc of this.enc.party.members) {
+      if (pc.traits.some((t) => t.name === VANGUARD_TRAIT)) pc.removeTrait(VANGUARD_TRAIT);
+    }
   }
 
   /* -- queries -- */
@@ -94,25 +234,55 @@ export class CombatSession {
   choices(): CombatChoice[] {
     if (this.isOver() || !this.turn.isPC) return [];
     const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
-    if (pc.isUnconscious() || pc.isDead() || pc.isIncapacitated()) return [{ kind: 'endTurn', label: 'End turn' }];
+    if (pc.isUnconscious() || pc.isDead() || pc.isIncapacitated())
+      return [{ kind: 'endTurn', label: 'End turn' }];
 
     const out: CombatChoice[] = [];
-    const band = this.enc.bandOf(this.turn.actorId);
-    const enemies = this.enc.enemiesOf(this.turn.actorId);
+    const actorId = this.turn.actorId;
+    const enemies = this.enc.enemiesOf(actorId);
+    const canReach = (id: string, rangeFeet: number) => this.enc.canReach(actorId, id, rangeFeet);
 
     // Weapon attacks: available for the first attack (uses the action) and any Extra Attacks.
-    const canAttack = (!this.turn.hasActed || this.turn.attacksLeft > 0) && this.turn.attacksLeft > 0;
+    // `attacksLeft` is authoritative — any action that spends the Action (cast / dodge / dash /
+    // disengage / breath / heal-kit) zeroes it, so a post-spell weapon swing is no longer offered.
+    const canAttack = this.turn.attacksLeft > 0;
     if (canAttack) {
-      const weapon = resolvePrimaryWeapon(pc);
+      const { melee, ranged } = resolveWeapons(pc);
       const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
       const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
-      for (const e of enemies) {
-        if (weapon.stats.ranged || e.band === band) {
-          out.push({
-            kind: 'attack',
-            targetId: e.id,
-            label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
-          });
+      const smiteSlot =
+        pc.characterClass === 'Paladin' && featureState(pc).divineSmite
+          ? pc.lowestAvailableSlot(1)
+          : 0;
+      for (const weapon of ranged ? [melee, ranged] : [melee]) {
+        const [, longRange] = weaponRange(weapon.stats);
+        const isRanged = !!weapon.stats.ranged;
+        const atkPreview = `${withMod(weapon.dice, pc.abilityModifier(weapon.ability))} ${weapon.stats.type}`;
+        for (const e of enemies) {
+          if (canReach(e.id, longRange)) {
+            out.push({
+              kind: 'attack',
+              targetId: e.id,
+              weaponName: weapon.stats.name,
+              ranged: isRanged,
+              label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
+              preview: atkPreview,
+            });
+            // Divine Smite: melee only, and only when a slot is available. A separate choice
+            // (not an automatic rider) since it spends a scarce resource the player may want
+            // to save for an actual spell.
+            if (!isRanged && smiteSlot > 0) {
+              out.push({
+                kind: 'attack',
+                targetId: e.id,
+                weaponName: weapon.stats.name,
+                ranged: isRanged,
+                label: `Attack ${e.id} (${weapon.stats.name}, Smite)${suffix}`,
+                preview: atkPreview,
+                smiteSlotLevel: smiteSlot,
+              });
+            }
+          }
         }
       }
     }
@@ -120,12 +290,78 @@ export class CombatSession {
     if (!this.turn.hasActed) {
       // Class actions.
       const rage = pc.getResource('Rage');
-      if (pc.characterClass === 'Barbarian' && !pc.hasCondition('Raging') && (rage?.current ?? 0) > 0) {
+      if (
+        pc.characterClass === 'Barbarian' &&
+        !pc.hasCondition('Raging') &&
+        (rage?.current ?? 0) > 0
+      ) {
         out.push({ kind: 'rage', label: 'Rage' });
       }
       const sw = pc.getResource('Second Wind');
       if (pc.characterClass === 'Fighter' && (sw?.current ?? 0) > 0) {
         out.push({ kind: 'secondWind', label: 'Second Wind (heal)' });
+      }
+      const breath = pc.getResource('Breath Weapon');
+      const breathTargets = enemies.filter((e) => canReach(e.id, 15));
+      if ((breath?.current ?? 0) > 0 && breathTargets.length > 0) {
+        // Default the cone at the nearest reachable enemy; the board lets the player re-aim.
+        const aimAt = [...breathTargets].sort(
+          (a, b) => chebyshev(this.enc.posOf(actorId), a.pos) - chebyshev(this.enc.posOf(actorId), b.pos),
+        )[0];
+        const zone = templateSquares({ shape: 'cone', lengthFt: 15 }, this.enc.posOf(actorId), aimAt.pos, {
+          width: this.enc.battlefield.width,
+          height: this.enc.battlefield.height,
+        });
+        out.push({ kind: 'breathWeapon', aim: aimAt.pos, zone, label: 'Breath Weapon' });
+      }
+      // Healer feat: expend a Healer's Kit use to patch a hurt or downed ally in reach.
+      const kit = pc.getResource("Healer's Kit");
+      if ((kit?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.isDead()) continue;
+          if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (m.name !== pc.name && !canReach(m.name, 5)) continue;
+          out.push({ kind: 'healKit', targetId: m.name, label: `Healer's Kit → ${m.name}` });
+        }
+      }
+      // Bard Bardic Inspiration: grant a die to any other conscious ally in reach.
+      const inspiration = pc.getResource('Bardic Inspiration');
+      if (pc.characterClass === 'Bard' && (inspiration?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.name === pc.name || m.isDead() || m.isUnconscious()) continue;
+          if (!canReach(m.name, 60)) continue;
+          out.push({
+            kind: 'bardicInspiration',
+            targetId: m.name,
+            label: `Bardic Inspiration → ${m.name}`,
+          });
+        }
+      }
+      // Cleric Channel Divinity: Divine Spark, heal an ally or damage an enemy in reach.
+      // Explicit class check -- Paladin shares the same "Channel Divinity" resource name, and
+      // Divine Sense (Paladin's own base-class option) has no combat action here.
+      const channelDivinity = pc.getResource('Channel Divinity');
+      if (pc.characterClass === 'Cleric' && (channelDivinity?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.isDead()) continue;
+          if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (!canReach(m.name, 30)) continue;
+          out.push({
+            kind: 'divineSpark',
+            targetId: m.name,
+            heal: true,
+            label: `Divine Spark (heal) → ${m.name}`,
+          });
+        }
+        for (const e of enemies) {
+          if (!canReach(e.id, 30)) continue;
+          out.push({
+            kind: 'divineSpark',
+            targetId: e.id,
+            heal: false,
+            label: `Divine Spark (damage) → ${e.id}`,
+          });
+        }
       }
       // Spells.
       if (this.book) {
@@ -133,34 +369,116 @@ export class CombatSession {
       }
       out.push({ kind: 'dodge', label: 'Dodge' });
       out.push({ kind: 'dash', label: 'Dash (double move)' });
-      if (enemies.some((e) => e.band === band && band === 'melee')) {
+      if (this.enc.adjacentEnemies(actorId).length > 0) {
         out.push({ kind: 'disengage', label: 'Disengage' });
       }
     }
 
-    if (this.turn.bandStepsLeft > 0) {
-      if (band !== 'melee') out.push({ kind: 'move', direction: 'in', label: 'Move toward melee' });
-      if (band !== 'far') out.push({ kind: 'move', direction: 'out', label: 'Move back' });
+    // Monk Flurry of Blows: offered *after* the Attack action specifically (not gated by
+    // hasActed generally -- a Monk who cast a spell or Dodged instead never gets it), once per
+    // turn, while a Focus Point remains. One choice per reachable enemy, same fan-out shape as
+    // a plain attack.
+    const focusPoints = pc.getResource('Focus Points');
+    if (
+      pc.characterClass === 'Monk' &&
+      this.turn.tookAttackAction &&
+      !this.turn.flurryUsed &&
+      (focusPoints?.current ?? 0) > 0
+    ) {
+      for (const e of enemies) {
+        if (!canReach(e.id, 5)) continue;
+        out.push({ kind: 'flurryOfBlows', targetId: e.id, label: `Flurry of Blows → ${e.id}` });
+      }
+    }
+
+    if (this.turn.feetLeft > 0) {
+      const reachable = [...this.enc.reachableSquares(actorId, this.turn.feetLeft).values()].map(
+        (r) => r.pos,
+      );
+      if (reachable.length > 0) {
+        out.push({ kind: 'move', label: 'Move', reachable, feetLeft: this.turn.feetLeft });
+      }
     }
 
     out.push({ kind: 'endTurn', label: 'End turn' });
     return out;
   }
 
+  /** Live intent preview for every monster still standing — see {@link MonsterIntent}. */
+  intents(): MonsterIntent[] {
+    const out: MonsterIntent[] = [];
+    for (const mon of this.enc.monsters) {
+      if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+      const monId = mon.name;
+      const enemies = this.enc.enemiesOf(monId);
+      if (enemies.length === 0) continue;
+
+      const profiles = mon.attackProfiles();
+      if (profiles.length === 0) {
+        out.push({
+          monsterId: monId,
+          targetId: null,
+          attacks: 0,
+          dmgLo: 0,
+          dmgHi: 0,
+          ranged: false,
+          willMove: false,
+        });
+        continue;
+      }
+
+      const canHitNow = (e: (typeof enemies)[number]) =>
+        profiles.some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1]));
+      const reachable = enemies.filter(canHitNow);
+      const willMove = reachable.length === 0;
+      const pool = willMove ? enemies : reachable;
+      const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
+      const ranged = !this.enc.isAdjacent(monId, target.id);
+      const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
+      const attacks = mon.multiattackCount();
+      const { lo, hi } = diceRange(profile.damageDice);
+      out.push({
+        monsterId: monId,
+        targetId: target.id,
+        attacks,
+        dmgLo: lo * attacks,
+        dmgHi: hi * attacks,
+        ranged: profile.ranged,
+        willMove,
+      });
+    }
+    return out;
+  }
+
   private castChoices(
     pc: Character,
-    enemies: ReturnType<BandEncounter['enemiesOf']>,
+    enemies: ReturnType<GridEncounter['enemiesOf']>,
   ): CombatChoice[] {
     if (!this.book) return [];
     const out: CombatChoice[] = [];
+    const actorId = this.turn.actorId;
     const known = [...new Set([...pc.cantripsKnown, ...pc.spellsPrepared])];
-    const allies = this.enc.alliesOf(this.turn.actorId);
+    const allies = this.enc.alliesOf(actorId);
 
     for (const slug of known) {
       const eff = this.book.get(slug);
       if (!eff) continue;
+      // Non-combat "utility long tail" spells have no resolvable effect here — hide them.
+      if (eff.kind === 'narrative') continue;
       const slot = eff.isCantrip ? 0 : pc.lowestAvailableSlot(eff.level);
       if (!eff.isCantrip && slot === 0) continue;
+
+      const castKind: 'support' | 'attack' =
+        eff.kind === 'heal' || eff.kind === 'buff' ? 'support' : 'attack';
+      const canReach = (id: string) => this.enc.canReach(actorId, id, eff.range);
+
+      const dice = diceForCast(eff, slot, pc.level ?? 1);
+      const preview =
+        eff.kind === 'heal' && dice
+          ? `${dice} healing`
+          : dice && eff.damageTypes[0]
+            ? `${dice} ${eff.damageTypes[0]}`
+            : dice || eff.condition?.toLowerCase() || undefined;
 
       if (eff.kind === 'heal') {
         // Healing can target a downed ally (to revive) — use the full party, not just the
@@ -168,44 +486,85 @@ export class CombatSession {
         for (const m of this.enc.party.members) {
           if (m.isDead()) continue;
           if (m.hp >= m.maxHP && !m.isUnconscious()) continue;
+          if (!canReach(m.name)) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [m.name],
             label: `${eff.name} → ${m.name}`,
+            castKind,
+            preview,
           });
         }
       } else if (eff.kind === 'buff') {
         for (const a of allies) {
+          if (!canReach(a.id)) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [a.id],
             label: `${eff.name} → ${a.id}`,
+            castKind,
+            preview,
           });
         }
-      } else if (eff.aoe === 'band' || eff.aoe === 'cluster') {
-        const bands = new Set(enemies.map((e) => e.band));
-        for (const b of bands) {
-          const ids = enemies.filter((e) => e.band === b).map((e) => e.id);
+      } else if (eff.template) {
+        // Real AoE geometry. Try each enemy square as a placement (blast centre for a
+        // sphere/cube; aim direction for a cone/line, which originate at the caster). Score by
+        // net enemies caught minus twice the allies, keep the positive placements, de-dup by the
+        // set of creatures hit.
+        const tmpl = eff.template;
+        // Cone / line / range-0 cube (Thunderwave) emanate from the caster; sphere / placed cube
+        // centre on the picked square. `templateSquares` snaps the emanation to an 8-way axis.
+        const directional =
+          tmpl.shape === 'cone' || tmpl.shape === 'line' || (tmpl.shape === 'cube' && eff.range === 0);
+        const casterPos = this.enc.posOf(actorId);
+        const bounds = { width: this.enc.battlefield.width, height: this.enc.battlefield.height };
+        const alliesById = new Set(allies.map((a) => a.id));
+        const seen = new Set<string>();
+        // Footprint-aware, to match `resolveSpell`: a Large+ creature is a legal placement /
+        // is caught when *any* of its occupied cells qualifies, not just its anchor square.
+        const inTemplate = (id: string, squares: Set<string>) =>
+          this.enc.cellsOf(id).some((c) => squares.has(`${c.x},${c.y}`));
+        const placements = directional
+          ? enemies
+          : enemies.filter((e) => this.enc.canReach(actorId, e.id, eff.range));
+        for (const spot of placements) {
+          const zone = templateSquares(tmpl, directional ? casterPos : spot.pos, spot.pos, bounds);
+          const squares = new Set(zone.map((c) => `${c.x},${c.y}`));
+          const caught = [...enemies, ...allies].filter((c) => inTemplate(c.id, squares));
+          const nEnemies = caught.filter((c) => !alliesById.has(c.id)).length;
+          const nAllies = caught.length - nEnemies;
+          if (nEnemies === 0) continue;
+          const ids = caught.map((c) => c.id);
+          const key = `${spot.pos.x},${spot.pos.y}|${[...ids].sort().join(',')}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: ids,
-            label: `${eff.name} → ${b} (${ids.length})`,
+            origin: spot.pos,
+            zone,
+            label: `${eff.name} → ${nEnemies}${nAllies ? ` (+${nAllies} ally!)` : ''}`,
+            castKind,
+            preview,
           });
         }
       } else {
         for (const e of enemies) {
+          if (!canReach(e.id)) continue;
           out.push({
             kind: 'cast',
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [e.id],
             label: `${eff.name} → ${e.id}`,
+            castKind,
+            preview,
           });
         }
       }
@@ -223,34 +582,81 @@ export class CombatSession {
 
     switch (choice.kind) {
       case 'attack': {
+        const attacker = this.enc.slot(actorId)!.ref as Character;
+        const { melee, ranged } = resolveWeapons(attacker);
+        const weapon = ranged && ranged.stats.name === choice.weaponName ? ranged : melee;
         const sneakDice = this.sneakAttackDice(actorId, choice.targetId);
+        if (choice.ranged || !this.enc.isAdjacent(actorId, choice.targetId)) {
+          this.pcRangedOrSpell = true; // a bow shot or any non-adjacent swing is a ranged attack
+        }
         resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
           ...this.dodgeMod(choice.targetId),
           sneakDice,
+          weapon,
+          smiteSlotLevel: choice.smiteSlotLevel,
         });
         if (sneakDice) this.turn.sneakUsed = true;
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
         this.turn.hasActed = true;
+        this.turn.tookAttackAction = true;
         break;
       }
       case 'cast': {
+        this.pcRangedOrSpell = true;
         const eff = this.book?.get(choice.spellSlug);
         if (eff) {
           resolveSpell(
             this.enc,
             actorId,
             eff,
-            { slotLevel: choice.slotLevel, targetIds: choice.targetIds },
+            { slotLevel: choice.slotLevel, targetIds: choice.targetIds, origin: choice.origin },
             this.log,
           );
         }
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0; // casting a spell spends the Action — no weapon attack this turn
         break;
       }
-      case 'move': {
-        const mv = this.enc.move(actorId, choice.direction);
-        this.log.push({ kind: 'move', actor: actorId, from: mv.from, to: mv.to, provokedFrom: mv.provokedBy });
-        this.turn.bandStepsLeft -= 1;
+      case 'move':
+        // A bare 'move' is a UI affordance (it carries the reachable set); nothing to resolve
+        // until the player picks a square and it comes back as 'moveTo'.
+        break;
+      case 'moveTo': {
+        const requested =
+          choice.path.length > 1
+            ? choice.path
+            : (this.enc.pathBetween(actorId, choice.dest) ?? [this.enc.posOf(actorId)]);
+        // Clip to what `feetLeft` actually pays for. The UI only offers reachable squares, but a
+        // direct `combatChoice` call can hand us a farther `dest`; walking it for free let a PC
+        // teleport across the board.
+        const cost = (c: Coord) => entryCostFt(this.enc.battlefield, c);
+        let spent = 0;
+        let cut = requested.length;
+        for (let i = 1; i < requested.length; i++) {
+          spent += cost(requested[i]);
+          if (spent > this.turn.feetLeft) {
+            cut = i;
+            break;
+          }
+        }
+        const path = requested.slice(0, cut);
+        const disengaged = this.dodgers.has(`disengage:${actorId}`);
+        const mv = this.enc.move(actorId, path, {
+          disengaged,
+          threatCellsOf: (eid) => this.threatCellsOf(eid),
+        });
+        this.turn.feetLeft = Math.max(
+          0,
+          this.turn.feetLeft - pathCostFt(path, cost),
+        );
+        this.log.push({
+          kind: 'move',
+          actor: actorId,
+          from: mv.from,
+          to: mv.to,
+          path,
+          provokedFrom: mv.provokedBy,
+        });
         this.resolveOpportunity(actorId, mv.provokedBy);
         break;
       }
@@ -258,6 +664,7 @@ export class CombatSession {
         this.dodgers.add(actorId);
         this.turn.dodging = true;
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Dodging', applied: true });
         break;
       case 'rage': {
@@ -285,13 +692,133 @@ export class CombatSession {
         });
         break;
       }
-      case 'dash':
-        this.turn.bandStepsLeft += bandMoveBudget(this.pcSpeed(actorId));
+      case 'breathWeapon':
+        this.pcRangedOrSpell = true;
+        resolveBreathWeapon(this.enc, actorId, choice.aim, this.log);
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         break;
+      case 'healKit': {
+        const medic = this.enc.slot(actorId)!.ref as Character;
+        const patient = this.enc.slot(choice.targetId)?.ref;
+        if (medic.useResource("Healer's Kit") && patient instanceof Character) {
+          // SRD Healer: 1d6 + 4 + the target's Hit Dice (≈ character level here).
+          const healed = patient.heal(rollDamage('1d6').total + 4 + (patient.level ?? 1));
+          this.log.push({
+            kind: 'save',
+            who: patient.name,
+            ability: 'heal',
+            dc: 0,
+            natural: 0,
+            total: healed,
+            success: true,
+            effect: `Healer's Kit (+${healed} HP)`,
+          });
+        }
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        break;
+      }
+      case 'bardicInspiration': {
+        const bard = this.enc.slot(actorId)!.ref as Character;
+        const target = this.enc.slot(choice.targetId)?.ref;
+        // Check the target is valid *before* spending the resource -- a stale choice acted on
+        // after its target left the encounter must not burn a limited per-rest use for nothing.
+        if (target instanceof Character && bard.useResource('Bardic Inspiration')) {
+          const die = featureState(bard).bardicDie ?? 'd6';
+          target.grantBardicInspiration(die);
+          this.log.push({
+            kind: 'condition',
+            who: target.name,
+            condition: `Inspired (${die})`,
+            applied: true,
+          });
+        }
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        break;
+      }
+      case 'divineSpark': {
+        const cleric = this.enc.slot(actorId)!.ref as Character;
+        const target = this.enc.slot(choice.targetId)?.ref;
+        if (target && cleric.useResource('Channel Divinity')) {
+          const level = cleric.level ?? 1;
+          const diceCount = level >= 18 ? 4 : level >= 13 ? 3 : level >= 7 ? 2 : 1;
+          const roll = Math.max(0, rollDamage(`${diceCount}d8`).total + cleric.abilityModifier('wis'));
+          if (choice.heal) {
+            const healed = target instanceof Character ? target.heal(roll) : 0;
+            this.log.push({
+              kind: 'save',
+              who: target.name,
+              ability: 'heal',
+              dc: 0,
+              natural: 0,
+              total: healed,
+              success: true,
+              effect: `Divine Spark (+${healed} HP)`,
+            });
+          } else {
+            const dc = spellSaveDC(cleric);
+            const save = targetSave(target, 'con', dc);
+            const dmg = save.success ? Math.floor(roll / 2) : roll;
+            if (target instanceof Character) target.takeDamage(dmg);
+            else (target as Monster).takeDamage(dmg);
+            this.log.push({
+              kind: 'save',
+              who: target.name,
+              ability: 'con',
+              dc,
+              natural: save.natural,
+              total: dmg,
+              success: save.success,
+              effect: `Divine Spark (${dmg} radiant)`,
+            });
+            if (target instanceof Monster && target.isDown()) {
+              this.log.push({ kind: 'defeated', who: target.name, xp: target.xp });
+            }
+          }
+        }
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        break;
+      }
+      case 'flurryOfBlows': {
+        const monk = this.enc.slot(actorId)!.ref as Character;
+        if (monk.useResource('Focus Points')) {
+          const unarmed = resolveUnarmedStrike(monk);
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
+        }
+        this.turn.flurryUsed = true;
+        // Flurry is a bonus action -- it doesn't spend the Action, so hasActed/attacksLeft are
+        // left as they were (already spent by the Attack action that unlocked this choice).
+        break;
+      }
+      case 'dash': {
+        this.turn.feetLeft += this.pcSpeed(actorId);
+        this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
+        // Orc Adrenaline Rush: Dashing grants temp HP equal to Proficiency Bonus.
+        const dasher = this.enc.slot(actorId)!.ref as Character;
+        if (dasher.traits.some((t) => t.name === 'Adrenaline Rush')) {
+          const gained = dasher.addTempHP(dasher.proficiencyBonus);
+          this.log.push({
+            kind: 'save',
+            who: dasher.name,
+            ability: 'heal',
+            dc: 0,
+            natural: 0,
+            total: gained,
+            success: true,
+            effect: `Adrenaline Rush (+${dasher.proficiencyBonus} temp HP)`,
+          });
+        }
+        break;
+      }
       case 'disengage':
         this.dodgers.add(`disengage:${actorId}`);
         this.turn.hasActed = true;
+        this.turn.attacksLeft = 0;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Disengaging', applied: true });
         break;
       case 'endTurn':
@@ -303,7 +830,20 @@ export class CombatSession {
 
   /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
   endTurn(): void {
+    // Clear both keys: `dodge` stores the bare id, `disengage` stores `disengage:<id>`.
+    // Missing the second one leaves a PC permanently un-provokable after one Disengage.
     this.dodgers.delete(this.turn.actorId);
+    this.dodgers.delete(`disengage:${this.turn.actorId}`);
+    // A PC knocked out during their own turn (e.g. by an opportunity attack while moving) still
+    // owes this round's death save — handled by `tickDeathSaves`, which also catches a PC
+    // dropped on someone else's turn (whom `scanForward` skips entirely).
+    this.tickDeathSaves();
+    const leaving = this.enc.slot(this.turn.actorId)?.ref;
+    if (leaving instanceof Character) {
+      // Tick timed conditions at the end of the actor's turn: Rage duration, a stun that
+      // began before this turn ("until the end of your next turn"), rounds-based temp HP.
+      leaving.tickConditions();
+    }
     this.advanceOne();
     this.advanceThroughNonPlayers();
   }
@@ -313,17 +853,31 @@ export class CombatSession {
   private beginTurn(actorId: string): TurnState {
     const slot = this.enc.slot(actorId)!;
     const isPC = slot.ref instanceof Character;
-    const steps = isPC ? bandMoveBudget(this.pcSpeed(actorId)) : 0;
-    const attacks = isPC ? featureState(slot.ref as Character).extraAttacks + 1 : 0;
+    // Monsters carry no `feetLeft` budget by design: their only movement is the single
+    // pre-attack close-in step in `runMonsterTurn`, taken when nothing is already in reach.
+    // A monster in reach of one PC deliberately does not reposition to a lower-HP target or
+    // spread out of a party AoE — the naive-play balance sim is tuned against this behaviour.
+    const feet = isPC ? this.pcSpeed(actorId) : 0;
+    // Barbarian Path of the Berserker — Frenzy: an extra attack each turn while Raging (a
+    // stand-in for the SRD bonus-action attack).
+    const frenzy =
+      isPC &&
+      (slot.ref as Character).subclass === 'Path of the Berserker' &&
+      (slot.ref as Character).hasCondition('Raging');
+    const attacks = isPC
+      ? featureState(slot.ref as Character).extraAttacks + 1 + (frenzy ? 1 : 0)
+      : 0;
     return {
       actorId,
       isPC,
       round: this.enc.round,
       hasActed: false,
       attacksLeft: attacks,
-      bandStepsLeft: steps,
+      feetLeft: feet,
       dodging: false,
       sneakUsed: false,
+      tookAttackAction: false,
+      flurryUsed: false,
     };
   }
 
@@ -333,23 +887,52 @@ export class CombatSession {
     if (this.enc.round !== this.lastRound) {
       this.lastRound = this.enc.round;
       this.log.push({ kind: 'round', round: this.enc.round });
+      this.onRoundStart(this.enc.round);
     }
-    this.log.push({ kind: 'turn', actor: slot.id, band: slot.band });
+    this.log.push({ kind: 'turn', actor: slot.id, pos: slot.pos });
+  }
+
+  /** Per-round aura upkeep: strip the round-1 Vanguard buff once round 2 opens, then tick regen. */
+  private onRoundStart(round: number): void {
+    if (round >= 2) this.stripVanguard();
+    const regen = this.aura?.regenPerRound ?? 0;
+    if (regen <= 0) return;
+    for (const pc of this.enc.party.members) {
+      if (pc.hp > 0 && !pc.isDead() && pc.hp < pc.maxHP) pc.heal(regen);
+    }
+  }
+
+  /** One death save (or an auto-stabilize charge) per round for every downed-but-living PC —
+   *  wherever they fell. `Encounter.scanForward` skips `hp <= 0` slots, so a PC dropped on a
+   *  monster's turn or by an opportunity attack never lands as the current turn and, without
+   *  this, would sit at 0 HP forever instead of dying or stabilising. */
+  private tickDeathSaves(): void {
+    for (const member of this.enc.party.members) {
+      if (!(member instanceof Character)) continue;
+      if (member.isDead() || !member.isUnconscious() || this.stabilized.has(member.name)) continue;
+      if (this.deathSaveRound.get(member.name) === this.enc.round) continue;
+      this.deathSaveRound.set(member.name, this.enc.round);
+      if (this.autoStabilizeLeft > 0) {
+        this.autoStabilizeLeft -= 1;
+        this.autoStabilizeSpent += 1;
+        this.stabilized.add(member.name);
+        this.log.push({ kind: 'stabilized', who: member.name });
+      } else {
+        resolveDeathSaveTurn(this.enc, member.name, this.log, this.stabilized);
+      }
+    }
   }
 
   /** Resolve monster turns and downed-PC death saves until a conscious PC must decide, or combat ends. */
   private advanceThroughNonPlayers(): void {
     let guard = 0;
     while (!this.isOver() && guard++ < 500) {
+      this.tickDeathSaves();
+      if (this.isOver()) return;
       const slot = this.enc.slot(this.turn.actorId)!;
       if (slot.ref instanceof Character) {
         const pc = slot.ref;
-        if (pc.isDead()) {
-          this.advanceOne();
-          continue;
-        }
-        if (pc.isUnconscious()) {
-          resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
+        if (pc.isDead() || pc.isUnconscious()) {
           this.advanceOne();
           continue;
         }
@@ -363,36 +946,52 @@ export class CombatSession {
   }
 
   private runMonsterTurn(mon: Monster, monId: string): void {
-    if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) return;
+    if (mon.isDown()) return;
+    // Capture incapacitation *before* the tick so a 1-round stun still costs this whole turn,
+    // then still count it down (the pre-fix code returned before ticking → permanent stun).
+    const wasIncapacitated = mon.isIncapacitated();
     mon.tickConditions();
+    if (wasIncapacitated) return;
     const profiles = mon.attackProfiles();
     if (profiles.length === 0) return;
 
-    const BAND_INDEX: Record<Band, number> = { melee: 0, near: 1, far: 2 };
-    const monBand = this.enc.bandOf(monId);
     const enemies = this.enc.enemiesOf(monId);
     if (enemies.length === 0) return;
-    const hasRanged = profiles.some((p) => p.ranged);
-    const reachable = hasRanged ? enemies : enemies.filter((e) => e.band === monBand);
-    if (reachable.length === 0) {
+    const canHitNow = (e: (typeof enemies)[number]) =>
+      profiles.some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1]));
+
+    if (!enemies.some(canHitNow)) {
+      // Close on the nearest enemy, as far as this turn's speed allows.
+      const myPos = this.enc.posOf(monId);
       const nearest = [...enemies].sort(
-        (a, b) =>
-          Math.abs(BAND_INDEX[a.band as Band] - BAND_INDEX[monBand]) -
-          Math.abs(BAND_INDEX[b.band as Band] - BAND_INDEX[monBand]),
+        (a, b) => chebyshevFeet(myPos, a.pos) - chebyshevFeet(myPos, b.pos),
       )[0];
-      const dir = BAND_INDEX[monBand] > BAND_INDEX[nearest.band as Band] ? 'in' : 'out';
-      const mv = this.enc.move(monId, dir);
-      this.log.push({ kind: 'move', actor: monId, from: mv.from, to: mv.to });
+      const { path } = this.enc.stepToward(monId, nearest.pos);
+      if (path.length > 1) {
+        const mv = this.enc.move(monId, path, {
+          threatCellsOf: (eid) => this.threatCellsOf(eid),
+        });
+        this.log.push({
+          kind: 'move',
+          actor: monId,
+          from: mv.from,
+          to: mv.to,
+          path,
+          provokedFrom: mv.provokedBy,
+        });
+        // Leaving a PC's reach provokes, same as PC movement does.
+        this.resolveOpportunity(monId, mv.provokedBy);
+        if (this.isOver() || mon.isDown() || mon.isIncapacitated()) return;
+      }
     }
 
     const attacks = mon.multiattackCount();
     for (let i = 0; i < attacks; i++) {
       if (this.isOver()) break;
-      const nowBand = this.enc.bandOf(monId);
-      const pool = this.enc.enemiesOf(monId).filter((e) => hasRanged || e.band === nowBand);
+      const pool = this.enc.enemiesOf(monId).filter(canHitNow);
       if (pool.length === 0) break;
       const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
-      const ranged = target.band !== nowBand;
+      const ranged = !this.enc.isAdjacent(monId, target.id);
       const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
       resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, this.dodgeMod(target.id));
     }
@@ -403,10 +1002,16 @@ export class CombatSession {
     for (const pid of provokers) {
       if (this.isOver()) return;
       const slot = this.enc.slot(pid);
-      if (!slot || this.enc.isDown(slot)) continue;
+      if (!slot || this.enc.isDown(slot) || slot.ref.isIncapacitated()) continue;
       if (slot.ref instanceof Monster) {
-        const profile = slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
-        if (profile) resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+        const profile =
+          slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
+        if (profile)
+          resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+      } else {
+        // A PC gets one melee weapon swing at the fleeing monster.
+        const { melee } = resolveWeapons(slot.ref);
+        resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee });
       }
     }
   }
@@ -418,8 +1023,8 @@ export class CombatSession {
 
   /**
    * Rogue Sneak Attack dice for this attack, or undefined. Triggers once per turn when the
-   * attacker has an ally in the target's band or the target is Prone/Restrained/Stunned/
-   * Paralyzed (a stand-in for "you have advantage").
+   * attacker flanks the target with an ally or the target is Prone/Restrained/Stunned/Paralyzed
+   * (a stand-in for "you have advantage").
    */
   private sneakAttackDice(attackerId: string, targetId: string): string | undefined {
     if (this.turn.sneakUsed) return undefined;
@@ -429,22 +1034,44 @@ export class CombatSession {
     if (dice <= 0) return undefined;
     const target = this.enc.slot(targetId);
     if (!target) return undefined;
-    const allyAdjacent = this.enc
-      .alliesOf(attackerId)
-      .some((a) => a.band === target.band);
+    const flanked = this.enc.flanked(targetId, attackerId);
     const exposed = target.ref.conditions.some((c) =>
       ['Prone', 'Restrained', 'Stunned', 'Paralyzed'].includes(c.name),
     );
-    return allyAdjacent || exposed ? `${dice}d6` : undefined;
+    return flanked || exposed ? `${dice}d6` : undefined;
   }
 
   private pcSpeed(id: string): number {
     const ref = this.enc.slot(id)?.ref;
-    return ref instanceof Character ? ref.effectiveSpeed() ?? 30 : 30;
+    if (!(ref instanceof Character)) return 30;
+    const gear = ref.inventory.reduce(
+      (s, i) => s + (i.equipped ? (i.auraSpeedBonus ?? 0) : 0),
+      0,
+    );
+    return (ref.effectiveSpeed() ?? 30) + gear;
+  }
+
+  /** Opportunity-attack reach in squares: 2 for a Reach melee weapon / a 10-ft melee monster
+   *  profile, 1 otherwise. Fed to `GridEncounter.move` so a polearm threatens the 10-ft ring. */
+  private threatCellsOf(id: string): number {
+    const ref = this.enc.slot(id)?.ref;
+    if (ref instanceof Character) {
+      return resolveWeapons(ref).melee.stats.reach ? 2 : 1;
+    }
+    if (ref instanceof Monster) {
+      const melee = ref.attackProfiles().filter((p) => !p.ranged);
+      const reachFt = Math.max(0, ...melee.map((p) => p.rangeFeet[0]));
+      return reachFt >= 10 ? 2 : 1;
+    }
+    return 1;
   }
 
   /** Optional: for testing / "auto" fallback — the max damage-dealing dice for a spell at a level. */
-  static spellDice(effect: SpellEffect, slotLevel: number, characterLevel: number): string | undefined {
+  static spellDice(
+    effect: SpellEffect,
+    slotLevel: number,
+    characterLevel: number,
+  ): string | undefined {
     return diceForCast(effect, slotLevel, characterLevel);
   }
 
@@ -458,8 +1085,12 @@ export class CombatSession {
     if (choices.length === 0) return { kind: 'endTurn', label: 'End turn' };
     const pc = this.enc.slot(this.turn.actorId)!.ref as Character;
 
-    const casts = choices.filter((c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast');
-    const attacks = choices.filter((c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack');
+    const casts = choices.filter(
+      (c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast',
+    );
+    const attacks = choices.filter(
+      (c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack',
+    );
 
     // Heal a downed / badly-hurt ally (the full party — a downed ally isn't in alliesOf()).
     const mates = this.enc.party.members.filter((m) => m.name !== this.turn.actorId && !m.isDead());
@@ -471,12 +1102,29 @@ export class CombatSession {
         (c) => this.book?.get(c.spellSlug)?.kind === 'heal' && c.targetIds[0] === patient.name,
       );
       if (heal) return heal;
+      // Cleric out of heal spells with a *downed* ally in reach: spend Channel Divinity on
+      // Divine Spark to get them up. (Not for the merely-bloodied case — the resource is scarce.)
+      if (patient.isUnconscious()) {
+        const sparkHeal = choices.find(
+          (c) => c.kind === 'divineSpark' && c.heal && c.targetId === patient.name,
+        );
+        if (sparkHeal) return sparkHeal;
+      }
     }
 
     const isCaster = pc.cantripsKnown.length > 0 || pc.spellsPrepared.length > 0;
     const bloodied = pc.hp > 0 && pc.hp < pc.maxHP * TUNING.BLOODIED_FRACTION;
-    const band = this.enc.bandOf(this.turn.actorId);
-    const enemyInBand = this.enc.enemiesOf(this.turn.actorId).some((e) => e.band === band);
+    const myPos = this.enc.posOf(this.turn.actorId);
+    const enemyInReach = this.enc.adjacentEnemies(this.turn.actorId).length > 0;
+    const moveChoice = choices.find(
+      (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
+    );
+    /** Synthesise a `moveTo` heading for `dest`, clipped to the turn's remaining movement. */
+    const moveTowardChoice = (dest: Coord, label: string): CombatChoice | undefined => {
+      const { path, end } = this.enc.stepToward(this.turn.actorId, dest);
+      if (path.length < 2) return undefined;
+      return { kind: 'moveTo', dest: end, path, label };
+    };
 
     if (!this.turn.hasActed) {
       // Barbarian: rage up front.
@@ -487,18 +1135,46 @@ export class CombatSession {
       if (sw && bloodied) return sw;
     }
 
-    // A caster caught in melee retreats before doing anything else.
-    if (isCaster && band === 'melee' && enemyInBand) {
-      const out = choices.find((c) => c.kind === 'move' && c.direction === 'out');
-      if (out) return out;
+    // A caster caught in reach of an enemy backs off to the reachable square farthest from all
+    // enemies before doing anything else.
+    if (isCaster && enemyInReach && moveChoice && moveChoice.reachable.length > 0) {
+      const foes = this.enc.enemiesOf(this.turn.actorId);
+      const distToNearestFoe = (sq: Coord) => Math.min(...foes.map((e) => chebyshev(sq, e.pos)));
+      const safest = [...moveChoice.reachable].sort(
+        (a, b) => distToNearestFoe(b) - distToNearestFoe(a),
+      )[0];
+      if (safest && distToNearestFoe(safest) > 1) {
+        const path = this.enc.pathBetween(this.turn.actorId, safest) ?? [myPos];
+        return { kind: 'moveTo', dest: safest, path, label: 'Retreat' };
+      }
     }
 
     if (!this.turn.hasActed) {
-      // AoE the most-crowded enemy band (2+ targets).
+      // Dragonborn: Breath Weapon replaces the attack when it would catch two or more.
+      const breath = choices.find(
+        (c): c is Extract<CombatChoice, { kind: 'breathWeapon' }> => c.kind === 'breathWeapon',
+      );
+      if (
+        breath &&
+        this.enc.enemiesOf(this.turn.actorId).filter((e) => this.enc.canReach(this.turn.actorId, e.id, 15))
+          .length >= 2
+      ) {
+        return breath;
+      }
+
+      // Bard: open the fight by handing an inspiration die to an ally (it costs the action, so
+      // only worth it early, before the Bard's own damage matters much).
+      if (this.enc.round <= 1) {
+        const insp = choices.find((c) => c.kind === 'bardicInspiration');
+        if (insp) return insp;
+      }
+
+      // AoE: the templated placement that catches the most creatures without clipping an ally
+      // (castChoices only emits placements that catch ≥1 enemy; the label flags ally overlap).
       const aoe = casts
         .filter((c) => {
           const eff = this.book?.get(c.spellSlug);
-          return eff && (eff.aoe === 'band' || eff.aoe === 'cluster') && c.targetIds.length >= 2;
+          return !!eff?.template && c.targetIds.length >= 2 && !c.label.includes('ally!');
         })
         .sort((a, b) => b.targetIds.length - a.targetIds.length)[0];
       if (aoe) return aoe;
@@ -519,14 +1195,31 @@ export class CombatSession {
         const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
         if (cantrip) return cantrip;
       }
+
     }
 
-    // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack.
+    // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack. Prefer a
+    // melee swing while something is in reach; fall back to the ranged option otherwise.
     if (attacks.length > 0) {
-      return [...attacks].sort(
-        (a, b) => (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
+      const preferred = enemyInReach ? attacks.filter((a) => !a.ranged) : attacks;
+      const pool = preferred.length ? preferred : attacks;
+      const chosen = [...pool].sort(
+        (a, b) =>
+          (this.enc.slot(a.targetId)?.ref.hp ?? 0) - (this.enc.slot(b.targetId)?.ref.hp ?? 0),
       )[0];
+      // Paladin: upgrade to the Smite variant against the same target when the extra radiant
+      // likely secures the kill (2-5d8 on top of the weapon hit), or it's the last enemy left.
+      const targetHp = this.enc.slot(chosen.targetId)?.ref.hp ?? 0;
+      const lastEnemy = this.enc.enemiesOf(this.turn.actorId).length === 1;
+      const smite = pool.find((a) => a.targetId === chosen.targetId && a.smiteSlotLevel);
+      if (smite && (targetHp <= 14 || lastEnemy)) return smite;
+      return chosen;
     }
+
+    // Monk: after the Attack action, spend a spare Focus Point on Flurry of Blows — it's a
+    // bonus action, so it never costs the main attack. Keep one point back for Stunning Strike.
+    const flurry = choices.find((c) => c.kind === 'flurryOfBlows');
+    if (flurry && (pc.getResource('Focus Points')?.current ?? 0) > 1) return flurry;
 
     // Non-caster with nothing in reach, or a caster out of everything: try a cantrip anyway.
     if (!this.turn.hasActed) {
@@ -534,9 +1227,17 @@ export class CombatSession {
       if (cantrip) return cantrip;
     }
 
-    // Close distance toward the fight.
-    const moveIn = choices.find((c) => c.kind === 'move' && c.direction === 'in');
-    if (moveIn && pc.hp > 0) return moveIn;
+    // Close distance toward the nearest enemy.
+    if (moveChoice && pc.hp > 0) {
+      const foes = this.enc.enemiesOf(this.turn.actorId);
+      if (foes.length > 0) {
+        const nearest = [...foes].sort(
+          (a, b) => chebyshev(myPos, a.pos) - chebyshev(myPos, b.pos),
+        )[0];
+        const advance = moveTowardChoice(nearest.pos, 'Advance');
+        if (advance) return advance;
+      }
+    }
 
     // Bloodied with nothing useful to do — take the Dodge rather than stand and be hit.
     if (bloodied && !this.turn.hasActed) {
@@ -548,7 +1249,7 @@ export class CombatSession {
   }
 
   /** Auto-play to a terminal state using `suggest()` each PC turn. */
-  runToEnd(maxSteps = 2000): void {
+  runToEnd(maxSteps = 4000): void {
     let steps = 0;
     while (!this.isOver() && steps++ < maxSteps) {
       if (!this.turn.isPC) {
@@ -562,8 +1263,18 @@ export class CombatSession {
       // End the turn once the action is spent AND there's no Extra Attack or worthwhile move left.
       const next = this.suggest();
       const productiveFollowUp =
-        next.kind === 'attack' || (this.turn.bandStepsLeft > 0 && next.kind === 'move');
+        next.kind === 'attack' || (this.turn.feetLeft > 0 && next.kind === 'moveTo');
       if (this.turn.hasActed && !productiveFollowUp) this.endTurn();
     }
+  }
+}
+
+/** Min/max total for a dice notation (e.g. "2d6+3" -> {lo: 5, hi: 15}), without rolling. */
+function diceRange(notation: string): { lo: number; hi: number } {
+  try {
+    const { count, sides, modifier } = parseNotation(notation);
+    return { lo: Math.max(0, count + modifier), hi: count * sides + modifier };
+  } catch {
+    return { lo: 0, hi: 0 };
   }
 }

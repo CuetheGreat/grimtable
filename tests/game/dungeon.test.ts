@@ -8,6 +8,9 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { generateDungeon, validateConnectivity } from '../../src/game/dungeon/generator';
+import { roomLabel } from '../../src/game/dungeon/types';
+import { PUZZLE_VARIANTS } from '../../src/game/rooms/puzzles';
+import { actOf } from '../../src/game/rooms/events';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { buildEncounter } from '../../src/game/dungeon/encounterBuilder';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
@@ -77,11 +80,28 @@ async function makeParty(seed = 'dungeon') {
   return createParty(CHOICES, scores, srdFinders);
 }
 
+describe('roomLabel', () => {
+  test('turns camelCase room kinds into readable titles', () => {
+    expect(roomLabel('trappedCorridor')).toBe('Trapped Corridor');
+    expect(roomLabel('bloodAltar')).toBe('Blood Altar');
+    expect(roomLabel('mercCamp')).toBe('Mercenary Camp');
+    expect(roomLabel('arenaEchoes')).toBe('Arena of Echoes');
+    expect(roomLabel('god')).toBe('Divine Trial');
+    // no raw camelCase leaks for any kind a generated map can produce
+    for (const seed of ['a', 'grimtable', 'xyz']) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const r of Object.values(map.rooms)) {
+        expect(roomLabel(r.kind)).not.toMatch(/[a-z][A-Z]/);
+      }
+    }
+  });
+});
+
 describe('generateDungeon', () => {
-  test('is deterministic and structurally valid for many seeds (20-floor)', () => {
+  test('is deterministic and structurally valid for many seeds (15-floor)', () => {
     for (const seed of ['a', 'b', 'seed-3', 'grimtable', 'xyz']) {
       const map = generateDungeon(seed, DEFAULT_DUNGEON);
-      expect(map.floors).toHaveLength(20);
+      expect(map.floors).toHaveLength(15);
       expect(map.rooms[map.entranceId].kind).toBe('entrance');
       expect(map.rooms[map.bossId].kind).toBe('boss');
       expect(validateConnectivity(map)).toEqual([]);
@@ -93,7 +113,7 @@ describe('generateDungeon', () => {
 
   test('forces a rest room onto the cadence floors', () => {
     const map = generateDungeon('rest-check', DEFAULT_DUNGEON);
-    for (const floor of [5, 10, 15]) {
+    for (const floor of [5, 10]) {
       const kinds = map.floors[floor - 1].roomIds.map((id) => map.rooms[id].kind);
       expect(kinds).toContain('rest');
     }
@@ -103,6 +123,205 @@ describe('generateDungeon', () => {
     const map = generateDungeon('slice', SLICE_DUNGEON);
     expect(map.floors).toHaveLength(4);
     expect(validateConnectivity(map)).toEqual([]);
+  });
+});
+
+describe('generateDungeon — pacing guarantees', () => {
+  const SEEDS = ['pace-1', 'pace-2', 'pace-3', 'pace-4', 'pace-5', 'pace-6', 'pace-7', 'pace-8'];
+  const N = DEFAULT_DUNGEON.totalFloors; // 15
+  const kindsOn = (map: ReturnType<typeof generateDungeon>, floor: number) =>
+    map.floors[floor - 1].roomIds.map((id) => map.rooms[id].kind);
+
+  test('stays connected and deterministic', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(validateConnectivity(map)).toEqual([]);
+      expect(Object.keys(generateDungeon(seed, DEFAULT_DUNGEON).rooms)).toEqual(
+        Object.keys(map.rooms),
+      );
+    }
+  });
+
+  test('a rest room sits on the floor before the boss', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(kindsOn(map, N - 1)).toContain('rest');
+    }
+  });
+
+  test('treasure lands in both halves of the run', () => {
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const firstHalf = map.floors
+        .slice(1, Math.ceil(N / 2))
+        .flatMap((f) => f.roomIds.map((id) => map.rooms[id].kind));
+      const secondHalf = map.floors
+        .slice(Math.ceil(N / 2), N - 1)
+        .flatMap((f) => f.roomIds.map((id) => map.rooms[id].kind));
+      expect(firstHalf).toContain('treasure');
+      expect(secondHalf).toContain('treasure');
+    }
+  });
+
+  test('every act-third has an event + a god + a puzzle room; acts 2-3 also get a forge', () => {
+    const thirds: Array<[number, number]> = [
+      [2, Math.ceil(N / 3)],
+      [Math.ceil(N / 3) + 1, Math.ceil((2 * N) / 3)],
+      [Math.ceil((2 * N) / 3) + 1, N - 1],
+    ];
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      thirds.forEach(([lo, hi], t) => {
+        const kinds: string[] = [];
+        for (let f = lo; f <= hi; f++) kinds.push(...kindsOn(map, f));
+        expect(kinds).toContain('event');
+        expect(kinds).toContain('god');
+        expect(kinds).toContain('puzzle');
+        if (t >= 1) expect(kinds).toContain('forge'); // acts 2 & 3 only
+      });
+      // No forge in the act-1 (progress < 0.3) band.
+      const act1Kinds: string[] = [];
+      for (let f = 2; f <= Math.floor(N * 0.3); f++) act1Kinds.push(...kindsOn(map, f));
+      expect(act1Kinds).not.toContain('forge');
+      // Both mid-act treasure rooms are hoards.
+      for (const f of [Math.ceil(N / 3), Math.ceil((2 * N) / 3)]) {
+        const t = map.floors[f - 1].roomIds.map((id) => map.rooms[id]).find((r) => r.kind === 'treasure');
+        expect(t?.hoard).toBe(true);
+      }
+    }
+  });
+
+  test('generation stays connected and deterministic (kind + hoard + variant + lock) with every guarantee', () => {
+    for (const seed of SEEDS) {
+      const a = generateDungeon(seed, DEFAULT_DUNGEON);
+      const b = generateDungeon(seed, DEFAULT_DUNGEON);
+      expect(validateConnectivity(a)).toEqual([]);
+      const shape = (m: typeof a) =>
+        Object.keys(m.rooms).map(
+          (id) =>
+            `${id}:${m.rooms[id].kind}:${m.rooms[id].hoard ?? false}:${m.rooms[id].variant ?? ''}:${m.rooms[id].lock?.tier ?? ''}:${(m.rooms[id].guardedExits ?? []).join('|')}`,
+        );
+      expect(shape(a)).toEqual(shape(b));
+    }
+  });
+
+  test('locked rooms are branch landmarks with an unlocked bypass sibling', () => {
+    let sawALock = false;
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const r of Object.values(map.rooms)) {
+        if (!r.lock) continue;
+        sawALock = true;
+        // only forge / god / hoard-treasure / vault-puzzle are ever locked
+        const ok =
+          r.kind === 'forge' ||
+          r.kind === 'god' ||
+          (r.kind === 'treasure' && !!r.hoard) ||
+          (r.kind === 'puzzle' && r.variant === 'vault');
+        expect(ok).toBe(true);
+        // tier tracks the act
+        expect(r.lock.tier).toBe(['easy', 'medium', 'hard'][actOf(r.floor, N) - 1]);
+        // the floor keeps an unlocked, non-terminal room as the bypass
+        const floorRooms = map.floors[r.floor - 1].roomIds.map((id) => map.rooms[id]);
+        expect(floorRooms.length).toBeGreaterThanOrEqual(2);
+        expect(
+          floorRooms.some(
+            (s) => s.id !== r.id && !s.lock && s.kind !== 'entrance' && s.kind !== 'boss',
+          ),
+        ).toBe(true);
+      }
+    }
+    expect(sawALock).toBe(true);
+  });
+
+  test('§9.2 elite toll: guarded edges lead to landmarks, keep a bypass, and never block the boss', () => {
+    let sawAToll = false;
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      for (const from of Object.values(map.rooms)) {
+        for (const to of from.guardedExits ?? []) {
+          sawAToll = true;
+          expect(from.exits).toContain(to); // a guarded edge is a real edge
+          const dst = map.rooms[to];
+          const isLandmark =
+            dst.kind === 'forge' ||
+            dst.kind === 'god' ||
+            (dst.kind === 'treasure' && !!dst.hoard) ||
+            (dst.kind === 'puzzle' && dst.variant === 'vault');
+          expect(isLandmark).toBe(true);
+          expect(dst.lock).toBeUndefined(); // never double-gated
+          // `from` keeps another exit that is neither guarded nor locked
+          expect(
+            from.exits.some(
+              (o) => o !== to && !(from.guardedExits ?? []).includes(o) && !map.rooms[o].lock,
+            ),
+          ).toBe(true);
+        }
+      }
+      // BFS from entrance that never crosses a guarded (or locked) edge still reaches the boss.
+      const seen = new Set([map.entranceId]);
+      const q = [map.entranceId];
+      while (q.length) {
+        const id = q.shift()!;
+        const r = map.rooms[id];
+        if (r.lock && id !== map.entranceId) continue;
+        for (const e of r.exits) {
+          if ((r.guardedExits ?? []).includes(e) || seen.has(e)) continue;
+          seen.add(e);
+          q.push(e);
+        }
+      }
+      expect(seen.has(map.bossId)).toBe(true);
+    }
+    expect(sawAToll).toBe(true);
+  });
+
+  test('every puzzle room carries a valid PUZZLE_VARIANTS id', () => {
+    const ids = new Set(PUZZLE_VARIANTS.map((v) => v.id));
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const puzzles = Object.values(map.rooms).filter((r) => r.kind === 'puzzle');
+      expect(puzzles.length).toBeGreaterThan(0);
+      for (const p of puzzles) {
+        expect(p.variant).toBeTruthy();
+        expect(ids.has(p.variant as never)).toBe(true);
+      }
+    }
+  });
+
+  test('combat stays the most common room kind despite the guaranteed landmarks', () => {
+    // The debt bag keeps combat dominant; the §12 room catalog has grown, so this asserts
+    // "combat is the modal kind + a healthy share", not a fixed fraction.
+    const BIG = new Set([
+      'shop', 'treasure', 'event', 'god', 'forge', 'puzzle', 'bloodAltar', 'stash', 'reliquary',
+    ]);
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const interior = Object.values(map.rooms).filter((r) => r.floor >= 2 && r.floor <= N - 1);
+      const bigFrac = interior.filter((r) => BIG.has(r.kind)).length / interior.length;
+      expect(bigFrac).toBeLessThan(0.6);
+      const counts = new Map<string, number>();
+      for (const r of interior) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+      const combat = counts.get('combat') ?? 0;
+      const maxOther = Math.max(0, ...[...counts].filter(([k]) => k !== 'combat').map(([, n]) => n));
+      expect(combat).toBeGreaterThanOrEqual(maxOther); // combat is (tied for) the most common kind
+      const combatFrac = (combat + (counts.get('elite') ?? 0)) / interior.length;
+      expect(combatFrac).toBeGreaterThan(0.25);
+    }
+  });
+
+  test('§12.7: at most 6 special rooms per run, and no special kind repeats', () => {
+    const SPECIALS = new Set([
+      'bloodAltar', 'quietRoom', 'stash', 'reliquary', 'boundAlly', 'mercCamp', 'gauntlet',
+      'trappedCorridor', 'arenaEchoes', 'collapsingCavern', 'cartographer',
+    ]);
+    for (const seed of SEEDS) {
+      const map = generateDungeon(seed, DEFAULT_DUNGEON);
+      const specials = Object.values(map.rooms).filter((r) => SPECIALS.has(r.kind));
+      expect(specials.length).toBeLessThanOrEqual(6);
+      const byKind = specials.map((r) => r.kind);
+      expect(new Set(byKind).size).toBe(byKind.length); // each kind at most once
+    }
   });
 });
 
@@ -150,6 +369,8 @@ describe('GameStateManager — a full slice run', () => {
         await gsm.execute({ type: 'resolveCombat' });
       } else if (snap.phase === 'rest') {
         await gsm.execute({ type: 'longRest' });
+      } else if (snap.phase === 'event') {
+        await gsm.execute({ type: 'leaveEvent' });
       } else if (snap.phase === 'exploration') {
         // Walk toward the boss: prefer an exit on a higher floor.
         const moves = actions.filter((a) => a.type === 'move') as Array<{ type: 'move'; roomId: string }>;
@@ -185,6 +406,7 @@ describe('GameStateManager — a full slice run', () => {
     const toFloor2 = room1.exits.map((id) => map.rooms[id]).find((r) => r.floor === 2)!;
     await gsm.execute({ type: 'move', roomId: toFloor2.id });
     expect(gsm.snapshot().floor).toBe(2);
+    // A bare floor advance (no combat resolved) is a pure milestone: exactly level 2.
     expect(party.members.every((m) => m.level === 2)).toBe(true);
     expect(party.members.every((m) => m.hitDiceRemaining === 2)).toBe(true);
   });

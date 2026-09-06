@@ -60,9 +60,26 @@ describe('buildCharacterFromSRD', () => {
     expect(dwarf.maxHP).toBe(13); // Dwarven Toughness +1 at creation
   });
 
-  test('unarmored AC is 10 + Dex modifier', async () => {
-    const built = await buildCharacterFromSRD(base, srdFinders); // Dex 14 -> +2
+  test('class-kit armor is worn: Fighter choice A (Chain Mail) enters at AC 16', async () => {
+    const built = await buildCharacterFromSRD(base, srdFinders);
+    expect(built.ac).toBe(16); // Chain Mail is a flat 16, no Dex
+    // and the kit row is tagged so it counts toward effectiveAC / can be swapped by loot
+    expect(built.inventory).toEqual(
+      expect.arrayContaining([{ name: 'Chain Mail', equipped: true, slot: 'armor' }]),
+    );
+  });
+
+  test('unarmored AC (10 + Dex) when the kit is all cash — Fighter choice C', async () => {
+    const built = await buildCharacterFromSRD(
+      { ...base, classEquipmentChoice: 'C' },
+      srdFinders,
+    ); // Dex 14 -> +2
     expect(built.ac).toBe(12);
+  });
+
+  test('an explicit Armor choice overrides the kit armor', async () => {
+    const built = await buildCharacterFromSRD({ ...base, armor: 'Leather Armor' }, srdFinders);
+    expect(built.ac).toBe(13); // 11 + Dex 2, not Chain Mail's 16
   });
 
   test('armored AC respects the medium-armor Dex cap and a shield', async () => {
@@ -115,6 +132,23 @@ describe('buildCharacterFromSRD', () => {
     expect(built.inventory!.every((i) => i.equipped)).toBe(true);
   });
 
+  test('pulls starting gold out of the equipment options instead of leaving it in inventory', async () => {
+    // Fighter option A ends "...and 4 GP"; Soldier background option A ends "...14 GP".
+    const built = await buildCharacterFromSRD(base, srdFinders);
+    expect(built.gold).toBe(18);
+    expect(built.inventory!.some((i) => /\bGP\b/i.test(i.name))).toBe(false);
+  });
+
+  test('the all-cash equipment option becomes gold, not an item', async () => {
+    // Fighter option C is a bare "155 GP"; Soldier option B is "50 GP".
+    const built = await buildCharacterFromSRD(
+      { ...base, classEquipmentChoice: 'C', backgroundEquipmentChoice: 'B' },
+      srdFinders,
+    );
+    expect(built.gold).toBe(205);
+    expect(built.inventory!.some((i) => /\bGP\b/i.test(i.name))).toBe(false);
+  });
+
   test('throws for an invalid equipment letter', async () => {
     await expect(
       buildCharacterFromSRD({ ...base, classEquipmentChoice: 'Z' }, srdFinders),
@@ -136,7 +170,11 @@ describe('buildCharacterFromSRD', () => {
     expect(rage!.current).toBe(rage!.max);
 
     const rogue = await buildCharacterFromSRD(
-      { ...base, class: 'Rogue', skillProficiencies: ['Athletics', 'Perception', 'Stealth', 'Acrobatics'] },
+      {
+        ...base,
+        class: 'Rogue',
+        skillProficiencies: ['Athletics', 'Perception', 'Stealth', 'Acrobatics'],
+      },
       srdFinders,
     );
     expect(rogue.resources ?? []).toHaveLength(0);
@@ -208,5 +246,24 @@ describe('resolveLevelUp', () => {
         srdFinders,
       ), // reaches level 2 -- not an ASI level
     ).rejects.toThrow(/doesn't grant a feat choice/);
+  });
+
+  test('an Elven Lineage grants its level-3 and level-5 spells, with a bonus slot for a non-caster', async () => {
+    const c = Character.fromJSON(await buildCharacterFromSRD(base, srdFinders)); // Elf Fighter
+    c.traits.push({ name: 'Elven Lineage: High Elf', source: 'species' });
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 2 — nothing yet
+    expect(c.spellsPrepared ?? []).not.toContain('detect-magic');
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 3 — Detect Magic
+    expect(c.spellsPrepared).toContain('detect-magic');
+    expect((c.spellSlotsMax ?? [])[2]).toBe(1); // bonus slot for the Fighter
+
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 4
+    await resolveLevelUp(c, { roll: false }, srdFinders); // 5 — Misty Step
+    expect(c.spellsPrepared).toContain('misty-step');
+    // Still one bonus slot — a non-caster who got it at L3 now "has slots", so both
+    // lineage spells share the single recharging slot.
+    expect((c.spellSlotsMax ?? [])[2]).toBe(1);
   });
 });

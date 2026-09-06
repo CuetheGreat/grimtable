@@ -1,9 +1,16 @@
 # grimtable
 
-A faithful 5e SRD **party dungeon roguelike**. You build and control a party of four
-adventurers, descend a twenty-floor dungeon of encounters built to real DMG XP budgets, and try
-to survive to the boss. Real 5e rules: advantage/disadvantage, saving throws, spell slots,
-concentration, death saves, the twelve SRD classes to level 20.
+**If you know 5e, you already know how to play.**
+
+A faithful 5e-SRD party roguelike. Draft four adventurers, take a seed, descend.
+
+Grimtable is a run-based party roguelike built on the 5e System Reference Document. You build a
+party of four — real classes, real spell slots, real death saves — and descend a fifteen-floor
+dungeon of encounters cut to genuine XP budgets. Advantage, concentration, saving throws, the
+twelve SRD classes to level 20. Hybrid leveling: a milestone level per floor, plus extra levels
+earned from banked encounter/event XP (capped at 20). Every run is a seed you can share.
+
+Four souls. Fifteen floors. One way down.
 
 Built on a rules engine vendored from the sibling project [`dnd_mcp`](../dnd_mcp)
 (`character` + `dice` + `encounter`), a bundled SRD data set, and a spellcasting layer built on
@@ -11,7 +18,8 @@ top. React 19 + Vite, deployed to GitHub Pages.
 
 ## Status
 
-Early build. See `~/.claude/plans/structured-imagining-feather.md` for the phased plan.
+Early build. See `docs/core-gameplay-design.md` for the room/reward/navigation design and its
+per-phase "Shipped in…" notes; `docs/positioning.md` for the locked marketing language.
 
 - **Phase 0 — done:** project skeleton, engine vendor (`src/engine/`), seeded RNG wired to the
   dice, 337 tests green.

@@ -41,8 +41,21 @@ export interface AttackProfile {
   toHit: number;
   damageDice: string;
   damageType: string;
-  /** True when the action is a ranged weapon/spell attack (name or notation hints at range). */
+  /** True when the action can be made at range, not just in melee. */
   ranged: boolean;
+  /** `[normal, long]` reach in feet, read from the action prose ("reach 5 ft.", "range 80/320 ft."). */
+  rangeFeet: [number, number];
+}
+
+/** Pull `[normal, long]` feet from an SRD action description; defaults to a 5-ft melee strike. */
+function parseActionRange(desc: string): [number, number] {
+  const split = /range (\d+)\s*\/\s*(\d+)\s*ft/i.exec(desc);
+  if (split) return [Number(split[1]), Number(split[2])];
+  const one = /range (\d+)\s*ft/i.exec(desc);
+  if (one) return [Number(one[1]), Number(one[1])];
+  const reach = /reach (\d+)\s*ft/i.exec(desc);
+  if (reach) return [Number(reach[1]), Number(reach[1])];
+  return [5, 5];
 }
 
 let monsterInstanceCounter = 0;
@@ -69,6 +82,23 @@ export class Monster {
     this.xp = block.xp ?? 0;
     this.cr = block.challenge_rating ?? 0;
     this.proficiencyBonus = block.proficiency_bonus ?? Math.max(2, Math.ceil(this.cr / 4) + 1);
+  }
+
+  /**
+   * How many squares per side this creature occupies on the grid (5e space):
+   * Tiny/Small/Medium = 1, Large = 2, Huge = 3, Gargantuan = 4.
+   */
+  get footprint(): number {
+    switch ((this.block.size ?? 'Medium').toLowerCase()) {
+      case 'large':
+        return 2;
+      case 'huge':
+        return 3;
+      case 'gargantuan':
+        return 4;
+      default:
+        return 1;
+    }
   }
 
   abilityScore(a: MonsterAbility): number {
@@ -111,12 +141,17 @@ export class Monster {
           ?.damage_dice;
       if (!dice) continue;
       const name = action.name;
+      const rangeFeet = parseActionRange(action.desc ?? '');
       out.push({
         name,
         toHit: action.attack_bonus,
         damageDice: dice,
         damageType: dmg.damage_type?.name?.toLowerCase() ?? 'bludgeoning',
-        ranged: /bow|sling|dart|javelin|spit|ranged|breath/i.test(name),
+        ranged:
+          rangeFeet[0] > 5 ||
+          /ranged/i.test(action.desc ?? '') ||
+          /bow|sling|dart|javelin|spit|breath/i.test(name),
+        rangeFeet,
       });
     }
     return out;
@@ -146,6 +181,32 @@ export class Monster {
     return (this.block.condition_immunities ?? []).map((c) => c.index.toLowerCase());
   }
 
+  /**
+   * Damage multiplier for an incoming `type` (lowercase, e.g. "fire", "slashing"): 0 when
+   * immune, 2 when vulnerable, 0.5 when resistant, otherwise 1. Vulnerable + resistant cancel
+   * to 1 (mirrors `rollDamage`).
+   *
+   * Conditional physical clauses ("bludgeoning, piercing, and slashing from nonmagical
+   * weapons that aren't adamantine") are deliberately IGNORED — this game has no
+   * magical/adamantine-weapon concept on the attacker side, so honouring them would just
+   * punish the player for a modelling gap and (measurably) wrecks the balance-sim tuning.
+   * Only unconditional entries count.
+   */
+  damageMultiplier(type: string | undefined): number {
+    if (!type) return 1;
+    const t = type.toLowerCase();
+    const unconditional = (xs?: string[]): string[] =>
+      (xs ?? []).map((s) => s.toLowerCase()).filter((s) => !/nonmagical|magical|weapon/.test(s));
+    const listed = (xs?: string[]): boolean => unconditional(xs).some((s) => s.includes(t));
+    if (listed(this.block.damage_immunities)) return 0;
+    const vuln = listed(this.block.damage_vulnerabilities);
+    const res = listed(this.block.damage_resistances);
+    if (vuln && res) return 1;
+    if (vuln) return 2;
+    if (res) return 0.5;
+    return 1;
+  }
+
   takeDamage(amount: number): number {
     this.hp = Math.max(0, this.hp - Math.max(0, amount));
     return this.hp;
@@ -170,6 +231,17 @@ export class Monster {
 
   hasCondition(name: string): boolean {
     return this.conditions.some((c) => c.name === name);
+  }
+
+  /**
+   * True while a condition that removes the creature's action economy is active. Mirrors the
+   * `incapacitated` set in `character.ts` `CONDITION_EFFECTS` (Incapacitated itself plus the
+   * conditions that include it): Stunned, Paralyzed, Unconscious, Petrified.
+   */
+  isIncapacitated(): boolean {
+    return this.conditions.some((c) =>
+      ['Incapacitated', 'Stunned', 'Paralyzed', 'Unconscious', 'Petrified'].includes(c.name),
+    );
   }
 
   tickConditions(): void {

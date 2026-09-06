@@ -8,18 +8,24 @@
 import { Character } from '../../engine/character';
 import { rollD20, rollDamage, rollDie } from '../../engine/dice';
 import { proficiencyBonusForLevel } from '../../engine/character';
-import type { BandEncounter } from './BandEncounter';
+import type { GridEncounter } from './GridEncounter';
 import { Monster } from './Monster';
 import type { CombatLog } from './events';
 import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
-import { spellcastingAbility } from '../progression/spellSlots';
+import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
+import { spellAttackAdvDis } from './resolveAttack';
+import { templateSquares, within, type Coord } from './grid';
 
 export interface CastOptions {
   /** Slot level to cast at. Ignored for a cantrip. */
   slotLevel: number;
   /** Target combatant ids (PCs by name, monsters by instance label). First is the primary target. */
   targetIds: string[];
+  /** For a templated (area) spell: the square the caster picked — the blast centre for a
+   *  sphere/cube, or the aim point for a cone/line (which always originate at the caster). When
+   *  omitted the caster's own square is used. Ignored for single/multi-target spells. */
+  origin?: Coord;
 }
 
 export interface CastResult {
@@ -28,23 +34,38 @@ export interface CastResult {
 }
 
 function spellMod(caster: Character): number {
-  const ability = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
-  return caster.abilityModifier(ability);
+  const classAbility = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
+  // A character who casts via a feat or a species lineage rather than a class (Magic Initiate on a
+  // Fighter, an Elf's lineage spells) uses the ability chosen for it at creation.
+  const isClassCaster = casterTier(caster.characterClass ?? '', caster.subclass) !== 'none';
+  const traitAbility = caster.traits.find((t) => t.spellcastingAbility)?.spellcastingAbility;
+  return caster.abilityModifier(!isClassCaster && traitAbility ? traitAbility : classAbility);
 }
 
 function spellAttackBonus(caster: Character): number {
-  return spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+  return (
+    spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1))
+  );
 }
 
-function spellSaveDC(caster: Character): number {
-  return 8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1));
+/** Exported for CombatSession.ts's Divine Spark (Cleric Channel Divinity). */
+export function spellSaveDC(caster: Character): number {
+  return (
+    8 + spellMod(caster) + (caster.proficiencyBonus || proficiencyBonusForLevel(caster.level ?? 1))
+  );
 }
 
 function targetAC(ref: Character | Monster): number {
   return ref instanceof Character ? ref.effectiveAC() : ref.ac;
 }
 
-function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'], dc: number): {
+/** Exported for resolveAttack.ts's Stunning Strike save — same save-resolution shape spells use. */
+export function targetSave(
+  ref: Character | Monster,
+  ability: SpellEffect['saveAbility'],
+  dc: number,
+  condition?: string,
+): {
   natural: number;
   total: number;
   success: boolean;
@@ -52,7 +73,16 @@ function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'
   if (!ability) return { natural: 0, total: 0, success: false };
   if (ref instanceof Monster) return ref.savingThrow(ability, dc);
   const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
-  const check = ref.rollAbilityCheck(ability, dc, { isSavingThrow: true, proficient });
+  // Species traits (Fey Ancestry vs Charmed, Dwarven Resilience vs Poisoned, …).
+  const advantage = !!condition && ref.hasSaveAdvantageAgainst(condition);
+  // Bard Bardic Inspiration: an unspent die on this character is consumed on their own save.
+  const bonus = ref.consumeBardicInspiration();
+  const check = ref.rollAbilityCheck(ability, dc, {
+    isSavingThrow: true,
+    proficient,
+    advantage,
+    bonus,
+  });
   return { natural: check.roll.chosen, total: check.roll.total, success: check.success };
 }
 
@@ -60,7 +90,7 @@ function targetSave(ref: Character | Monster, ability: SpellEffect['saveAbility'
  * Resolve a cast. Returns { cast: false, reason } without side effects if the caster has no slot.
  */
 export function resolveSpell(
-  enc: BandEncounter,
+  enc: GridEncounter,
   casterId: string,
   effect: SpellEffect,
   opts: CastOptions,
@@ -74,9 +104,67 @@ export function resolveSpell(
   const characterLevel = caster.level ?? 1;
   const slotLevel = effect.isCantrip ? 0 : opts.slotLevel;
 
+  // Resolve the target set first — a templated blast whose centre is out of range must not burn
+  // a slot. Single/multi-target spells cap at the spell's upcast-aware target count.
+  let targets: string[];
+  if (effect.template) {
+    const casterPos = enc.posOf(casterId);
+    const picked = opts.origin ?? casterPos;
+    // Cones, lines, and a Thunderwave-style cube (range 0) emanate from the caster and take
+    // `picked` as an aim direction; a placed sphere / cube (Faerie Fire, Fireball) centres on it.
+    const directional =
+      effect.template.shape === 'cone' ||
+      effect.template.shape === 'line' ||
+      (effect.template.shape === 'cube' && effect.range === 0);
+    if (!directional && effect.range > 5 && !within(casterPos, picked, effect.range)) {
+      return { cast: false, reason: 'blast centre out of range' };
+    }
+    const bounds = { width: enc.battlefield.width, height: enc.battlefield.height };
+    const hit = new Set(
+      templateSquares(effect.template, directional ? casterPos : picked, picked, bounds).map(
+        (c) => `${c.x},${c.y}`,
+      ),
+    );
+    targets = enc
+      .enemiesOf(casterId)
+      .concat(enc.alliesOf(casterId))
+      .filter((s) => enc.cellsOf(s.id).some((c) => hit.has(`${c.x},${c.y}`)))
+      .map((s) => s.id);
+  } else {
+    // Non-templated multi-target: an ally-facing cluster spell (Mass Healing Word, Bless) hits
+    // everyone the caller placed; everything else caps at the spell's upcast-aware target count.
+    const cluster = effect.aoe === 'cluster' || effect.aoe === 'band';
+    const maxTargets = effect.isCantrip
+      ? 1
+      : cluster
+        ? opts.targetIds.length
+        : targetCountForCast(effect, slotLevel || effect.level);
+    targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
+    // Range + line-of-sight gate for the offensive non-templated branches. The per-target
+    // `switch` below only re-checked this in `attack-damage`, so `suggest()` / `runToEnd()` /
+    // any direct caller could land Hold Person, a save-damage bolt or Magic Missile through a
+    // wall or past range. (`CombatSession.castChoices` pre-filters interactive play; this guards
+    // the rest.) Heal / buff branches target allies the caller chose and are left as-is.
+    const offensive =
+      effect.kind === 'attack-damage' ||
+      effect.kind === 'save-damage' ||
+      effect.kind === 'save-condition' ||
+      effect.kind === 'auto-damage';
+    if (offensive) {
+      const had = targets.length;
+      targets = targets.filter((id) => enc.canReach(casterId, id, effect.range));
+      if (had > 0 && targets.length === 0) {
+        return { cast: false, reason: 'no target in range / line of sight' };
+      }
+    }
+  }
+
   if (!effect.isCantrip) {
     if (slotLevel < effect.level) {
-      return { cast: false, reason: `slot level ${slotLevel} is below spell level ${effect.level}` };
+      return {
+        cast: false,
+        reason: `slot level ${slotLevel} is below spell level ${effect.level}`,
+      };
     }
     if (!caster.expendSlot(slotLevel)) {
       return { cast: false, reason: `no level-${slotLevel} slot available` };
@@ -85,15 +173,6 @@ export function resolveSpell(
 
   const dc = spellSaveDC(caster);
   const dice = diceForCast(effect, slotLevel || effect.level, characterLevel);
-  // Area spells hit everyone the caller placed in the area; single/multi-target spells cap at
-  // the spell's (upcast-aware) target count.
-  const isArea = effect.aoe === 'band' || effect.aoe === 'cluster';
-  const maxTargets = effect.isCantrip
-    ? 1
-    : isArea
-      ? opts.targetIds.length
-      : targetCountForCast(effect, slotLevel || effect.level);
-  const targets = opts.targetIds.slice(0, Math.max(1, maxTargets));
 
   for (const targetId of targets) {
     const tSlot = enc.slot(targetId);
@@ -102,13 +181,39 @@ export function resolveSpell(
 
     switch (effect.kind) {
       case 'attack-damage': {
-        const roll = rollD20({ modifier: spellAttackBonus(caster) });
-        const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC(tRef));
+        const ac = targetAC(tRef);
+        // Past the spell's stated range, or with no line of sight, is an automatic miss.
+        // CombatSession already filters these out of the cast menu; this guards the
+        // auto-resolver and any direct caller.
+        if (effect.range > 5 && !enc.canReach(casterId, targetId, effect.range)) {
+          log.push({
+            kind: 'attack',
+            attacker: caster.name,
+            target: targetId,
+            weapon: effect.name,
+            natural: 0,
+            total: 0,
+            targetAC: ac,
+            outcome: 'miss',
+            damage: 0,
+            damageType: effect.damageTypes[0] ?? 'force',
+            mode: 'normal',
+          });
+          break;
+        }
+        // Spell attack rolls honour the target's / caster's conditions and casting in melee,
+        // exactly as weapon attacks do (previously this roll was always flat).
+        const advDis = spellAttackAdvDis(enc, casterId, targetId);
+        let roll = rollD20({ modifier: spellAttackBonus(caster), ...advDis });
+        roll = caster.applyLuck(roll, {
+          failed: !(roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac)),
+        });
+        const hit = roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac);
         const crit = roll.isCriticalHit;
         let dmg = 0;
         if (hit && dice) {
           dmg = Math.max(0, rollDamage(dice, crit).total);
-          dealDamage(enc, targetId, dmg, log);
+          dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         }
         log.push({
           kind: 'attack',
@@ -126,9 +231,14 @@ export function resolveSpell(
         break;
       }
       case 'save-damage': {
-        const save = targetSave(tRef, effect.saveAbility, dc);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
         let dmg = dice ? Math.max(0, rollDamage(dice, false).total) : 0;
-        if (save.success) dmg = effect.onSave === 'half' ? Math.floor(dmg / 2) : 0;
+        if (save.success) {
+          // Wizard Evoker — Potent Cantrip: a save-for-none cantrip still deals half.
+          const halfOnSave =
+            effect.onSave === 'half' || (effect.isCantrip && caster.subclass === 'Evoker');
+          dmg = halfOnSave ? Math.floor(dmg / 2) : 0;
+        }
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),
@@ -139,7 +249,7 @@ export function resolveSpell(
           success: save.success,
           effect: `${effect.name} (${dmg} ${effect.damageTypes[0] ?? 'damage'})`,
         });
-        if (dmg > 0) dealDamage(enc, targetId, dmg, log);
+        if (dmg > 0) dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         break;
       }
       case 'auto-damage': {
@@ -147,7 +257,7 @@ export function resolveSpell(
         const darts = 3 + Math.max(0, (slotLevel || 1) - 1);
         let total = 0;
         for (let i = 0; i < darts; i++) total += rollDie(4) + 1;
-        dealDamage(enc, targetId, total, log);
+        dealDamage(enc, targetId, total, log, 'force');
         log.push({
           kind: 'attack',
           attacker: caster.name,
@@ -164,7 +274,7 @@ export function resolveSpell(
         break;
       }
       case 'save-condition': {
-        const save = targetSave(tRef, effect.saveAbility, dc);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),
@@ -182,7 +292,16 @@ export function resolveSpell(
       }
       case 'heal': {
         if (!dice) break;
-        const healed = healTarget(enc, targetId, rollDamage(dice, false).total + spellMod(caster));
+        // Cleric Life Domain — Disciple of Life: a spell of level 1+ heals an extra 2 + its level.
+        const lifeBonus =
+          caster.subclass === 'Life Domain' && !effect.isCantrip
+            ? 2 + (slotLevel || effect.level)
+            : 0;
+        const healed = healTarget(
+          enc,
+          targetId,
+          rollDamage(dice, false).total + spellMod(caster) + lifeBonus,
+        );
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),

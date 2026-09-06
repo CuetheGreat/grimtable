@@ -28,6 +28,8 @@ import {
   parseSpeedFeet,
   parseUnarmoredDefenseAbilities,
   splitEquipmentItems,
+  extractStartingGold,
+  parseLineageTable,
 } from './srd2024parse';
 import { findSpeciesHPTrait } from './srd2024parse';
 import type {
@@ -156,6 +158,44 @@ function computeArmorClass(
   return ac;
 }
 
+/** SRD 2024 body-armor names (lowercase) that a starting-equipment kit can hand out. */
+const KIT_BODY_ARMOR = new Set([
+  'breastplate',
+  'chain mail',
+  'chain shirt',
+  'half plate armor',
+  'hide armor',
+  'leather armor',
+  'padded armor',
+  'plate armor',
+  'ring mail',
+  'scale mail',
+  'splint armor',
+  'studded leather armor',
+]);
+
+/** Strips a leading article / quantity and a trailing parenthetical, lowercased, for matching. */
+function normaliseKitItem(raw: string): string {
+  return raw
+    .replace(/^\s*(?:a|an|the)\s+/i, '')
+    .replace(/^\s*\d+\s+/, '')
+    .replace(/\s*\(.*\)\s*$/, '')
+    .trim()
+    .toLowerCase();
+}
+
+/** The body-armor name and whether a shield appears among a resolved kit's item strings. */
+function kitArmorPieces(items: string[]): { armorName?: string; hasShield: boolean } {
+  let armorName: string | undefined;
+  let hasShield = false;
+  for (const raw of items) {
+    const n = normaliseKitItem(raw);
+    if (n === 'shield') hasShield = true;
+    else if (!armorName && KIT_BODY_ARMOR.has(n)) armorName = n;
+  }
+  return { armorName, hasShield };
+}
+
 function coreTraitsTable(classData: Open5eClass): Record<string, string> {
   const feature = classData.features.find((f) => f.feature_type === 'CORE_TRAITS_TABLE');
   if (!feature) {
@@ -236,10 +276,6 @@ export async function buildCharacterFromSRD(
   const maxHP = hitDie + abilityModifier(finalScores.con) + speciesHPBonus;
   const savingThrowProficiencies = classData.saving_throws.map((s) => abilityKeyFromName(s.name));
 
-  const armorData = options.armor ? await srd.findArmor(options.armor) : undefined;
-  const shieldData = options.shield ? await srd.findArmor('Shield') : undefined;
-  const ac = computeArmorClass(classData, finalScores, armorData, shieldData);
-
   const traits = coreTraitsTable(classData);
   const skillChoice = parseSkillChoice(traits['Skill Proficiencies']);
   const chosenSkills = resolveSkillProficiencies(options.skillProficiencies, skillChoice);
@@ -271,6 +307,23 @@ export async function buildCharacterFromSRD(
 
   const seededResource = await seedClassResource(classData, 1);
 
+  // SRD equipment options bundle a coin amount ("...and 4 GP", or a bare "155 GP"). Pull it out
+  // of the item list and surface it as starting gold rather than a phantom inventory entry.
+  const { items: startingItems, gold: startingGold } = extractStartingGold([
+    ...splitEquipmentItems(classEquipment),
+    ...splitEquipmentItems(backgroundEquipment),
+  ]);
+
+  // Armor worn: an explicit "Armor (optional)" choice wins; otherwise fall back to whatever body
+  // armor / shield the class or background kit handed out, so a Fighter who took the Chain Mail
+  // kit enters at AC 16 instead of unarmored.
+  const kitArmor = kitArmorPieces(startingItems);
+  const armorName = options.armor ?? kitArmor.armorName;
+  const armorData = armorName ? await srd.findArmor(armorName) : undefined;
+  const shieldData =
+    options.shield || kitArmor.hasShield ? await srd.findArmor('Shield') : undefined;
+  const ac = computeArmorClass(classData, finalScores, armorData, shieldData);
+
   return {
     name: options.name,
     abilityScores: finalScores,
@@ -282,13 +335,26 @@ export async function buildCharacterFromSRD(
     backgroundFeat: await resolveBackgroundFeat(background, srd),
     level: 1,
     speed,
+    gold: startingGold,
     proficiencies,
     savingThrowProficiencies,
-    inventory: [
-      ...splitEquipmentItems(classEquipment),
-      ...splitEquipmentItems(backgroundEquipment),
-    ].map((name) => ({ name, equipped: true })),
-    resources: seededResource ? [{ ...seededResource, current: seededResource.max }] : [],
+    inventory: startingItems.map((name) => {
+      const n = normaliseKitItem(name);
+      if (n === 'shield') return { name, equipped: true, slot: 'shield' as const };
+      if (KIT_BODY_ARMOR.has(n)) return { name, equipped: true, slot: 'armor' as const };
+      return { name, equipped: true };
+    }),
+    resources: [
+      ...(seededResource ? [{ ...seededResource, current: seededResource.max }] : []),
+      ...(classData.name === 'Bard'
+        ? [
+            {
+              ...bardicInspirationResource(finalScores.cha),
+              current: Math.max(1, abilityModifier(finalScores.cha)),
+            },
+          ]
+        : []),
+    ],
   };
 }
 
@@ -302,10 +368,7 @@ function featuresAtLevel(features: Open5eFeature[], level: number): string[] {
 }
 
 /** Resolves every CLASS_TABLE_DATA feature to its value at `level`: the highest-level row at or below `level`. */
-function classTableValuesAtLevel(
-  features: Open5eFeature[],
-  level: number,
-): Record<string, string> {
+function classTableValuesAtLevel(features: Open5eFeature[], level: number): Record<string, string> {
   const result: Record<string, string> = {};
   for (const f of features) {
     if (f.feature_type !== 'CLASS_TABLE_DATA' || !f.data_for_class_table) continue;
@@ -347,6 +410,20 @@ const CLASS_RESOURCES: Record<
     recharge: 'longRest',
   },
 };
+
+/**
+ * Bard Bardic Inspiration: uses = CHA modifier (minimum 1). Unlike every other CLASS_RESOURCES
+ * entry, this isn't a CLASS_TABLE_DATA column in the SRD data (Bard's table only carries the
+ * Bardic Die size, not a use count) -- it's ability-score-driven, so it's seeded separately from
+ * seedClassResource() at both creation and every level-up (a CHA-boosting ASI raises the max).
+ */
+function bardicInspirationResource(chaScore: number): {
+  name: string;
+  max: number;
+  recharge: Resource['recharge'];
+} {
+  return { name: 'Bardic Inspiration', max: Math.max(1, abilityModifier(chaScore)), recharge: 'both' };
+}
 
 /** Resolves a class's spendable resource pool (name, max, recharge) at a level, or undefined. Takes records. */
 export async function seedClassResource(
@@ -484,6 +561,50 @@ export interface LevelUpResult {
   classFeatureProgressions: Record<string, string>;
 }
 
+/** "Faerie Fire" -> "faerie-fire". */
+function spellSlug(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+/**
+ * Elven Lineage / Fiendish Legacy grant a higher-level spell at character levels 3 and 5, always
+ * prepared and castable once per long rest without a slot. Modelled by adding the spell to
+ * `spellsPrepared` and, for a character with no slots of their own, a single bonus level-2 slot
+ * (enough for any of the lineage spells, which are level 1-2).
+ */
+function grantLineageSpellAtLevel(
+  character: Character,
+  speciesData: { traits: Array<{ name: string; desc: string }> },
+  level: number,
+): void {
+  if (level !== 3 && level !== 5) return;
+  const tableTrait = speciesData.traits.find((t) => parseLineageTable(t.desc).length > 0);
+  const pick = character.traits.find((t) => /^(Elven Lineage|Fiendish Legacy): /.test(t.name));
+  if (!tableTrait || !pick) return;
+  const rowName = pick.name.split(': ')[1];
+  const row = parseLineageTable(tableTrait.desc).find((r) => r.name === rowName);
+  const spellName = level === 3 ? row?.level3 : row?.level5;
+  if (!spellName) return;
+  const slug = spellSlug(spellName);
+  character.spellsPrepared = [...new Set([...(character.spellsPrepared ?? []), slug])];
+  const hasOwnSlots = (character.spellSlotsMax ?? []).some((n) => n > 0);
+  if (!hasOwnSlots) {
+    const max = [...(character.spellSlotsMax ?? [])];
+    const cur = [...(character.spellSlots ?? [])];
+    while (max.length < 3) max.push(0);
+    while (cur.length < 3) cur.push(0);
+    max[2] += 1;
+    cur[2] += 1;
+    character.spellSlotsMax = max;
+    character.spellSlots = cur;
+    character.spellSlotRecharge = character.spellSlotRecharge ?? 'longRest';
+  }
+}
+
 /** Resolves a level-up against a character's stored SRD class (and, once chosen, subclass). */
 export async function resolveLevelUp(
   character: Character,
@@ -499,7 +620,9 @@ export async function resolveLevelUp(
 ): Promise<LevelUpResult> {
   if (!character.characterClass) {
     if (options.hitDieSize === undefined) {
-      throw new Error(`"${character.name}" has no characterClass set -- pass hitDieSize explicitly.`);
+      throw new Error(
+        `"${character.name}" has no characterClass set -- pass hitDieSize explicitly.`,
+      );
     }
     const summary = character.levelUp(options.hitDieSize, { roll: options.roll });
     return { ...summary, newLevelFeatures: [], classFeatureProgressions: {} };
@@ -517,6 +640,14 @@ export async function resolveLevelUp(
       character.hp += perLevel;
       summary.hpGained += perLevel;
     }
+    grantLineageSpellAtLevel(character, speciesData, summary.newLevel);
+  }
+
+  // Tough (origin feat): +2 max HP on every level gained after taking it.
+  if ((character.feats ?? []).includes('Tough')) {
+    character.maxHP += 2;
+    character.hp += 2;
+    summary.hpGained += 2;
   }
 
   if (options.subclass) {
@@ -564,9 +695,7 @@ export async function resolveLevelUp(
     character.addFeat(resolvedFeatName);
   }
 
-  const subclassData = character.subclass
-    ? await srd.findSubclass(character.subclass)
-    : undefined;
+  const subclassData = character.subclass ? await srd.findSubclass(character.subclass) : undefined;
   const newLevelFeatures = [
     ...featuresAtLevel(classData.features, summary.newLevel),
     ...(subclassData ? featuresAtLevel(subclassData.features, summary.newLevel) : []),
@@ -580,6 +709,10 @@ export async function resolveLevelUp(
   const seededResource = await seedClassResource(classData, summary.newLevel, subclassData);
   if (seededResource) {
     character.addResource(seededResource.name, seededResource.max, seededResource.recharge);
+  }
+  if (classData.name === 'Bard') {
+    const r = bardicInspirationResource(character.abilityScores.cha);
+    character.addResource(r.name, r.max, r.recharge);
   }
 
   return { ...summary, newLevelFeatures, classFeatureProgressions };

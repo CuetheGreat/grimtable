@@ -37,9 +37,7 @@ const FEAT_ABILITY_INCREASE_RE = /Increase your ([A-Za-z, ]+?) score by 1, to a 
 const FEAT_SAVING_THROW_GAP_RE = /lack saving throw proficiency/i;
 
 /** Detects a 2024 half-feat's built-in ability score increase from its `benefits` prose. */
-export function parseFeatAbilityIncrease(
-  benefits: { desc: string }[],
-): FeatAbilityIncrease | null {
+export function parseFeatAbilityIncrease(benefits: { desc: string }[]): FeatAbilityIncrease | null {
   for (const benefit of benefits) {
     if (FEAT_SAVING_THROW_GAP_RE.test(benefit.desc)) {
       return { abilities: [], requiresSavingThrowGap: true };
@@ -105,6 +103,27 @@ export function splitEquipmentItems(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Pulls the gold-piece amount out of an equipment item list. SRD equipment options end in a
+ * coin entry -- a bare "155 GP" (the all-cash option) or a "Pouch with 4 GP". Returns the item
+ * list with every such entry removed, plus the summed gold.
+ */
+export function extractStartingGold(items: string[]): { items: string[]; gold: number } {
+  let gold = 0;
+  const kept: string[] = [];
+  for (const item of items) {
+    const m = /(\d+)\s*GP\b/i.exec(item);
+    // Treat an entry as coins only when GP is essentially the whole of it (optionally
+    // "Pouch with N GP" / "a Pouch containing N GP"), not "Healer's Kit ... 5 GP value".
+    if (m && /^(?:(?:a\s+)?pouch\s+(?:with|containing|of)\s+)?\d+\s*GP\.?$/i.test(item.trim())) {
+      gold += parseInt(m[1], 10);
+    } else {
+      kept.push(item);
+    }
+  }
+  return { items: kept, gold };
+}
+
 /** Parses a class's hit_dice field (e.g. "D10") into its numeric die size (10). */
 export function parseHitDieSize(hitDice: string): number {
   const match = /^D(\d+)$/i.exec(hitDice.trim());
@@ -129,6 +148,77 @@ export function parseCoreTraitsTable(desc: string): Record<string, string> {
     table[label.trim()] = value.trim();
   }
   return table;
+}
+
+export interface LineageOption {
+  name: string;
+  level1: string;
+  level3: string;
+  level5: string;
+}
+
+/**
+ * Parses a species "…Lineage" / "…Legacy" trait's markdown table (columns
+ * Lineage/Legacy | Level 1 | Level 3 | Level 5) into its rows. Returns [] if the desc carries no
+ * such four-column table. Generalises the Elf (Elven Lineages) and Tiefling (Fiendish Legacies)
+ * choices behind one code path.
+ */
+export function parseLineageTable(desc: string): LineageOption[] {
+  const rows: LineageOption[] = [];
+  for (const raw of desc.split('\n')) {
+    const cells = raw
+      .trim()
+      .split('|')
+      .map((c) => c.trim());
+    // A markdown row `|a|b|c|d|` splits to ['', a, b, c, d, ''] -> exactly 6 parts.
+    if (cells.length !== 6 || cells[0] !== '' || cells[5] !== '') continue;
+    const [, col1, l1, l3, l5] = cells;
+    if (!col1 || /^-+$/.test(col1)) continue;
+    if (/^(lineage|legacy)$/i.test(col1)) continue; // header row
+    rows.push({ name: col1, level1: l1, level3: l3, level5: l5 });
+  }
+  return rows;
+}
+
+export interface LineageLevel1Benefit {
+  darkvision?: number;
+  speed?: number;
+  damageResistances?: string[];
+  cantrips?: string[];
+}
+
+/** Extracts the mechanical level-1 grant from a lineage row's "Level 1" cell text. */
+export function parseLineageLevel1Benefit(cell: string): LineageLevel1Benefit {
+  const out: LineageLevel1Benefit = {};
+  const dv = /Darkvision (?:increases to|with a range of) (\d+)/i.exec(cell);
+  if (dv) out.darkvision = parseInt(dv[1], 10);
+  const sp = /Speed increases to (\d+)/i.exec(cell);
+  if (sp) out.speed = parseInt(sp[1], 10);
+  const res = /Resistance to (\w+) damage/i.exec(cell);
+  if (res) out.damageResistances = [res[1].toLowerCase()];
+  const cantrips: string[] = [];
+  const re = /know(?:s)? the ([A-Za-z][A-Za-z' ]+?) cantrip/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(cell))) {
+    cantrips.push(m[1].trim().toLowerCase().replace(/[' ]+/g, '-'));
+  }
+  if (cantrips.length) out.cantrips = cantrips;
+  return out;
+}
+
+/**
+ * Splits a trait body written as bold-labelled paragraphs -- `**Forest Gnome.** …` /
+ * `**Rock Gnome.** …` -- into `{ name, desc }` entries. Used for Gnomish Lineage, which unlike
+ * Elf/Tiefling has no markdown table.
+ */
+export function parseBoldParagraphOptions(desc: string): Array<{ name: string; desc: string }> {
+  const out: Array<{ name: string; desc: string }> = [];
+  const re = /\*\*([^.*]+)\.\*\*\s*([\s\S]*?)(?=\n\s*\*\*[^.*]+\.\*\*|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(desc))) {
+    out.push({ name: m[1].trim(), desc: m[2].trim() });
+  }
+  return out;
 }
 
 /** The 18 canonical 5e skill names. */
@@ -200,10 +290,7 @@ export function parseEquipmentChoice(desc: string): Record<string, string> {
   let match: RegExpExecArray | null;
   while ((match = optionRe.exec(rest)) !== null) {
     const [, letter, text] = match;
-    options[letter] = text
-      .trim()
-      .replace(/;\s*$/, '')
-      .trim();
+    options[letter] = text.trim().replace(/;\s*$/, '').trim();
   }
   if (Object.keys(options).length === 0) {
     throw new Error(`No equipment options found in: "${desc}"`);
