@@ -28,6 +28,7 @@ import { Portrait } from '../art/Portrait';
 import { Crest } from '../art/Crest';
 import { Wipe } from '../art/Wipe';
 import { Tip } from '../art/Tip';
+import { TerrainGlyph, terrainLabel, type TerrainGlyphKind } from '../art/TerrainGlyph';
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import {
@@ -748,21 +749,31 @@ function CombatView() {
           const y = Math.floor(i / bf.width);
           const tok = tokenAt.get(i);
           const isReach = reachSet.has(i);
-          const inZone = zoneSet.has(i) && !wallSet.has(i);
+          const isWall = wallSet.has(i);
+          const inZone = zoneSet.has(i) && !isWall;
           const isTarget = !!tok && !!pending && pending.targetIds.includes(tok.id);
-          const bg = wallSet.has(i)
-            ? 'var(--pitch)'
+          // Terrain classes are mutually exclusive on the board: wall > difficult > cover > open.
+          const terrain: TerrainGlyphKind | null = isWall
+            ? 'wall'
+            : diffSet.has(i)
+              ? 'difficult'
+              : coverSet.has(i)
+                ? 'cover'
+                : null;
+          const bg = isWall
+            ? 'color-mix(in srgb, var(--pitch) 88%, var(--line))'
             : inZone
               ? 'color-mix(in srgb, var(--violet) 55%, var(--slab))'
-              : diffSet.has(i)
-                ? 'color-mix(in srgb, var(--oxblood) 22%, var(--slab))'
-                : coverSet.has(i)
-                  ? 'color-mix(in srgb, var(--brass) 20%, var(--slab))'
+              : terrain === 'difficult'
+                ? 'color-mix(in srgb, var(--verd) 30%, var(--slab))'
+                : terrain === 'cover'
+                  ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                   : 'var(--slab)';
           return (
             <div
               key={i}
               onClick={isReach ? () => moveTo(x, y) : undefined}
+              title={terrain ? terrainLabel(terrain) : undefined}
               style={{
                 width: CELL,
                 height: CELL,
@@ -771,9 +782,15 @@ function CombatView() {
                   ? '1px solid var(--brass-lit)'
                   : inZone
                     ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
-                    : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
+                    : isWall
+                      ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
+                      : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
                 outlineOffset: -1,
-                boxShadow: inZone ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)' : undefined,
+                boxShadow: inZone
+                  ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
+                  : isWall
+                    ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
+                    : undefined,
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
                 alignItems: 'center',
@@ -781,6 +798,21 @@ function CombatView() {
                 position: 'relative',
               }}
             >
+              {terrain && !tok && (
+                <TerrainGlyph
+                  kind={terrain}
+                  size={Math.round(CELL * 0.52)}
+                  style={{
+                    color:
+                      terrain === 'wall'
+                        ? 'var(--ash)'
+                        : terrain === 'difficult'
+                          ? 'var(--verd-lit)'
+                          : 'var(--brass-lit)',
+                    opacity: terrain === 'wall' ? 0.5 : 0.65,
+                  }}
+                />
+              )}
               {tok && (
                 <div
                   style={{

@@ -23,8 +23,9 @@ export const TUNING = {
    * in-band start formation) left naive alpha-strikes far stronger than the band model assumed
    * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
    * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
-   * emanating cone/cube geometry, and downed PCs that actually roll death saves on every turn
-   * each cost the naive party a few points. 1.15 holds the 24-seed win rate at ~75% (TPKs f9–f15).
+   * emanating cone/cube geometry, downed PCs that roll death saves every round, and procedural
+   * difficult terrain each cost the naive party a few points. 1.15 holds the 24-seed win rate
+   * at ~71-75% (TPKs f9–f15).
    */
   MONSTER_DAMAGE_SCALE: 1.15,
 

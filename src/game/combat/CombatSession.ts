@@ -1119,9 +1119,12 @@ export class CombatSession {
     const moveChoice = choices.find(
       (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
     );
-    /** Synthesise a `moveTo` heading for `dest`, clipped to the turn's remaining movement. */
+    /** Synthesise a `moveTo` heading for `dest`, clipped to the turn's *remaining* movement.
+     *  Passing `feetLeft` (not full speed) means a step onto difficult terrain the actor can no
+     *  longer afford yields no path — `suggest` then ends the turn instead of looping. */
     const moveTowardChoice = (dest: Coord, label: string): CombatChoice | undefined => {
-      const { path, end } = this.enc.stepToward(this.turn.actorId, dest);
+      if (this.turn.feetLeft <= 0) return undefined;
+      const { path, end } = this.enc.stepToward(this.turn.actorId, dest, this.turn.feetLeft);
       if (path.length < 2) return undefined;
       return { kind: 'moveTo', dest: end, path, label };
     };
@@ -1258,8 +1261,18 @@ export class CombatSession {
         continue;
       }
       const choice = this.suggest();
+      const posBefore = choice.kind === 'moveTo' ? `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}` : '';
       this.act(choice);
       if (choice.kind === 'endTurn') continue;
+      // A `moveTo` that didn't actually move (budget can't pay for the next square — e.g. it's
+      // difficult terrain) would otherwise be re-suggested forever. Stuck ⇒ end the turn.
+      if (
+        choice.kind === 'moveTo' &&
+        `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}` === posBefore
+      ) {
+        this.endTurn();
+        continue;
+      }
       // End the turn once the action is spent AND there's no Extra Attack or worthwhile move left.
       const next = this.suggest();
       const productiveFollowUp =
