@@ -149,6 +149,8 @@ export class CombatSession {
   private turn: TurnState;
   private dodgers = new Set<string>();
   private stabilized = new Set<string>();
+  /** PC name → the round in which they last rolled a death save, so each rolls at most once per round. */
+  private deathSaveRound = new Map<string, number>();
   private lastRound = 0;
   private aura?: CombatOptions['aura'];
   private autoStabilizeLeft = 0;
@@ -160,7 +162,7 @@ export class CombatSession {
     return this.autoStabilizeSpent;
   }
 
-  /** True if any PC cast a spell, used a breath weapon, or made a cross-band (ranged) attack —
+  /** True if any PC cast a spell, used a breath weapon, or made a ranged attack —
    * i.e. the party did not fight in melee only. Read by an Oath Stone "melee only" oath. */
   pcUsedRangedOrSpell(): boolean {
     return this.pcRangedOrSpell;
@@ -833,13 +835,11 @@ export class CombatSession {
     this.dodgers.delete(this.turn.actorId);
     this.dodgers.delete(`disengage:${this.turn.actorId}`);
     // A PC knocked out during their own turn (e.g. by an opportunity attack while moving) still
-    // owes this turn's death save — `advanceThroughNonPlayers` below starts from the *next*
-    // slot, so it would otherwise skip them until next round.
+    // owes this round's death save — handled by `tickDeathSaves`, which also catches a PC
+    // dropped on someone else's turn (whom `scanForward` skips entirely).
+    this.tickDeathSaves();
     const leaving = this.enc.slot(this.turn.actorId)?.ref;
     if (leaving instanceof Character) {
-      if (leaving.isUnconscious()) {
-        resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
-      }
       // Tick timed conditions at the end of the actor's turn: Rage duration, a stun that
       // began before this turn ("until the end of your next turn"), rounds-based temp HP.
       leaving.tickConditions();
@@ -902,30 +902,37 @@ export class CombatSession {
     }
   }
 
+  /** One death save (or an auto-stabilize charge) per round for every downed-but-living PC —
+   *  wherever they fell. `Encounter.scanForward` skips `hp <= 0` slots, so a PC dropped on a
+   *  monster's turn or by an opportunity attack never lands as the current turn and, without
+   *  this, would sit at 0 HP forever instead of dying or stabilising. */
+  private tickDeathSaves(): void {
+    for (const member of this.enc.party.members) {
+      if (!(member instanceof Character)) continue;
+      if (member.isDead() || !member.isUnconscious() || this.stabilized.has(member.name)) continue;
+      if (this.deathSaveRound.get(member.name) === this.enc.round) continue;
+      this.deathSaveRound.set(member.name, this.enc.round);
+      if (this.autoStabilizeLeft > 0) {
+        this.autoStabilizeLeft -= 1;
+        this.autoStabilizeSpent += 1;
+        this.stabilized.add(member.name);
+        this.log.push({ kind: 'stabilized', who: member.name });
+      } else {
+        resolveDeathSaveTurn(this.enc, member.name, this.log, this.stabilized);
+      }
+    }
+  }
+
   /** Resolve monster turns and downed-PC death saves until a conscious PC must decide, or combat ends. */
   private advanceThroughNonPlayers(): void {
     let guard = 0;
     while (!this.isOver() && guard++ < 500) {
+      this.tickDeathSaves();
+      if (this.isOver()) return;
       const slot = this.enc.slot(this.turn.actorId)!;
       if (slot.ref instanceof Character) {
         const pc = slot.ref;
-        if (pc.isDead()) {
-          this.advanceOne();
-          continue;
-        }
-        if (pc.isUnconscious()) {
-          if (
-            this.autoStabilizeLeft > 0 &&
-            !this.stabilized.has(pc.name) &&
-            !pc.isDead()
-          ) {
-            this.autoStabilizeLeft -= 1;
-            this.autoStabilizeSpent += 1;
-            this.stabilized.add(pc.name);
-            this.log.push({ kind: 'stabilized', who: pc.name });
-          } else {
-            resolveDeathSaveTurn(this.enc, this.turn.actorId, this.log, this.stabilized);
-          }
+        if (pc.isDead() || pc.isUnconscious()) {
           this.advanceOne();
           continue;
         }
@@ -1192,7 +1199,7 @@ export class CombatSession {
     }
 
     // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack. Prefer a
-    // melee swing while something is in the band; fall back to the ranged option otherwise.
+    // melee swing while something is in reach; fall back to the ranged option otherwise.
     if (attacks.length > 0) {
       const preferred = enemyInReach ? attacks.filter((a) => !a.ranged) : attacks;
       const pool = preferred.length ? preferred : attacks;

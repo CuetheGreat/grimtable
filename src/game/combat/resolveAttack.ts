@@ -1,5 +1,5 @@
 /**
- * Resolves a single weapon attack — PC->target or monster->target — under the range-band rules
+ * Resolves a single weapon attack — PC->target or monster->target — under the grid range rules
  * and RAW to-hit/crit. Damage on a hit is applied to the live Character/Monster; a hit on a
  * downed PC costs two death-save failures instead. Emits one structured attack event (plus any
  * downed / defeated / death-save events).

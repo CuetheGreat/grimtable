@@ -209,7 +209,7 @@ export interface InventoryItem {
   auraRegenPerRound?: number;
   /** Party-wide combat aura: +this to every ally's attack rolls during round 1. */
   auraAttackBonusRound1?: number;
-  /** Wearer-only: +this to the wearer's movement speed in combat (feeds band-move budget). */
+  /** Wearer-only: +this to the wearer's movement speed in combat (feeds the grid move budget). */
   auraSpeedBonus?: number;
   ruleset?: MagicItemRuleset;
   equippedAt?: number;

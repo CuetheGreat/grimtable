@@ -41,7 +41,7 @@ export interface AttackProfile {
   toHit: number;
   damageDice: string;
   damageType: string;
-  /** True when the action can be made from outside the melee band. */
+  /** True when the action can be made at range, not just in melee. */
   ranged: boolean;
   /** `[normal, long]` reach in feet, read from the action prose ("reach 5 ft.", "range 80/320 ft."). */
   rangeFeet: [number, number];

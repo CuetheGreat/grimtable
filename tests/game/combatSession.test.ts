@@ -137,7 +137,7 @@ describe('CombatSession', () => {
     expect(session.turnState().actorId).not.toBe(before);
   });
 
-  test('casters are offered spell choices grouped by target/band', async () => {
+  test('casters are offered spell choices grouped by target', async () => {
     const { session } = await newSession('caster-choices');
     // Walk turns until it is Wren's (wizard) turn.
     let guard = 0;
@@ -259,7 +259,7 @@ describe('CombatSession', () => {
     expect(grok.tempHP).toBe(grok.proficiencyBonus);
   });
 
-  test('Dragonborn Breath Weapon: hits every enemy in the band and spends a charge', async () => {
+  test('Dragonborn Breath Weapon: hits every enemy in the cone and spends a charge', async () => {
     initializeRNG('breath');
     wireDiceToSeededRng();
     const choice: PartyMemberChoice = {
@@ -442,6 +442,31 @@ describe('CombatSession — death save on the turn a PC drops', () => {
       'a death-save event fires for the PC who went down on their turn',
     ).toBe(true);
   });
+
+  test('a PC dropped on another turn still rolls a death save each round (not frozen at 0)', async () => {
+    const { session, p } = await newSession('down-off-turn');
+    // Pick a PC who is NOT the current actor, and drop them — as a monster attack / OA would.
+    const actor = session.turnState().actorId;
+    const victim = p.members.find((m) => m.name !== actor)!;
+    victim.takeDamage(victim.maxHP);
+    victim.addCondition('Unconscious');
+    expect(victim.isUnconscious()).toBe(true);
+    const before = victim.deathSaveSuccesses + victim.deathSaveFailures;
+
+    // Run a few rounds without ever reaching the victim's own turn (scanForward skips hp<=0).
+    let guard = 0;
+    const startRound = session.turnState().round;
+    while (session.turnState().round < startRound + 3 && !session.isOver() && guard++ < 60) {
+      if (session.turnState().isPC) session.endTurn();
+    }
+
+    const rolled = victim.deathSaveSuccesses + victim.deathSaveFailures;
+    // Either it accrued saves, or it stabilised / died / was healed — any of which is "not frozen".
+    const resolved = rolled > before || victim.isDead() || !victim.isUnconscious();
+    expect(resolved).toBe(true);
+    // And no more than one save per round elapsed.
+    expect(rolled - before).toBeLessThanOrEqual(4);
+  });
 });
 
 describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () => {
@@ -450,7 +475,7 @@ describe('CombatSession — pcUsedRangedOrSpell (Oath Stone "melee only")', () =
     expect(session.pcUsedRangedOrSpell()).toBe(false);
     session.runToEnd();
     // The standard party has a Wizard and a Cleric — an auto-run fight always involves a spell
-    // or a cross-band shot.
+    // or a ranged shot.
     expect(session.pcUsedRangedOrSpell()).toBe(true);
   });
 
@@ -571,9 +596,9 @@ describe('CombatSession — ranged weapon option (bug: kiting Rogue had no attac
 
 describe('GridEncounter — temp allies (§12.4)', () => {
   test('an ally Monster joins the party side without affecting win/lose or XP', async () => {
-    initializeRNG('ally-band');
+    initializeRNG('ally-scenario');
     wireDiceToSeededRng();
-    const p = await party('ally-band');
+    const p = await party('ally-scenario');
     const scout = new Monster((await loadStatBlock('scout')) as SrdStatBlock, { instanceLabel: 'Hired Scout' });
     const goons = await goblins(2);
     const enc = new GridEncounter({ party: p, monsters: goons, allies: [scout] });

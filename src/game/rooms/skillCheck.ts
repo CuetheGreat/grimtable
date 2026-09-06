@@ -1,5 +1,5 @@
 /**
- * The non-combat resolution engine — the counterpart to the band-combat resolver. Rooms
+ * The non-combat resolution engine — the counterpart to the grid-combat resolver. Rooms
  * (events now; god / forge / puzzle later) call these to turn a party's ability spread into a
  * pass/fail against a difficulty tier, reusing `Character.rollAbilityCheck` so every rule it
  * already models (conditions, exhaustion, Halfling Luck, Heroic Inspiration, trait save

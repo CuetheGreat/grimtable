@@ -30,7 +30,7 @@ export interface SpellEffect {
   isCantrip: boolean;
   classes: string[];
   kind: SpellEffectKind;
-  /** Range in feet; 0 = Touch / Self. Fed to the band model to gate targeting by distance. */
+  /** Range in feet; 0 = Touch / Self. Gates targeting by grid distance. */
   range: number;
   /** The raw range string ("Touch", "60 feet", "Self") for tooltips. */
   rangeText: string;

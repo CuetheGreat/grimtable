@@ -1,9 +1,9 @@
 /**
  * Coordinates a fight on a square grid: owns the party and the monsters, tracks each combatant's
  * `{x,y}` square, and drives turn order through the vendored `Encounter` (initiative, rounds,
- * skip-the-downed). The grid replacement for `BandEncounter` — the turn-order / HP-sync / outcome
- * surface is identical; the positional surface is coordinates plus line of sight, cover, reachable
- * squares, and pathfinding, all delegated to {@link module:game/combat/grid}.
+ * HP-sync, outcome, skip-the-downed). On top of that it adds the positional surface — coordinates,
+ * line of sight, cover, reachable squares, and pathfinding — all delegated to
+ * {@link module:game/combat/grid}.
  *
  * @module game/combat/GridEncounter
  */
@@ -16,7 +16,6 @@ import { TUNING } from '../config/tuning';
 import type { Party } from '../party/Party';
 import { Monster } from './Monster';
 import {
-  chebyshevFeet,
   coverBetween as coverBetweenPos,
   flanking,
   lineOfSight as losPos,
@@ -242,7 +241,7 @@ export class GridEncounter {
   }
 
   /* ---------------------------------------------------------------------- */
-  /*  Turn order / sync — identical to BandEncounter                        */
+  /*  Turn order / sync — wraps the vendored Encounter                      */
   /* ---------------------------------------------------------------------- */
 
   sync(): void {
@@ -574,9 +573,4 @@ export class GridEncounter {
     if (!s) throw new Error(`No combatant "${id}" in this encounter.`);
     return s;
   }
-}
-
-/** Chebyshev-feet distance between two combatants' squares. */
-export function feetApart(enc: GridEncounter, aId: string, bId: string): number {
-  return chebyshevFeet(enc.posOf(aId), enc.posOf(bId));
 }

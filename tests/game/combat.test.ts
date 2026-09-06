@@ -388,7 +388,7 @@ describe('runAutoEncounter', () => {
   });
 
   test('resolves a fight with monsters spread far across the board (they close, then engage)', async () => {
-    initializeRNG('distant-band');
+    initializeRNG('distant-ranged');
     wireDiceToSeededRng();
     const mons = await goblins(2);
     const enc = new GridEncounter({
@@ -573,7 +573,7 @@ describe('Great Weapon Fighting', () => {
     expect(() => resolvePcAttack(enc, 'Karn', mons[0].name, new CombatLog())).not.toThrow();
   });
 
-  test('reaches the auto-resolve sim path (turnLoop.ts), not just the interactive session', async () => {
+  test('reaches the auto-resolve sim path (runToEnd), not just the interactive session', async () => {
     initializeRNG('gwf-sim');
     wireDiceToSeededRng();
     const p = new Party({ members: [fighter('great-weapon')] });
@@ -710,7 +710,7 @@ describe('Monk Stunning Strike', () => {
     expect(p.members[0].getResource('Focus Points')!.current).toBe(1);
   });
 
-  test('reaches the auto-resolve sim path (turnLoop.ts), not just the interactive session', async () => {
+  test('reaches the auto-resolve sim path (runToEnd), not just the interactive session', async () => {
     initializeRNG('stun-sim');
     wireDiceToSeededRng();
     const p = new Party({ members: [monk(5, 3)] });
@@ -721,7 +721,7 @@ describe('Monk Stunning Strike', () => {
       ...meleeStart('Grip', mons),
     });
     runAutoEncounter(enc, new CombatLog());
-    // turnLoop.ts calls resolvePcAttack with no CombatSession — Focus Points only move if the
+    // the auto-resolve path calls resolvePcAttack with no CombatSession — Focus Points only move if the
     // Stunning Strike rider lives inside resolvePcAttack itself, not a CombatSession-only rider.
     expect(p.members[0].getResource('Focus Points')!.current).toBeLessThan(3);
   });

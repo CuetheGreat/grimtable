@@ -1074,7 +1074,7 @@ function MonsterRoster({
   );
 }
 
-type BandCombatant = {
+type CombatToken = {
   id: string;
   side: 'party' | 'monsters';
   x: number;
@@ -1184,7 +1184,7 @@ function Token({
   onSelect,
   intent,
 }: {
-  c: BandCombatant;
+  c: CombatToken;
   active: boolean;
   fx: Fx[];
   previewed: boolean;

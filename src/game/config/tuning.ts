@@ -22,10 +22,11 @@ export const TUNING = {
    * *band-model* sim at ~67%. The grid migration (real AoE templates, footprint math, an
    * in-band start formation) left naive alpha-strikes far stronger than the band model assumed
    * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
-   * scale is now the lever. 1.25 held it at ~67%; the reach-weapon / emanating-cone-cube pass
-   * made combat a touch deadlier, so 1.2 keeps the 24-seed naive win rate ~71% (TPKs f8–f15).
+   * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
+   * emanating cone/cube geometry, and downed PCs that actually roll death saves on every turn
+   * each cost the naive party a few points. 1.15 holds the 24-seed win rate at ~75% (TPKs f9–f15).
    */
-  MONSTER_DAMAGE_SCALE: 1.2,
+  MONSTER_DAMAGE_SCALE: 1.15,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
