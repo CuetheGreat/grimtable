@@ -8,3 +8,9 @@ node-debug.log*
 !.vscode/extensions.json
 .idea
 .playwright-mcp/
+
+# Dev screenshots / scratch images dropped at the repo root (real assets live in public/ and src/)
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
