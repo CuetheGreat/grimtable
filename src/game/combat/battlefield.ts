@@ -100,14 +100,32 @@ export function makeBattlefield(kind: BattlefieldKind, seed: string): Battlefiel
     if (c.x >= 0 && c.y >= 0 && c.x < bf.width && c.y < bf.height) arr[idx(bf, c)] = true;
   };
 
+  const placed = new Set<string>();
+  const midX = () => rng.nextInt(5, bf.width - 6);
+  const midY = () => rng.nextInt(1, bf.height - 2);
+
   // A scatter of low cover across the mid-field (never in the deployment columns).
   const coverCount = kind === 'boss' ? 5 : rng.nextInt(2, 4);
-  const placed = new Set<string>();
   for (let i = 0; i < coverCount; i++) {
-    const c = { x: rng.nextInt(5, bf.width - 6), y: rng.nextInt(1, bf.height - 2) };
+    const c = { x: midX(), y: midY() };
     if (placed.has(ckey(c))) continue;
     placed.add(ckey(c));
     set(bf.halfCover, c);
+  }
+
+  // One or two small patches of difficult terrain — rough ground the party routes around or
+  // eats the movement cost through. Never a full-width band (that would wall the board off).
+  const patches = kind === 'boss' ? 2 : rng.nextInt(1, 2);
+  const tidx = (c: Coord) => c.y * bf.width + c.x;
+  for (let p = 0; p < patches; p++) {
+    const anchor = { x: midX(), y: midY() };
+    for (let k = 0; k < 3; k++) {
+      const c = { x: anchor.x + (k % 2), y: anchor.y + (k < 2 ? 0 : 1) };
+      if (c.x < 5 || c.x >= bf.width - 2 || c.y < 1 || c.y >= bf.height - 1) continue;
+      if (placed.has(ckey(c))) continue;
+      placed.add(ckey(c));
+      bf.terrain[tidx(c)] = 'difficult';
+    }
   }
 
   // Boss rooms: two solid pillars to break sightlines and give the boss a chokepoint to hold.

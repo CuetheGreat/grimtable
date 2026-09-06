@@ -9,6 +9,7 @@ import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { GridEncounter } from '../../src/game/combat/GridEncounter';
+import { blankBattlefield } from '../../src/game/combat/battlefield';
 import { CombatSession } from '../../src/game/combat/CombatSession';
 import type { Coord } from '../../src/game/combat/grid';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
@@ -1168,5 +1169,29 @@ describe('CombatSession — movement wiring', () => {
       threatCellsOf: () => 2, // Bram wields a Glaive
     });
     expect(mv.provokedBy).toContain('Bram');
+  });
+
+  test('runToEnd terminates on a difficult-terrain board (no stuck-advance loop)', async () => {
+    initializeRNG('diff-terrain');
+    wireDiceToSeededRng();
+    const p = await party('diff-terrain');
+    const mons = await goblins(3);
+    // A thick belt of difficult terrain between the party and the monsters — the auto-player
+    // has to slog through it, and a clipped no-progress `moveTo` used to loop forever here.
+    const bf = blankBattlefield(20, 14);
+    for (let y = 0; y < 14; y++) for (let x = 8; x <= 12; x++) bf.terrain[y * 20 + x] = 'difficult';
+    const enc = new GridEncounter({
+      party: p,
+      monsters: mons,
+      battlefield: bf,
+      partyStart: { Bram: { x: 2, y: 6 }, Wren: { x: 1, y: 7 }, Piety: { x: 1, y: 8 }, Sable: { x: 2, y: 9 } },
+      monsterStart: { 'Goblin 1': { x: 17, y: 6 }, 'Goblin 2': { x: 17, y: 7 }, 'Goblin 3': { x: 18, y: 8 } },
+    });
+    const session = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const t0 = Date.now();
+    session.runToEnd();
+    expect(session.isOver()).toBe(true);
+    expect(session.turnState().round).toBeLessThan(60);
+    expect(Date.now() - t0).toBeLessThan(3000);
   });
 });
