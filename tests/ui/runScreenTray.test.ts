@@ -117,3 +117,33 @@ describe('groupByAction — class-feature actions that only fired via Auto-resol
     expect(groupByAction([])).toEqual([]);
   });
 });
+
+describe('groupByAction — AoE zone preview', () => {
+  test('a templated cast carries the union of its placements as a zone; a single-target cast has none', () => {
+    const blast: CombatChoice = {
+      kind: 'cast', spellSlug: 'fireball', slotLevel: 3, targetIds: ['G1', 'G2'],
+      castKind: 'attack', origin: { x: 5, y: 5 },
+      zone: [{ x: 4, y: 5 }, { x: 5, y: 5 }, { x: 6, y: 5 }],
+      label: 'Fireball → 2',
+    };
+    const bolt: CombatChoice = {
+      kind: 'cast', spellSlug: 'guiding-bolt', slotLevel: 1, targetIds: ['G1'],
+      castKind: 'attack', label: 'Guiding Bolt → G1',
+    };
+    const spells = groupByAction([blast, bolt]).find((g) => g.title === 'Spells')!;
+    const fb = spells.actions.find((a) => a.key === 'fireball')!;
+    const gb = spells.actions.find((a) => a.key === 'guiding-bolt')!;
+    expect(fb.zone).toEqual([{ x: 4, y: 5 }, { x: 5, y: 5 }, { x: 6, y: 5 }]);
+    expect(gb.zone).toBeUndefined();
+  });
+
+  test('Breath Weapon carries its cone as a zone', () => {
+    const breath: CombatChoice = {
+      kind: 'breathWeapon', aim: { x: 8, y: 8 }, label: 'Breath Weapon',
+      zone: [{ x: 5, y: 5 }, { x: 6, y: 6 }],
+    };
+    const attack = groupByAction([breath]).find((g) => g.title === 'Attack')!;
+    const action = attack.actions.find((a) => a.subChoices[0]?.kind === 'breathWeapon')!;
+    expect(action.zone).toEqual([{ x: 5, y: 5 }, { x: 6, y: 6 }]);
+  });
+});

@@ -656,6 +656,7 @@ function CombatView() {
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
   const [moving, setMoving] = useState(false);
+  const [zoneHint, setZoneHint] = useState<Array<{ x: number; y: number }>>(EMPTY_ZONE);
 
   const actorId = combat?.turn?.actorId;
   // Drop any half-picked action the moment the turn advances (render-phase guard, not an effect).
@@ -664,6 +665,7 @@ function CombatView() {
     setSeenActor(actorId);
     setPending(null);
     setMoving(false);
+    setZoneHint(EMPTY_ZONE);
   }
 
   useEffect(() => {
@@ -692,6 +694,9 @@ function CombatView() {
   const reachSet = new Set(
     moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
   );
+  // Area-of-effect preview: the pending spell's zone, else whatever tray action is hovered.
+  const zoneCells = pending?.zone ?? zoneHint;
+  const zoneSet = new Set(zoneCells.map((p) => p.y * bf.width + p.x));
   const tokenAt = new Map(combat.tokens.map((c) => [c.y * bf.width + c.x, c]));
 
   const pickAction = (a: TrayAction) => {
@@ -743,14 +748,17 @@ function CombatView() {
           const y = Math.floor(i / bf.width);
           const tok = tokenAt.get(i);
           const isReach = reachSet.has(i);
+          const inZone = zoneSet.has(i) && !wallSet.has(i);
           const isTarget = !!tok && !!pending && pending.targetIds.includes(tok.id);
           const bg = wallSet.has(i)
             ? 'var(--pitch)'
-            : diffSet.has(i)
-              ? 'color-mix(in srgb, var(--oxblood) 22%, var(--slab))'
-              : coverSet.has(i)
-                ? 'color-mix(in srgb, var(--brass) 20%, var(--slab))'
-                : 'var(--slab)';
+            : inZone
+              ? 'color-mix(in srgb, var(--violet) 55%, var(--slab))'
+              : diffSet.has(i)
+                ? 'color-mix(in srgb, var(--oxblood) 22%, var(--slab))'
+                : coverSet.has(i)
+                  ? 'color-mix(in srgb, var(--brass) 20%, var(--slab))'
+                  : 'var(--slab)';
           return (
             <div
               key={i}
@@ -761,8 +769,11 @@ function CombatView() {
                 background: bg,
                 outline: isReach
                   ? '1px solid var(--brass-lit)'
-                  : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
+                  : inZone
+                    ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
+                    : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
                 outlineOffset: -1,
+                boxShadow: inZone ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)' : undefined,
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
                 alignItems: 'center',
@@ -823,10 +834,22 @@ function CombatView() {
                   const chip = (
                     <button
                       style={S.chip}
-                      onMouseEnter={() => a.targetIds.length && setPreviewed(a.targetIds)}
-                      onMouseLeave={() => setPreviewed(EMPTY_PREVIEW)}
-                      onFocus={() => a.targetIds.length && setPreviewed(a.targetIds)}
-                      onBlur={() => setPreviewed(EMPTY_PREVIEW)}
+                      onMouseEnter={() => {
+                        if (a.targetIds.length) setPreviewed(a.targetIds);
+                        if (a.zone) setZoneHint(a.zone);
+                      }}
+                      onMouseLeave={() => {
+                        setPreviewed(EMPTY_PREVIEW);
+                        setZoneHint(EMPTY_ZONE);
+                      }}
+                      onFocus={() => {
+                        if (a.targetIds.length) setPreviewed(a.targetIds);
+                        if (a.zone) setZoneHint(a.zone);
+                      }}
+                      onBlur={() => {
+                        setPreviewed(EMPTY_PREVIEW);
+                        setZoneHint(EMPTY_ZONE);
+                      }}
                       onClick={() => pickAction(a)}
                     >
                       {a.label}
@@ -873,6 +896,25 @@ interface TrayAction {
   subChoices: CombatChoice[];
   targetIds: string[];
   noTarget: boolean;
+  /** Union of every area this action could cover (templated spells / Breath Weapon), for a grid preview. */
+  zone?: Array<{ x: number; y: number }>;
+}
+
+/** Pull the AoE squares off a set of choices (templated `cast` / `breathWeapon`), de-duplicated. */
+function zoneOf(choices: CombatChoice[]): Array<{ x: number; y: number }> | undefined {
+  const seen = new Set<string>();
+  const out: Array<{ x: number; y: number }> = [];
+  for (const c of choices) {
+    const cells = (c.kind === 'cast' || c.kind === 'breathWeapon') && c.zone ? c.zone : [];
+    for (const p of cells) {
+      const k = `${p.x},${p.y}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(p);
+      }
+    }
+  }
+  return out.length ? out : undefined;
 }
 
 const uniq = (xs: string[]) => [...new Set(xs)];
@@ -899,6 +941,7 @@ export function groupByAction(
       subChoices: [c],
       targetIds: [],
       noTarget: true,
+      zone: zoneOf([c]),
     }));
 
   // One tray action per weapon, so a bow-carrier can pick "Shoot" instead of the melee swing.
@@ -938,6 +981,7 @@ export function groupByAction(
       subChoices: subs,
       targetIds: uniq(subs.flatMap(targetsOf)),
       noTarget: false,
+      zone: zoneOf(subs),
     }));
   };
 
@@ -986,6 +1030,7 @@ export function groupByAction(
 }
 
 const EMPTY_PREVIEW: string[] = [];
+const EMPTY_ZONE: Array<{ x: number; y: number }> = [];
 
 /** Which token ids a choice would affect, so a hover can preview it before it's played. */
 function targetsOf(choice: CombatChoice): string[] {

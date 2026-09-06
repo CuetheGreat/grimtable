@@ -1118,4 +1118,30 @@ describe('CombatSession — movement wiring', () => {
     // now provokes an opportunity attack again.
     expect(move && 'provokedFrom' in move && move.provokedFrom).toContain('Goblin 1');
   });
+
+  test('a Reach weapon strikes and threatens at 10 ft', async () => {
+    const { session, enc, p } = await fighterVsGoblin('reach', { x: 6, y: 7 }, { x: 8, y: 7 });
+    const bram = p.member('Bram')!;
+    bram.inventory = bram.inventory.filter(
+      (i) => !/glaive|halberd|longsword|greatsword|flail|spear|greataxe/i.test(i.name),
+    );
+    bram.addItem({ name: 'Glaive' });
+
+    let g = 0;
+    while (session.turnState().actorId !== 'Bram' && !session.isOver() && g++ < 20) session.endTurn();
+    if (session.turnState().actorId !== 'Bram') return;
+
+    // Goblin is 10 ft away (one empty square between) — a 5-ft weapon couldn't reach it.
+    expect(enc.feetBetween('Bram', 'Goblin 1')).toBe(10);
+    const glaiveSwing = session
+      .choices()
+      .find((c) => c.kind === 'attack' && 'targetId' in c && c.targetId === 'Goblin 1' && c.weaponName === 'Glaive');
+    expect(glaiveSwing).toBeTruthy();
+
+    // The goblin stepping from 10 ft out to 15 ft out leaves the Glaive's threatened ring → OA.
+    const mv = enc.move('Goblin 1', [enc.posOf('Goblin 1'), { x: 9, y: 7 }, { x: 10, y: 7 }], {
+      threatCellsOf: () => 2, // Bram wields a Glaive
+    });
+    expect(mv.provokedBy).toContain('Bram');
+  });
 });

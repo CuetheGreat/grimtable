@@ -11,6 +11,7 @@ import { findSpell2024 } from '../../src/data/srdSource';
 import type { Srd2024Spell } from '../../src/data/srdTypes';
 import { parseSpell, deriveTemplate } from '../../src/data/spellParser';
 import { resolveSpell } from '../../src/game/combat/resolveSpell';
+import { templateSquares, snapDir8, type Template } from '../../src/game/combat/grid';
 import { CombatLog } from '../../src/game/combat/events';
 
 beforeAll(installSrdShims);
@@ -118,5 +119,76 @@ describe('resolveSpell — templated area', () => {
     );
     expect(res.cast).toBe(false);
     expect(wren.spellSlots).toEqual(slotsBefore);
+  });
+});
+
+describe('templateSquares — 8-way snapping', () => {
+  const B = { width: 40, height: 40 };
+  const O = { x: 20, y: 20 };
+
+  test('snapDir8 maps an offset to the nearest grid axis', () => {
+    expect(snapDir8(10, 0)).toEqual({ x: 1, y: 0 });
+    expect(snapDir8(10, 9)).toEqual({ x: 1, y: 1 }); // ~45°
+    expect(snapDir8(2, 9)).toEqual({ x: 0, y: 1 }); // steep → due south
+    expect(snapDir8(-9, -2)).toEqual({ x: -1, y: 0 }); // shallow west
+    expect(snapDir8(0, 0)).toEqual({ x: 0, y: 0 });
+  });
+
+  test('a cone is the same zone for any aim inside one octant', () => {
+    const cone: Template = { shape: 'cone', lengthFt: 60 };
+    const key = (aim: { x: number; y: number }) =>
+      templateSquares(cone, O, aim, B)
+        .map((c) => `${c.x},${c.y}`)
+        .sort()
+        .join('|');
+    // three different "roughly east" aims collapse to one shape
+    expect(key({ x: 40, y: 20 })).toEqual(key({ x: 40, y: 22 }));
+    expect(key({ x: 40, y: 20 })).toEqual(key({ x: 40, y: 18 }));
+    // a clearly different octant differs
+    expect(key({ x: 40, y: 20 })).not.toEqual(key({ x: 40, y: 40 }));
+  });
+
+  test('a 100-ft line reaches ~100 ft on every one of the 8 axes', () => {
+    const line: Template = { shape: 'line', lengthFt: 100, widthFt: 5 };
+    for (const aim of [
+      { x: 39, y: 20 }, { x: 39, y: 39 }, { x: 20, y: 39 }, { x: 1, y: 39 },
+      { x: 1, y: 20 }, { x: 1, y: 1 }, { x: 20, y: 1 }, { x: 39, y: 1 },
+    ]) {
+      const cells = templateSquares(line, O, aim, B);
+      const reachFt =
+        Math.max(...cells.map((c) => Math.max(Math.abs(c.x - O.x), Math.abs(c.y - O.y)))) * 5;
+      expect(reachFt, JSON.stringify(aim)).toBeGreaterThanOrEqual(95);
+    }
+  });
+});
+
+describe('resolveSpell — Thunderwave emanates from the caster toward the aim', () => {
+  test('hits a creature in front, spares one behind', async () => {
+    const at = (x: number, y: number) => ({ x, y });
+    const { enc } = await scenario({
+      seed: 'tw',
+      level: 7,
+      monsters: [
+        { slug: 'goblin', label: 'front', at: at(6, 6) }, // 10 ft east of the caster
+        { slug: 'goblin', label: 'behind', at: at(3, 6) }, // west, behind
+      ],
+      partyAt: { Wren: at(4, 6), Bram: at(1, 1), Piety: at(2, 1), Sable: at(3, 1) },
+    });
+    const wren = enc.slot('Wren')!.ref as { spellSlots: number[] };
+    wren.spellSlots = [0, 4, 0, 0, 0, 0, 0, 0, 0, 0];
+    const tw = parseSpell(await findSpell2024<Srd2024Spell>('thunderwave'));
+    const before = Object.fromEntries(enc.monsters.map((m) => [m.name, m.hp]));
+    const res = resolveSpell(
+      enc,
+      'Wren',
+      tw,
+      { slotLevel: 1, targetIds: ['front', 'behind'], origin: at(8, 6) }, // aim east
+      new CombatLog(),
+    );
+    expect(res.cast).toBe(true);
+    const front = enc.monsters.find((m) => m.name === 'front')!;
+    const behind = enc.monsters.find((m) => m.name === 'behind')!;
+    expect(before['front'] - front.hp).toBeGreaterThan(0);
+    expect(behind.hp).toBe(before['behind']);
   });
 });

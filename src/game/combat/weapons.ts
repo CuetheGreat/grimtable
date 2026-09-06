@@ -29,16 +29,19 @@ export interface WeaponStats {
    *  Great Weapon Fighting alongside a versatile weapon's two-handed die (see wieldedTwoHanded
    *  on ResolvedWeapon). */
   twoHanded?: boolean;
+  /** 5e Reach property — the weapon strikes (and threatens opportunity attacks) at 10 ft. */
+  reach?: boolean;
 }
 
 /**
  * The `[normal, long]` reach in feet for a *normal attack* with `stats`. A true ranged weapon
- * (bow / crossbow / sling) uses its range; every melee weapon strikes at 5 ft — a thrown melee
- * weapon's `range` describes a throw action, which isn't modelled as its default attack, so it
- * must not let a dagger or spear hit across range bands.
+ * (bow / crossbow / sling) uses its range; a Reach melee weapon strikes at 10 ft; every other
+ * melee weapon at 5 ft — a thrown melee weapon's `range` describes a throw action, which isn't
+ * modelled as its default attack, so it must not let a dagger or spear hit across range bands.
  */
 export function weaponRange(stats: WeaponStats): [number, number] {
-  return stats.ranged ? (stats.range ?? [5, 5]) : [5, 5];
+  if (stats.ranged) return stats.range ?? [5, 5];
+  return stats.reach ? [10, 10] : [5, 5];
 }
 
 const W = (
@@ -68,10 +71,10 @@ export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
   // Martial melee
   W('Battleaxe', '1d8', 'slashing', { versatile: '1d10', martial: true }),
   W('Flail', '1d8', 'bludgeoning', { martial: true }),
-  W('Glaive', '1d10', 'slashing', { martial: true, twoHanded: true }),
+  W('Glaive', '1d10', 'slashing', { martial: true, twoHanded: true, reach: true }),
   W('Greataxe', '1d12', 'slashing', { martial: true, twoHanded: true }),
   W('Greatsword', '2d6', 'slashing', { martial: true, twoHanded: true }),
-  W('Halberd', '1d10', 'slashing', { martial: true, twoHanded: true }),
+  W('Halberd', '1d10', 'slashing', { martial: true, twoHanded: true, reach: true }),
   W('Longsword', '1d8', 'slashing', { versatile: '1d10', martial: true }),
   W('Maul', '2d6', 'bludgeoning', { martial: true, twoHanded: true }),
   W('Morningstar', '1d8', 'piercing', { martial: true }),
@@ -81,7 +84,7 @@ export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
   W('Trident', '1d6', 'piercing', { versatile: '1d8', martial: true }),
   W('War Pick', '1d8', 'piercing', { martial: true }),
   W('Warhammer', '1d8', 'bludgeoning', { versatile: '1d10', martial: true }),
-  W('Whip', '1d4', 'slashing', { finesse: true, martial: true }),
+  W('Whip', '1d4', 'slashing', { finesse: true, martial: true, reach: true }),
   // Martial ranged
   W('Hand Crossbow', '1d6', 'piercing', { ranged: true, martial: true, range: [30, 120] }),
   W('Heavy Crossbow', '1d10', 'piercing', { ranged: true, martial: true, range: [100, 400] }),

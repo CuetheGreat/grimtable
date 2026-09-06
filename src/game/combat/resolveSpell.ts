@@ -110,7 +110,12 @@ export function resolveSpell(
   if (effect.template) {
     const casterPos = enc.posOf(casterId);
     const picked = opts.origin ?? casterPos;
-    const directional = effect.template.shape === 'cone' || effect.template.shape === 'line';
+    // Cones, lines, and a Thunderwave-style cube (range 0) emanate from the caster and take
+    // `picked` as an aim direction; a placed sphere / cube (Faerie Fire, Fireball) centres on it.
+    const directional =
+      effect.template.shape === 'cone' ||
+      effect.template.shape === 'line' ||
+      (effect.template.shape === 'cube' && effect.range === 0);
     if (!directional && effect.range > 5 && !within(casterPos, picked, effect.range)) {
       return { cast: false, reason: 'blast centre out of range' };
     }

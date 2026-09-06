@@ -48,6 +48,13 @@ describe('weaponRange — a normal attack, not a throw', () => {
     expect(weaponRange(WEAPON_STATS['longsword'])).toEqual([5, 5]);
     expect(weaponRange(WEAPON_STATS['greatsword'])).toEqual([5, 5]);
   });
+
+  test('a Reach weapon strikes at 10 ft', () => {
+    for (const name of ['glaive', 'halberd', 'whip']) {
+      expect(WEAPON_STATS[name].reach, name).toBe(true);
+      expect(weaponRange(WEAPON_STATS[name]), name).toEqual([10, 10]);
+    }
+  });
 });
 
 describe('resolvePrimaryWeapon — unarmed strikes', () => {

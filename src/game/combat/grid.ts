@@ -180,10 +180,29 @@ export type Template =
   | { shape: 'cone'; lengthFt: number }
   | { shape: 'line'; lengthFt: number; widthFt?: number };
 
+/** Snap an arbitrary offset to the nearest of the 8 grid directions. `{0,0}` when there is none. */
+export function snapDir8(dx: number, dy: number): { x: number; y: number } {
+  if (dx === 0 && dy === 0) return { x: 0, y: 0 };
+  const ang = Math.atan2(dy, dx); // screen space: +y is down
+  const oct = Math.round(ang / (Math.PI / 4)) & 7;
+  return [
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
+    { x: -1, y: 1 },
+    { x: -1, y: 0 },
+    { x: -1, y: -1 },
+    { x: 0, y: -1 },
+    { x: 1, y: -1 },
+  ][oct];
+}
+
 /**
  * The squares an AoE template covers. `origin` is the point of origin; `aim` gives the direction
- * for cones and lines (ignored for spheres and cubes). Results are clamped to `bounds` and
- * de-duplicated. `origin` itself is not included for cones/lines (the caster's square).
+ * for cones, lines and emanating cubes (ignored for spheres and target-placed cubes, where
+ * `aim === origin`). Cone / line / cube directions are snapped to the 8 grid axes so the covered
+ * zone is the same shape regardless of the exact aim point. Results are clamped to `bounds` and
+ * de-duplicated; `origin` itself is not included for cones / lines / emanating cubes.
  */
 export function templateSquares(
   t: Template,
@@ -196,6 +215,7 @@ export function templateSquares(
     const c = { x, y };
     if (inBounds(c, bounds)) out.push(c);
   };
+  const dir = snapDir8(aim.x - origin.x, aim.y - origin.y);
 
   if (t.shape === 'sphere' || t.shape === 'emanation' || t.shape === 'cylinder') {
     const r = Math.floor(t.radiusFt / 5);
@@ -206,30 +226,36 @@ export function templateSquares(
     }
   } else if (t.shape === 'cube') {
     const s = Math.max(1, Math.round(t.sizeFt / 5));
-    const half = Math.floor(s / 2);
-    for (let dy = 0; dy < s; dy++) {
-      for (let dx = 0; dx < s; dx++) push(origin.x - half + dx, origin.y - half + dy);
+    if (dir.x === 0 && dir.y === 0) {
+      // Placed cube (Faerie Fire, Hypnotic Pattern): centred on the target point.
+      const half = Math.floor(s / 2);
+      for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) push(origin.x - half + dx, origin.y - half + dy);
+    } else if (dir.x !== 0 && dir.y !== 0) {
+      // Emanating cube, diagonal: an s×s block in that quadrant, near corner touching the caster.
+      for (let i = 1; i <= s; i++) for (let j = 1; j <= s; j++) push(origin.x + dir.x * i, origin.y + dir.y * j);
+    } else {
+      // Emanating cube (Thunderwave), cardinal: s deep, s wide, centred on the perpendicular axis.
+      const half = Math.floor(s / 2);
+      for (let dep = 1; dep <= s; dep++) {
+        for (let w = -half; w <= s - 1 - half; w++) {
+          push(origin.x + dir.x * dep + (dir.x === 0 ? w : 0), origin.y + dir.y * dep + (dir.y === 0 ? w : 0));
+        }
+      }
     }
   } else if (t.shape === 'cone' || t.shape === 'line') {
-    // cone / line — project each candidate square's offset onto the aim axis.
-    const dirX = aim.x - origin.x;
-    const dirY = aim.y - origin.y;
-    const dlen = Math.hypot(dirX, dirY) || 1;
-    const ux = dirX / dlen;
-    const uy = dirY / dlen;
-    const lengthFt = t.lengthFt;
-    const reach = Math.ceil(lengthFt / 5) + 1;
-    const halfWidthFt = t.shape === 'line' ? (t.widthFt ?? 5) / 2 : 0;
-    for (let dy = -reach; dy <= reach; dy++) {
-      for (let dx = -reach; dx <= reach; dx++) {
-        if (dx === 0 && dy === 0) continue;
-        const alongFt = (dx * ux + dy * uy) * 5;
-        if (alongFt <= 0 || alongFt > lengthFt) continue;
-        const perpFt = Math.abs(dx * -uy + dy * ux) * 5;
-        // Cone: 5e width equals distance from the origin, so half-width is alongFt/2.
-        // Line: a fixed half-width. A small epsilon keeps cells centred exactly on the edge in.
-        const limitFt = t.shape === 'cone' ? alongFt * 0.5 : halfWidthFt + 0.01;
-        if (perpFt <= limitFt) push(origin.x + dx, origin.y + dy);
+    // Walk outward from the origin one square at a time along the snapped axis — diagonals count
+    // as 5 ft, exactly like `chebyshevFeet` / movement, so a 100-ft line spans 20 squares on
+    // every axis, not ~14 on the diagonals. `perp` is the sideways unit for this axis.
+    if (dir.x !== 0 || dir.y !== 0) {
+      const perp = { x: -dir.y, y: dir.x };
+      const steps = Math.max(1, Math.round(t.lengthFt / 5));
+      const lineHalf = t.shape === 'line' ? Math.floor((t.widthFt ?? 5) / 5 / 2) : 0;
+      for (let i = 1; i <= steps; i++) {
+        // Cone: 5e width at distance i·5 ft equals that distance, so the half-width is i·5/2 ft.
+        const half = t.shape === 'cone' ? Math.floor(i / 2) : lineHalf;
+        const cx = origin.x + dir.x * i;
+        const cy = origin.y + dir.y * i;
+        for (let w = -half; w <= half; w++) push(cx + perp.x * w, cy + perp.y * w);
       }
     }
   }

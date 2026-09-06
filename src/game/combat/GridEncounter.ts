@@ -522,13 +522,14 @@ export class GridEncounter {
 
   /**
    * Walk `id` along `path` (first entry is its current square, last is the destination). Returns
-   * the from/to squares and which enemies got an opportunity attack — an enemy that was adjacent to
-   * the start square and is not adjacent to the destination, unless the mover Disengaged.
+   * the from/to squares and which enemies got an opportunity attack — an enemy the mover started
+   * inside the reach of and ended outside, unless the mover Disengaged. `threatCellsOf` gives an
+   * enemy's reach in squares (1 = 5 ft; a Reach weapon passes 2), defaulting to 1.
    */
   move(
     id: string,
     path: Coord[],
-    opts?: { disengaged?: boolean },
+    opts?: { disengaged?: boolean; threatCellsOf?: (enemyId: string) => number },
   ): { from: Coord; to: Coord; provokedBy: string[] } {
     const slot = this.mustSlot(id);
     const from = slot.pos;
@@ -546,16 +547,16 @@ export class GridEncounter {
       }
       return min;
     };
+    const threatOf = (e: GridSlot) => Math.max(1, opts?.threatCellsOf?.(e.id) ?? 1);
 
     const provokedBy = opts?.disengaged
       ? []
       : this.enemiesOf(id)
-          .filter(
-            (e) =>
-              !this.isIncapacitated(e) &&
-              gapToFootprint(e, from) <= 1 &&
-              gapToFootprint(e, to) > 1,
-          )
+          .filter((e) => {
+            if (this.isIncapacitated(e)) return false;
+            const t = threatOf(e);
+            return gapToFootprint(e, from) <= t && gapToFootprint(e, to) > t;
+          })
           .map((e) => e.id);
 
     slot.pos = to;

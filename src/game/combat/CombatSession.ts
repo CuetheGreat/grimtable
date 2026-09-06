@@ -57,6 +57,8 @@ export type CombatChoice =
       /** For a templated (area) spell: the picked square — blast centre for a sphere/cube, aim
        *  point for a cone/line. Absent for single/multi-target casts. */
       origin?: Coord;
+      /** Every square the area template covers, for a grid preview. Templated casts only. */
+      zone?: Coord[];
     }
   /** Offered once when the actor still has movement; the UI turns `reachable` into clickable
    *  squares and dispatches the chosen square back as a `moveTo`. */
@@ -68,7 +70,7 @@ export type CombatChoice =
   | { kind: 'disengage'; label: string }
   | { kind: 'rage'; label: string }
   | { kind: 'secondWind'; label: string }
-  | { kind: 'breathWeapon'; aim: Coord; label: string }
+  | { kind: 'breathWeapon'; aim: Coord; label: string; zone?: Coord[] }
   | { kind: 'healKit'; targetId: string; label: string }
   | { kind: 'bardicInspiration'; targetId: string; label: string }
   | { kind: 'divineSpark'; targetId: string; heal: boolean; label: string }
@@ -304,7 +306,11 @@ export class CombatSession {
         const aimAt = [...breathTargets].sort(
           (a, b) => chebyshev(this.enc.posOf(actorId), a.pos) - chebyshev(this.enc.posOf(actorId), b.pos),
         )[0];
-        out.push({ kind: 'breathWeapon', aim: aimAt.pos, label: 'Breath Weapon' });
+        const zone = templateSquares({ shape: 'cone', lengthFt: 15 }, this.enc.posOf(actorId), aimAt.pos, {
+          width: this.enc.battlefield.width,
+          height: this.enc.battlefield.height,
+        });
+        out.push({ kind: 'breathWeapon', aim: aimAt.pos, zone, label: 'Breath Weapon' });
       }
       // Healer feat: expend a Healer's Kit use to patch a hurt or downed ally in reach.
       const kit = pc.getResource("Healer's Kit");
@@ -508,7 +514,10 @@ export class CombatSession {
         // net enemies caught minus twice the allies, keep the positive placements, de-dup by the
         // set of creatures hit.
         const tmpl = eff.template;
-        const directional = tmpl.shape === 'cone' || tmpl.shape === 'line';
+        // Cone / line / range-0 cube (Thunderwave) emanate from the caster; sphere / placed cube
+        // centre on the picked square. `templateSquares` snaps the emanation to an 8-way axis.
+        const directional =
+          tmpl.shape === 'cone' || tmpl.shape === 'line' || (tmpl.shape === 'cube' && eff.range === 0);
         const casterPos = this.enc.posOf(actorId);
         const bounds = { width: this.enc.battlefield.width, height: this.enc.battlefield.height };
         const alliesById = new Set(allies.map((a) => a.id));
@@ -521,11 +530,8 @@ export class CombatSession {
           ? enemies
           : enemies.filter((e) => this.enc.canReach(actorId, e.id, eff.range));
         for (const spot of placements) {
-          const squares = new Set(
-            templateSquares(tmpl, directional ? casterPos : spot.pos, spot.pos, bounds).map(
-              (c) => `${c.x},${c.y}`,
-            ),
-          );
+          const zone = templateSquares(tmpl, directional ? casterPos : spot.pos, spot.pos, bounds);
+          const squares = new Set(zone.map((c) => `${c.x},${c.y}`));
           const caught = [...enemies, ...allies].filter((c) => inTemplate(c.id, squares));
           const nEnemies = caught.filter((c) => !alliesById.has(c.id)).length;
           const nAllies = caught.length - nEnemies;
@@ -540,6 +546,7 @@ export class CombatSession {
             slotLevel: slot,
             targetIds: ids,
             origin: spot.pos,
+            zone,
             label: `${eff.name} → ${nEnemies}${nAllies ? ` (+${nAllies} ally!)` : ''}`,
             castKind,
             preview,
@@ -632,7 +639,10 @@ export class CombatSession {
         }
         const path = requested.slice(0, cut);
         const disengaged = this.dodgers.has(`disengage:${actorId}`);
-        const mv = this.enc.move(actorId, path, { disengaged });
+        const mv = this.enc.move(actorId, path, {
+          disengaged,
+          threatCellsOf: (eid) => this.threatCellsOf(eid),
+        });
         this.turn.feetLeft = Math.max(
           0,
           this.turn.feetLeft - pathCostFt(path, cost),
@@ -951,7 +961,9 @@ export class CombatSession {
       )[0];
       const { path } = this.enc.stepToward(monId, nearest.pos);
       if (path.length > 1) {
-        const mv = this.enc.move(monId, path);
+        const mv = this.enc.move(monId, path, {
+          threatCellsOf: (eid) => this.threatCellsOf(eid),
+        });
         this.log.push({
           kind: 'move',
           actor: monId,
@@ -1030,6 +1042,21 @@ export class CombatSession {
       0,
     );
     return (ref.effectiveSpeed() ?? 30) + gear;
+  }
+
+  /** Opportunity-attack reach in squares: 2 for a Reach melee weapon / a 10-ft melee monster
+   *  profile, 1 otherwise. Fed to `GridEncounter.move` so a polearm threatens the 10-ft ring. */
+  private threatCellsOf(id: string): number {
+    const ref = this.enc.slot(id)?.ref;
+    if (ref instanceof Character) {
+      return resolveWeapons(ref).melee.stats.reach ? 2 : 1;
+    }
+    if (ref instanceof Monster) {
+      const melee = ref.attackProfiles().filter((p) => !p.ranged);
+      const reachFt = Math.max(0, ...melee.map((p) => p.rangeFeet[0]));
+      return reachFt >= 10 ? 2 : 1;
+    }
+    return 1;
   }
 
   /** Optional: for testing / "auto" fallback — the max damage-dealing dice for a spell at a level. */
