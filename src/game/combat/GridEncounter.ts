@@ -36,6 +36,7 @@ import {
   type Battlefield,
   type Zone,
 } from './battlefield';
+import type { HazardZone } from './hazards';
 
 export type Side = 'party' | 'monsters';
 
@@ -528,18 +529,28 @@ export class GridEncounter {
 
   /**
    * Walk `id` along `path` (first entry is its current square, last is the destination). Returns
-   * the from/to squares and which enemies got an opportunity attack — an enemy the mover started
-   * inside the reach of and ended outside, unless the mover Disengaged. `threatCellsOf` gives an
-   * enemy's reach in squares (1 = 5 ft; a Reach weapon passes 2), defaulting to 1.
+   * the from/to squares plus `entered` — one entry per square stepped into, in order, each tagged
+   * with the enemies whose reach the mover exits *at that step* (an opportunity attack), unless
+   * the mover Disengaged. The caller resolves hazards and opportunity attacks per entry so the
+   * two interleave square by square. `threatCellsOf` gives an enemy's reach in squares (1 = 5 ft;
+   * a Reach weapon passes 2), defaulting to 1.
    */
   move(
     id: string,
     path: Coord[],
-    opts?: { disengaged?: boolean; threatCellsOf?: (enemyId: string) => number },
-  ): { from: Coord; to: Coord; provokedBy: string[] } {
+    opts?: {
+      disengaged?: boolean;
+      threatCellsOf?: (enemyId: string) => number;
+      /**
+       * Called as the mover commits each square, in order, with that square's opportunity-attack
+       * provokers. Return `'stop'` to halt the walk here (a hazard downed the mover, combat
+       * ended); the mover's position is left on the last square entered.
+       */
+      onEnterSquare?: (sq: Coord, provokedBy: string[]) => 'stop' | void;
+    },
+  ): { from: Coord; to: Coord; entered: Array<{ sq: Coord; provokedBy: string[] }> } {
     const slot = this.mustSlot(id);
     const from = slot.pos;
-    const to = path.length > 0 ? path[path.length - 1] : from;
     const n = this.footprintOfSlot(slot);
 
     // Least Chebyshev between an enemy's cells and the mover's n×n footprint at a given anchor.
@@ -554,19 +565,35 @@ export class GridEncounter {
       return min;
     };
     const threatOf = (e: GridSlot) => Math.max(1, opts?.threatCellsOf?.(e.id) ?? 1);
+    const foes = this.enemiesOf(id).filter((e) => !this.isIncapacitated(e));
 
-    const provokedBy = opts?.disengaged
-      ? []
-      : this.enemiesOf(id)
-          .filter((e) => {
-            if (this.isIncapacitated(e)) return false;
-            const t = threatOf(e);
-            return gapToFootprint(e, from) <= t && gapToFootprint(e, to) > t;
-          })
-          .map((e) => e.id);
+    const entered: Array<{ sq: Coord; provokedBy: string[] }> = [];
+    let landed = from;
+    for (let i = 1; i < path.length; i++) {
+      const prev = path[i - 1];
+      const cur = path[i];
+      const provokedBy = opts?.disengaged
+        ? []
+        : foes
+            .filter((e) => {
+              const t = threatOf(e);
+              return gapToFootprint(e, prev) <= t && gapToFootprint(e, cur) > t;
+            })
+            .map((e) => e.id);
+      slot.pos = cur;
+      landed = cur;
+      entered.push({ sq: cur, provokedBy });
+      if (opts?.onEnterSquare?.(cur, provokedBy) === 'stop') break;
+    }
 
-    slot.pos = to;
-    return { from, to, provokedBy };
+    return { from, to: landed, entered };
+  }
+
+  /** The hazard region covering `c`, or null. Read by the turn loop for on-enter / turn-start effects. */
+  hazardAt(c: Coord): HazardZone | null {
+    for (const z of this.battlefield.hazards ?? [])
+      if (z.squares.some((s) => s.x === c.x && s.y === c.y)) return z;
+    return null;
   }
 
   private monsterSpeed(mon: Monster): number {

@@ -1,5 +1,5 @@
-import { describe, test, expect } from 'vitest';
-import { HAZARDS, type HazardKind } from '../../src/game/combat/hazards';
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { HAZARDS, type HazardKind, type HazardZone } from '../../src/game/combat/hazards';
 import {
   ARCHETYPES,
   applyHazardOverlay,
@@ -7,6 +7,27 @@ import {
 } from '../../src/game/combat/battlefieldArchetypes';
 import { blankBattlefield, makeBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
 import { Seed } from '../../src/game/rng/seed';
+import { installSrdShims, removeSrdShims, scenario, advanceTo } from '../helpers/combatScenario';
+import { CombatLog, type CombatEvent } from '../../src/game/combat/events';
+import { resolveHazard } from '../../src/game/combat/resolveHazard';
+
+beforeAll(installSrdShims);
+afterAll(removeSrdShims);
+
+const withHazards = (zones: HazardZone[]): Battlefield => {
+  const bf = blankBattlefield();
+  bf.hazards = zones;
+  for (const z of zones)
+    if (HAZARDS[z.kind].countsAsDifficult)
+      for (const s of z.squares) bf.terrain[s.y * bf.width + s.x] = 'difficult';
+  return bf;
+};
+
+const hazardLines = (events: CombatEvent[], label: string, who?: string) =>
+  events.filter(
+    (e): e is Extract<CombatEvent, { kind: 'save' }> =>
+      e.kind === 'save' && e.effect.includes(label) && (!who || e.who === who),
+  );
 
 const feat = (over: Partial<EncounterFeatures> = {}): EncounterFeatures => ({
   roomKind: 'combat',
@@ -132,5 +153,126 @@ describe('makeBattlefield hazard toggle', () => {
     const a = makeBattlefield('elite', 'haz-det');
     const b = makeBattlefield('elite', 'haz-det');
     expect(JSON.stringify(a.hazards ?? null)).toBe(JSON.stringify(b.hazards ?? null));
+  });
+});
+
+describe('hazard resolution in the turn loop', () => {
+  const oneGoblinFarAway = [{ slug: 'goblin', at: { x: 19, y: 1 } }];
+
+  const straight = (y: number, x0: number, x1: number) =>
+    Array.from({ length: Math.abs(x1 - x0) + 1 }, (_, i) => ({ x: x0 + Math.sign(x1 - x0) * i, y }));
+
+  test('Covers AE4. a move through two ember vents burns once per square', async () => {
+    const bf = withHazards([
+      { squares: [{ x: 6, y: 7 }, { x: 7, y: 7 }], kind: 'emberVent', act: 2 },
+    ]);
+    const { session } = await scenario({
+      seed: 'ae4',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 4, y: 7 } },
+    });
+    advanceTo(session, 'Bram');
+    session.act({
+      kind: 'moveTo',
+      dest: { x: 9, y: 7 },
+      path: straight(7, 4, 9),
+      label: 'Move',
+    });
+    expect(hazardLines(session.log.events, 'Ember Vent', 'Bram')).toHaveLength(2);
+  });
+
+  test('a pass-through move that does not stop triggers the square once', async () => {
+    const bf = withHazards([{ squares: [{ x: 6, y: 7 }], kind: 'emberVent', act: 1 }]);
+    const { session } = await scenario({
+      seed: 'pass',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 4, y: 7 } },
+    });
+    advanceTo(session, 'Bram');
+    session.act({ kind: 'moveTo', dest: { x: 8, y: 7 }, path: straight(7, 4, 8), label: 'Move' });
+    expect(hazardLines(session.log.events, 'Ember Vent', 'Bram')).toHaveLength(1);
+  });
+
+  test('Covers AE5. staying in noxious gas re-rolls the save each turn start', async () => {
+    const bf = withHazards([{ squares: [{ x: 5, y: 7 }], kind: 'noxiousGas', act: 2 }]);
+    const { session } = await scenario({
+      seed: 'ae5',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 5, y: 7 } },
+    });
+    advanceTo(session, 'Bram'); // Bram's first turn-start save fires here
+    session.act({ kind: 'endTurn', label: 'End turn' });
+    advanceTo(session, 'Bram'); // second turn-start save on the gas square
+    expect(hazardLines(session.log.events, 'Noxious Gas', 'Bram').length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('Covers AE7. a spike-pit mover stays on the pit square whatever the save', async () => {
+    for (const seed of ['sp-a', 'sp-b', 'sp-c', 'sp-d']) {
+      const bf = withHazards([{ squares: [{ x: 7, y: 7 }], kind: 'spikePit', act: 2 }]);
+      const { session, enc } = await scenario({
+        seed,
+        battlefield: bf,
+        monsters: oneGoblinFarAway,
+        partyAt: { Bram: { x: 4, y: 7 } },
+      });
+      advanceTo(session, 'Bram');
+      session.act({ kind: 'moveTo', dest: { x: 7, y: 7 }, path: straight(7, 4, 7), label: 'Move' });
+      expect(hazardLines(session.log.events, 'Spike Pit', 'Bram').length).toBe(1);
+      expect(enc.posOf('Bram')).toEqual({ x: 7, y: 7 }); // no relocation
+    }
+  });
+
+  test('a gas-Poisoned combatant is cleared on leaving the gas', async () => {
+    const bf = withHazards([{ squares: [{ x: 5, y: 7 }], kind: 'noxiousGas', act: 3 }]);
+    const { session, enc } = await scenario({
+      seed: 'leave-gas',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 5, y: 7 } },
+    });
+    advanceTo(session, 'Bram');
+    const bram = enc.slot('Bram')!.ref;
+    if (!bram.conditions.some((c) => c.name === 'Poisoned')) {
+      bram.addCondition('Poisoned');
+      (session as unknown as { gasPoisoned: Set<string> }).gasPoisoned.add('Bram');
+    }
+    session.act({
+      kind: 'moveTo',
+      dest: { x: 10, y: 7 },
+      path: [
+        { x: 5, y: 7 },
+        { x: 6, y: 7 },
+        { x: 7, y: 7 },
+        { x: 8, y: 7 },
+        { x: 9, y: 7 },
+        { x: 10, y: 7 },
+      ],
+      label: 'Move',
+    });
+    expect(bram.conditions.some((c) => c.name === 'Poisoned')).toBe(false);
+    expect(
+      session.log.events.some(
+        (e) => e.kind === 'condition' && e.condition === 'Poisoned' && e.applied === false,
+      ),
+    ).toBe(true);
+  });
+
+  test('R13. a hazard hits a monster the same way it hits a PC', async () => {
+    const zone: HazardZone = { squares: [{ x: 12, y: 7 }], kind: 'briar', act: 2 };
+    const { enc } = await scenario({
+      seed: 'r13',
+      battlefield: withHazards([zone]),
+      monsters: [{ slug: 'goblin', at: { x: 12, y: 7 } }],
+      partyAt: { Bram: { x: 2, y: 7 } },
+    });
+    const goblin = enc.slot('Goblin 1')!.ref;
+    const log = new CombatLog();
+    const before = goblin.hp;
+    resolveHazard(enc, 'Goblin 1', zone, 'onEnter', log);
+    expect(goblin.hp).toBeLessThan(before);
+    expect(hazardLines(log.events, 'Briar', 'Goblin 1').length).toBe(1);
   });
 });

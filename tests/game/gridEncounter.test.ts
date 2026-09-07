@@ -148,7 +148,7 @@ describe('move / opportunity attacks', () => {
     ]);
     expect(mv.from).toEqual({ x: 10, y: 7 });
     expect(mv.to).toEqual({ x: 8, y: 7 });
-    expect(mv.provokedBy).toEqual(['Goblin 1']);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual(['Goblin 1']);
   });
 
   test('a Disengaged move provokes nobody', async () => {
@@ -158,7 +158,7 @@ describe('move / opportunity attacks', () => {
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
     const mv = enc.move('Bram', [{ x: 10, y: 7 }, { x: 8, y: 7 }], { disengaged: true });
-    expect(mv.provokedBy).toEqual([]);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual([]);
   });
 
   test('a move that stays adjacent to the enemy does not provoke', async () => {
@@ -168,7 +168,7 @@ describe('move / opportunity attacks', () => {
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
     const mv = enc.move('Bram', [{ x: 10, y: 7 }, { x: 11, y: 8 }]);
-    expect(mv.provokedBy).toEqual([]);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual([]);
   });
 });
 

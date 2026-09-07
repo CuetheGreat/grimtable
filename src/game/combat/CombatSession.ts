@@ -22,6 +22,7 @@ import {
   withMod,
 } from './resolveAttack';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
+import { resolveHazard } from './resolveHazard';
 import { resolveDeathSaveTurn } from './deathSaves';
 import {
   chebyshev,
@@ -174,6 +175,8 @@ export class CombatSession {
   private autoStabilizeLeft = 0;
   private autoStabilizeSpent = 0;
   private pcRangedOrSpell = false;
+  /** Combatants currently Poisoned by a noxious-gas hazard — cleared when they leave the gas. */
+  private gasPoisoned = new Set<string>();
 
   /** How many Shrine-of-the-Fallen charges this fight consumed. */
   autoStabilizeUsed(): number {
@@ -196,6 +199,7 @@ export class CombatSession {
     this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
     this.applyStartOfCombat(opts.startOfCombat);
     this.applyAuraStart();
+    this.resolveStartOfTurnHazard();
     // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
     this.advanceThroughNonPlayers();
   }
@@ -697,10 +701,7 @@ export class CombatSession {
         }
         const path = requested.slice(0, cut);
         const disengaged = this.dodgers.has(`disengage:${actorId}`);
-        const mv = this.enc.move(actorId, path, {
-          disengaged,
-          threatCellsOf: (eid) => this.threatCellsOf(eid),
-        });
+        const mv = this.walkMove(actorId, path, disengaged);
         this.turn.feetLeft = Math.max(0, this.turn.feetLeft - pathCostFt(path, cost));
         this.log.push({
           kind: 'move',
@@ -710,7 +711,6 @@ export class CombatSession {
           path,
           provokedFrom: mv.provokedBy,
         });
-        this.resolveOpportunity(actorId, mv.provokedBy);
         break;
       }
       case 'dodge':
@@ -946,6 +946,7 @@ export class CombatSession {
       this.onRoundStart(this.enc.round);
     }
     this.log.push({ kind: 'turn', actor: slot.id, pos: slot.pos });
+    this.resolveStartOfTurnHazard();
   }
 
   /** Per-round aura upkeep: strip the round-1 Vanguard buff once round 2 opens, then tick regen. */
@@ -1024,9 +1025,7 @@ export class CombatSession {
       )[0];
       const { path } = this.enc.stepToward(monId, nearest.pos);
       if (path.length > 1) {
-        const mv = this.enc.move(monId, path, {
-          threatCellsOf: (eid) => this.threatCellsOf(eid),
-        });
+        const mv = this.walkMove(monId, path, false);
         this.log.push({
           kind: 'move',
           actor: monId,
@@ -1035,8 +1034,6 @@ export class CombatSession {
           path,
           provokedFrom: mv.provokedBy,
         });
-        // Leaving a PC's reach provokes, same as PC movement does.
-        this.resolveOpportunity(monId, mv.provokedBy);
         if (this.isOver() || mon.isDown() || mon.isIncapacitated()) return;
       }
     }
@@ -1050,6 +1047,84 @@ export class CombatSession {
       const ranged = !this.enc.isAdjacent(monId, target.id);
       const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
       resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, this.dodgeMod(target.id));
+    }
+  }
+
+  /**
+   * Walk `moverId` along `path`, resolving each entered square's hazard and then its opportunity
+   * attacks before stepping to the next — R14's per-square interleave. Halts if a hazard downs
+   * the mover or ends combat. Returns the from/landed squares plus the union of all provokers for
+   * the `move` log event.
+   */
+  private walkMove(
+    moverId: string,
+    path: Coord[],
+    disengaged: boolean,
+  ): { from: Coord; to: Coord; provokedBy: string[] } {
+    const provokedBy: string[] = [];
+    const isDown = () => {
+      const s = this.enc.slot(moverId);
+      return !s || this.enc.isDown(s) || s.ref.isIncapacitated();
+    };
+    const mv = this.enc.move(moverId, path, {
+      disengaged,
+      threatCellsOf: (eid) => this.threatCellsOf(eid),
+      onEnterSquare: (sq, provokers) => {
+        const zone = this.enc.hazardAt(sq);
+        if (zone) {
+          resolveHazard(this.enc, moverId, zone, 'onEnter', this.log);
+          this.trackGasPoison(moverId);
+        }
+        if (this.isOver() || isDown()) return 'stop';
+        provokedBy.push(...provokers);
+        this.resolveOpportunity(moverId, provokers);
+        if (this.isOver() || isDown()) return 'stop';
+      },
+    });
+    this.sweepStickyHazardConditions();
+    return { from: mv.from, to: mv.to, provokedBy };
+  }
+
+  /** Start-of-turn hazard tick for the current actor, then the sticky-condition sweep. */
+  private resolveStartOfTurnHazard(): void {
+    const id = this.turn.actorId;
+    const slot = this.enc.slot(id);
+    if (slot && !this.enc.isDown(slot)) {
+      for (const c of this.enc.cellsOf(id)) {
+        const zone = this.enc.hazardAt(c);
+        if (zone) {
+          resolveHazard(this.enc, id, zone, 'onTurnStart', this.log);
+          this.trackGasPoison(id);
+          break;
+        }
+      }
+    }
+    this.sweepStickyHazardConditions();
+  }
+
+  /** After a gas resolution: remember the actor is gas-Poisoned so the sweep can clear it later. */
+  private trackGasPoison(id: string): void {
+    const ref = this.enc.slot(id)?.ref;
+    if (!ref) return;
+    const onGas = this.enc.cellsOf(id).some((c) => this.enc.hazardAt(c)?.kind === 'noxiousGas');
+    if (onGas && ref.conditions.some((cond) => cond.name === 'Poisoned')) this.gasPoisoned.add(id);
+  }
+
+  /** Clear a gas-sourced Poisoned from any combatant no longer standing in noxious gas ("until leaving"). */
+  private sweepStickyHazardConditions(): void {
+    if (this.gasPoisoned.size === 0) return;
+    for (const id of [...this.gasPoisoned]) {
+      const ref = this.enc.slot(id)?.ref;
+      if (!ref || !ref.conditions.some((c) => c.name === 'Poisoned')) {
+        this.gasPoisoned.delete(id);
+        continue;
+      }
+      const stillOnGas = this.enc.cellsOf(id).some((c) => this.enc.hazardAt(c)?.kind === 'noxiousGas');
+      if (!stillOnGas) {
+        ref.removeCondition('Poisoned');
+        this.gasPoisoned.delete(id);
+        this.log.push({ kind: 'condition', who: id, condition: 'Poisoned', applied: false, note: 'left the gas' });
+      }
     }
   }
 

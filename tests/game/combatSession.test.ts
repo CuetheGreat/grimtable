@@ -1168,7 +1168,7 @@ describe('CombatSession — movement wiring', () => {
     const mv = enc.move('Goblin 1', [enc.posOf('Goblin 1'), { x: 9, y: 7 }, { x: 10, y: 7 }], {
       threatCellsOf: () => 2, // Bram wields a Glaive
     });
-    expect(mv.provokedBy).toContain('Bram');
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toContain('Bram');
   });
 
   test('runToEnd terminates on a difficult-terrain board (no stuck-advance loop)', async () => {
