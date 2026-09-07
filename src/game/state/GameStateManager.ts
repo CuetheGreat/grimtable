@@ -795,6 +795,8 @@ export class GameStateManager {
       walls: number[];
       difficult: number[];
       halfCover: number[];
+      /** Environmental hazard squares, each flattened to `y * width + x` with its kind. */
+      hazards: Array<{ index: number; kind: string }>;
     };
     tokens: Array<{
       id: string;
@@ -889,6 +891,9 @@ export class GameStateManager {
         walls: indices((i) => bf.wall[i] === true),
         difficult: indices((i) => bf.terrain[i] === 'difficult'),
         halfCover: indices((i) => bf.halfCover[i] === true),
+        hazards: (bf.hazards ?? []).flatMap((z) =>
+          z.squares.map((s) => ({ index: s.y * bf.width + s.x, kind: z.kind })),
+        ),
       },
       tokens,
     };

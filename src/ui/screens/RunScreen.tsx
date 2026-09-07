@@ -28,7 +28,12 @@ import { Portrait } from '../art/Portrait';
 import { Crest } from '../art/Crest';
 import { Wipe } from '../art/Wipe';
 import { Tip } from '../art/Tip';
-import { TerrainGlyph, terrainLabel, type TerrainGlyphKind } from '../art/TerrainGlyph';
+import {
+  TerrainGlyph,
+  terrainLabel,
+  type HazardGlyphKind,
+  type TerrainGlyphKind,
+} from '../art/TerrainGlyph';
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import {
@@ -707,6 +712,7 @@ function CombatView() {
   const wallSet = new Set(bf.walls);
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
+  const hazardMap = new Map(bf.hazards.map((h) => [h.index, h.kind as HazardGlyphKind]));
   const reachSet = new Set(
     moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
   );
@@ -860,28 +866,43 @@ function CombatView() {
             !!tok && aimKind === 'token' && !!pending && pending.targetIds.includes(tok.id);
           // AoE free-aim: ring whoever the live template currently catches.
           const isCaught = !!tok && aimKind === 'aoe' && !!aoe?.caughtIds.includes(tok.id);
-          // Terrain classes are mutually exclusive on the board: wall > difficult > cover > open.
+          // Precedence: wall > hazard > difficult > cover > open. Briar is the exception — it
+          // keeps the `difficult` glyph (double-move-cost cue) and layers on a hazard tint.
+          const hazKind = hazardMap.get(i);
           const terrain: TerrainGlyphKind | null = isWall
             ? 'wall'
-            : diffSet.has(i)
-              ? 'difficult'
-              : coverSet.has(i)
-                ? 'cover'
-                : null;
+            : hazKind && hazKind !== 'briar'
+              ? hazKind
+              : diffSet.has(i)
+                ? 'difficult'
+                : coverSet.has(i)
+                  ? 'cover'
+                  : null;
+          const hazTint =
+            !isWall && hazKind
+              ? hazKind === 'emberVent'
+                ? 'color-mix(in srgb, var(--brass) 40%, var(--slab))'
+                : hazKind === 'noxiousGas'
+                  ? 'color-mix(in srgb, var(--verd) 42%, var(--slab))'
+                  : hazKind === 'spikePit'
+                    ? 'color-mix(in srgb, var(--ash) 34%, var(--slab))'
+                    : 'color-mix(in srgb, var(--brass) 22%, var(--verd) 12%)' // briar
+              : null;
           const bg = isWall
             ? 'color-mix(in srgb, var(--pitch) 88%, var(--line))'
             : inZone
               ? 'color-mix(in srgb, var(--violet) 55%, var(--slab))'
-              : terrain === 'difficult'
-                ? 'color-mix(in srgb, var(--verd) 30%, var(--slab))'
-                : terrain === 'cover'
-                  ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
-                  : 'var(--slab)';
+              : (hazTint ??
+                (terrain === 'difficult'
+                  ? 'color-mix(in srgb, var(--verd) 30%, var(--slab))'
+                  : terrain === 'cover'
+                    ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
+                    : 'var(--slab)'));
           return (
             <div
               key={i}
               onClick={isReach ? () => moveTo(x, y) : undefined}
-              title={terrain ? terrainLabel(terrain) : undefined}
+              title={hazKind ? terrainLabel(hazKind) : terrain ? terrainLabel(terrain) : undefined}
               style={{
                 width: CELL,
                 height: CELL,
@@ -914,10 +935,14 @@ function CombatView() {
                     color:
                       terrain === 'wall'
                         ? 'var(--ash)'
-                        : terrain === 'difficult'
+                        : terrain === 'noxiousGas'
                           ? 'var(--verd-lit)'
-                          : 'var(--brass-lit)',
-                    opacity: terrain === 'wall' ? 0.5 : 0.65,
+                          : terrain === 'spikePit'
+                            ? 'var(--ash)'
+                            : terrain === 'difficult'
+                              ? 'var(--verd-lit)'
+                              : 'var(--brass-lit)',
+                    opacity: terrain === 'wall' ? 0.5 : terrain === 'spikePit' ? 0.8 : 0.7,
                   }}
                 />
               )}

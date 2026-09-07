@@ -36,7 +36,7 @@ const CHOICES: PartyMemberChoice[] = [
   { name: 'Sable', species: 'Elf', class: 'Rogue', background: 'Criminal', skillProficiencies: ['Stealth', 'Acrobatics', 'Perception', 'Deception'], abilityScoreIncrease: { dex: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A' },
 ];
 
-async function combatFixture(seed: string) {
+async function combatFixture(seed: string, kind: 'combat' | 'elite' = 'combat') {
   initializeRNG(seed);
   wireDiceToSeededRng();
   const scores = CHOICES.map((c, i) =>
@@ -50,7 +50,7 @@ async function combatFixture(seed: string) {
   }
   const map = generateDungeon(seed, SLICE_DUNGEON);
   const targetId = map.rooms[map.entranceId].exits[0];
-  map.rooms[targetId].kind = 'combat' as never;
+  map.rooms[targetId].kind = kind as never;
   const gsm = new GameStateManager(party, map, seed);
   await gsm.execute({ type: 'move', roomId: targetId });
   return { gsm, party };
@@ -95,6 +95,31 @@ describe('GameStateManager.combatView()', () => {
 
     // Order strip lists every token exactly once.
     expect(view.order.map((o) => o.id).sort()).toEqual(view.tokens.map((t) => t.id).sort());
+
+    // Hazard layer: flat `index` + a kind string, in range and off the walls.
+    expect(Array.isArray(view.battlefield.hazards)).toBe(true);
+    const wallIdx = new Set(view.battlefield.walls);
+    for (const h of view.battlefield.hazards) {
+      expect(Number.isInteger(h.index)).toBe(true);
+      expect(h.index).toBeGreaterThanOrEqual(0);
+      expect(h.index).toBeLessThan(cells);
+      expect(wallIdx.has(h.index)).toBe(false);
+      expect(['emberVent', 'spikePit', 'briar', 'noxiousGas']).toContain(h.kind);
+    }
+  });
+
+  test('an elite board surfaces hazard squares in the DTO, mapped to y*width + x', async () => {
+    let view: NonNullable<ReturnType<GameStateManager['combatView']>> | null = null;
+    for (let s = 0; s < 20 && !(view && view.battlefield.hazards.length > 0); s++) {
+      const { gsm } = await combatFixture(`cv-haz-${s}`, 'elite');
+      view = gsm.combatView();
+    }
+    expect(view && view.battlefield.hazards.length).toBeGreaterThan(0);
+    const { width, height, hazards } = view!.battlefield;
+    for (const h of hazards) {
+      expect(h.index % width).toBeGreaterThanOrEqual(0);
+      expect(Math.floor(h.index / width)).toBeLessThan(height);
+    }
   });
 
   test('a moveTo dispatched through execute() relocates the acting PC on the next view', async () => {
