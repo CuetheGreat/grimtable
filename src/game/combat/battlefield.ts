@@ -11,15 +11,17 @@
 import { Seed } from '../rng/seed';
 import type { Coord } from './grid';
 import type { Monster } from './Monster';
-import type { HazardKind } from './hazards';
+import type { HazardKind, HazardZone } from './hazards';
 import {
   ARCHETYPES,
   RANGED_BELT_THRESHOLD,
+  applyHazardOverlay,
   applyRangedBelt,
   deriveFeatures,
   selectArchetype,
   stampConnected,
 } from './battlefieldArchetypes';
+import { TUNING } from '../config/tuning';
 
 export type TerrainKind = 'open' | 'difficult';
 
@@ -49,6 +51,12 @@ export interface Battlefield {
    * where placement falls back to the column bands.
    */
   startBands?: { party: Coord[]; monsters: Coord[] };
+  /**
+   * Environmental hazard regions laid by the overlay pass. Each carries the act it was cut for so
+   * the turn-loop resolver needs no party-level lookup. Absent when the overlay is disabled or
+   * placed nothing.
+   */
+  hazards?: HazardZone[];
 }
 
 export const BOARD_WIDTH = 20;
@@ -136,9 +144,16 @@ export function makeBattlefield(
   const features = deriveFeatures(opts.monsters ?? [], opts.partyLevel ?? 1, kind);
   const selected = selectArchetype(features, new Seed(`${base}:select`));
   const { bf, archetypeId } = stampConnected(selected, `${base}:stamp`, features);
-  const bands = ARCHETYPES[archetypeId].startBands(bf);
+  const archetype = ARCHETYPES[archetypeId];
+  const bands = archetype.startBands(bf);
   if (features.rangedFraction >= RANGED_BELT_THRESHOLD) applyRangedBelt(bf, bands);
   bf.startBands = bands;
-  // Hazard overlay (opts.hazards / hazardRequest / hazardForbid) is applied by a later unit.
+
+  if (opts.hazards ?? TUNING.BOARD.HAZARDS_ENABLED) {
+    applyHazardOverlay(bf, archetype, features, `${base}:hazards`, {
+      request: opts.hazardRequest,
+      forbid: opts.hazardForbid,
+    });
+  }
   return bf;
 }

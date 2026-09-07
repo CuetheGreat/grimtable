@@ -10,6 +10,7 @@
 import { ckey, inBounds, neighbors8, type Coord } from './grid';
 import { blankBattlefield, isWallAt, type Battlefield, type BattlefieldKind } from './battlefield';
 import type { Monster } from './Monster';
+import { HAZARDS, type HazardKind } from './hazards';
 import { Seed } from '../rng/seed';
 import { TUNING } from '../config/tuning';
 
@@ -42,6 +43,8 @@ export interface Archetype {
   stamp(bf: Battlefield, rng: Seed, features: EncounterFeatures): void;
   /** The squares `assignStartPositions` fills per side for this layout. */
   startBands(bf: Battlefield): { party: Coord[]; monsters: Coord[] };
+  /** Hazard kinds that suit this layout — the overlay draws from these (plus any pack request). */
+  hazardAffinity: HazardKind[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -114,6 +117,7 @@ const openCavern: Archetype = {
     scatterLight(bf, rng, features.roomKind);
   },
   startBands: (bf) => edgeBands(bf),
+  hazardAffinity: ['briar', 'noxiousGas'],
 };
 
 /** Solid pillars across the mid-field break sightlines and give a lone apex a chokepoint to hold. */
@@ -132,6 +136,7 @@ const pillaredHall: Archetype = {
     }
   },
   startBands: (bf) => edgeBands(bf),
+  hazardAffinity: ['emberVent', 'noxiousGas'],
 };
 
 /** Two wall blocks leave a central gap (>= 2 wide) the party can hold; rough ground at the mouth. */
@@ -153,6 +158,7 @@ const chokepointCorridor: Archetype = {
     }
   },
   startBands: (bf) => edgeBands(bf),
+  hazardAffinity: ['emberVent', 'spikePit', 'briar'],
 };
 
 /** The column the chasm divide occupies — fixed (not seeded) so `stamp` and `startBands` agree. */
@@ -181,6 +187,7 @@ const chasmSplit: Archetype = {
     const right = [wx + 3, wx + 4, wx + 5].map((x) => clampCol(bf, x));
     return { party: columnBand(bf, left), monsters: columnBand(bf, right) };
   },
+  hazardAffinity: ['spikePit', 'emberVent'],
 };
 
 /** Registered structural archetypes, keyed by id. */
@@ -239,6 +246,77 @@ export function applyRangedBelt(bf: Battlefield, bands: { party: Coord[]; monste
     setDifficult(bf, beltX, y);
     if (y % 2 === 0) setDifficult(bf, beltX + 1, y);
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Hazard overlay                                                            */
+/* -------------------------------------------------------------------------- */
+
+/** How many hazard regions the overlay may place, by room tier. */
+const HAZARD_BUDGET: Record<BattlefieldKind, [number, number]> = {
+  combat: [0, 1],
+  elite: [1, 2],
+  boss: [2, 3],
+};
+
+/**
+ * Lay 0–N typed hazard regions onto a stamped board, suited to `archetype` and the room tier.
+ * Regions never fall inside a deployment band (or adjacent to one), never sit on a chasm's sole
+ * divide column, and honour the pack's `request` / `forbid`. Briar regions also mark their
+ * squares difficult. Each region records `features.act` so the resolver needs no party level.
+ */
+export function applyHazardOverlay(
+  bf: Battlefield,
+  archetype: Archetype,
+  features: EncounterFeatures,
+  seed: string,
+  opts: { request?: readonly HazardKind[]; forbid?: readonly HazardKind[] } = {},
+): void {
+  const rng = new Seed(seed);
+  const [lo, hi] = HAZARD_BUDGET[features.roomKind];
+  const budget = rng.nextInt(lo, hi);
+  if (budget <= 0) return;
+
+  const pool = [...new Set([...archetype.hazardAffinity, ...(opts.request ?? [])])].filter(
+    (k) => !(opts.forbid ?? []).includes(k),
+  );
+  if (pool.length === 0) return;
+
+  // Squares off-limits: within Chebyshev 1 of any band square, and (for a divide) its column.
+  const bands = archetype.startBands(bf);
+  const blocked = new Set<string>();
+  for (const c of [...bands.party, ...bands.monsters])
+    for (const nb of [c, ...neighbors8(c)]) blocked.add(ckey(nb));
+  const divideX = archetype.id === 'chasmSplit' ? chasmDivideX(bf) : -1;
+
+  const free = (x: number, y: number): boolean =>
+    inb(bf, x, y) &&
+    !isWallAt(bf, { x, y }) &&
+    x >= 5 &&
+    x <= bf.width - 6 &&
+    y >= 1 &&
+    y <= bf.height - 2 &&
+    x !== divideX &&
+    !blocked.has(ckey({ x, y }));
+
+  bf.hazards ??= [];
+  for (let i = 0; i < budget; i++) {
+    const kind = pool[rng.nextInt(0, pool.length - 1)];
+    // Find a free anchor, then grow a 1–3 square cluster around it.
+    let anchor: Coord | null = null;
+    for (let tries = 0; tries < 30 && !anchor; tries++) {
+      const c = { x: rng.nextInt(5, bf.width - 6), y: rng.nextInt(1, bf.height - 2) };
+      if (free(c.x, c.y)) anchor = c;
+    }
+    if (!anchor) continue;
+    const squares: Coord[] = [anchor];
+    const extra = rng.nextInt(0, 2);
+    for (const nb of rng.shuffle(neighbors8(anchor)).slice(0, extra))
+      if (free(nb.x, nb.y)) squares.push(nb);
+    if (HAZARDS[kind].countsAsDifficult) for (const s of squares) setDifficult(bf, s.x, s.y);
+    bf.hazards.push({ squares, kind, act: features.act });
+  }
+  if (bf.hazards.length === 0) bf.hazards = undefined;
 }
 
 /* -------------------------------------------------------------------------- */

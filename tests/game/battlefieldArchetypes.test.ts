@@ -194,6 +194,7 @@ describe('connectivity guarantee', () => {
         party: [{ x: 1, y: Math.floor(bf.height / 2) }],
         monsters: [{ x: bf.width - 2, y: Math.floor(bf.height / 2) }],
       }),
+      hazardAffinity: [],
     };
     const { bf, archetypeId } = stampConnected(isolator, 'iso-seed', FEATURES);
     expect(archetypeId).toBe('openCavern');
