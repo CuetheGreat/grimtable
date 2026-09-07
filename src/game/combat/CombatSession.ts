@@ -22,6 +22,7 @@ import {
   withMod,
 } from './resolveAttack';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
+import { resolveHazard } from './resolveHazard';
 import { resolveDeathSaveTurn } from './deathSaves';
 import {
   chebyshev,
@@ -174,6 +175,8 @@ export class CombatSession {
   private autoStabilizeLeft = 0;
   private autoStabilizeSpent = 0;
   private pcRangedOrSpell = false;
+  /** Combatants currently Poisoned by a noxious-gas hazard — cleared when they leave the gas. */
+  private gasPoisoned = new Set<string>();
 
   /** How many Shrine-of-the-Fallen charges this fight consumed. */
   autoStabilizeUsed(): number {
@@ -196,6 +199,7 @@ export class CombatSession {
     this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
     this.applyStartOfCombat(opts.startOfCombat);
     this.applyAuraStart();
+    this.resolveStartOfTurnHazard();
     // If the encounter opens on a monster (or a downed PC), fast-forward to the first live PC turn.
     this.advanceThroughNonPlayers();
   }
@@ -697,10 +701,7 @@ export class CombatSession {
         }
         const path = requested.slice(0, cut);
         const disengaged = this.dodgers.has(`disengage:${actorId}`);
-        const mv = this.enc.move(actorId, path, {
-          disengaged,
-          threatCellsOf: (eid) => this.threatCellsOf(eid),
-        });
+        const mv = this.walkMove(actorId, path, disengaged);
         this.turn.feetLeft = Math.max(0, this.turn.feetLeft - pathCostFt(path, cost));
         this.log.push({
           kind: 'move',
@@ -710,7 +711,6 @@ export class CombatSession {
           path,
           provokedFrom: mv.provokedBy,
         });
-        this.resolveOpportunity(actorId, mv.provokedBy);
         break;
       }
       case 'dodge':
@@ -946,6 +946,7 @@ export class CombatSession {
       this.onRoundStart(this.enc.round);
     }
     this.log.push({ kind: 'turn', actor: slot.id, pos: slot.pos });
+    this.resolveStartOfTurnHazard();
   }
 
   /** Per-round aura upkeep: strip the round-1 Vanguard buff once round 2 opens, then tick regen. */
@@ -1024,9 +1025,7 @@ export class CombatSession {
       )[0];
       const { path } = this.enc.stepToward(monId, nearest.pos);
       if (path.length > 1) {
-        const mv = this.enc.move(monId, path, {
-          threatCellsOf: (eid) => this.threatCellsOf(eid),
-        });
+        const mv = this.walkMove(monId, path, false);
         this.log.push({
           kind: 'move',
           actor: monId,
@@ -1035,8 +1034,6 @@ export class CombatSession {
           path,
           provokedFrom: mv.provokedBy,
         });
-        // Leaving a PC's reach provokes, same as PC movement does.
-        this.resolveOpportunity(monId, mv.provokedBy);
         if (this.isOver() || mon.isDown() || mon.isIncapacitated()) return;
       }
     }
@@ -1051,6 +1048,107 @@ export class CombatSession {
       const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
       resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, this.dodgeMod(target.id));
     }
+  }
+
+  /**
+   * Walk `moverId` along `path`, resolving each entered square's hazard and then its opportunity
+   * attacks before stepping to the next — R14's per-square interleave. Halts if a hazard downs
+   * the mover or ends combat. Returns the from/landed squares plus the union of all provokers for
+   * the `move` log event.
+   */
+  private walkMove(
+    moverId: string,
+    path: Coord[],
+    disengaged: boolean,
+  ): { from: Coord; to: Coord; provokedBy: string[] } {
+    const provokedBy: string[] = [];
+    const isDown = () => {
+      const s = this.enc.slot(moverId);
+      return !s || this.enc.isDown(s) || s.ref.isIncapacitated();
+    };
+    const n = this.enc.footprintOf(moverId);
+    const mv = this.enc.move(moverId, path, {
+      disengaged,
+      threatCellsOf: (eid) => this.threatCellsOf(eid),
+      onEnterSquare: (sq, provokers) => {
+        // A Large+ mover steps a whole n×n footprint into `sq`; resolve the first hazard under
+        // any of those cells, not just the anchor.
+        const zone = this.hazardUnderFootprint(sq, n);
+        if (zone) {
+          const outcome = resolveHazard(this.enc, moverId, zone, 'onEnter', this.log);
+          if (outcome.conditionApplied === 'Poisoned') this.gasPoisoned.add(moverId);
+        }
+        if (this.isOver() || isDown()) return 'stop';
+        provokedBy.push(...provokers);
+        this.resolveOpportunity(moverId, provokers);
+        if (this.isOver() || isDown()) return 'stop';
+      },
+    });
+    this.sweepStickyHazardConditions();
+    return { from: mv.from, to: mv.to, provokedBy };
+  }
+
+  /** The first hazard zone under any cell of the n×n footprint anchored at `sq`, or null. */
+  private hazardUnderFootprint(sq: Coord, n: number): ReturnType<GridEncounter['hazardAt']> {
+    for (let dy = 0; dy < n; dy++) {
+      for (let dx = 0; dx < n; dx++) {
+        const z = this.enc.hazardAt({ x: sq.x + dx, y: sq.y + dy });
+        if (z) return z;
+      }
+    }
+    return null;
+  }
+
+  /** Start-of-turn hazard tick for the current actor, then the sticky-condition sweep. */
+  private resolveStartOfTurnHazard(): void {
+    const id = this.turn.actorId;
+    const slot = this.enc.slot(id);
+    if (slot && !this.enc.isDown(slot)) {
+      for (const c of this.enc.cellsOf(id)) {
+        const zone = this.enc.hazardAt(c);
+        if (zone) {
+          const outcome = resolveHazard(this.enc, id, zone, 'onTurnStart', this.log);
+          if (outcome.conditionApplied === 'Poisoned') this.gasPoisoned.add(id);
+          break;
+        }
+      }
+    }
+    this.sweepStickyHazardConditions();
+  }
+
+  /** Clear a gas-sourced Poisoned from any combatant no longer standing in noxious gas ("until leaving"). */
+  private sweepStickyHazardConditions(): void {
+    if (this.gasPoisoned.size === 0) return;
+    for (const id of [...this.gasPoisoned]) {
+      const ref = this.enc.slot(id)?.ref;
+      if (!ref || !ref.conditions.some((c) => c.name === 'Poisoned')) {
+        this.gasPoisoned.delete(id);
+        continue;
+      }
+      const stillOnGas = this.enc.cellsOf(id).some((c) => this.enc.hazardAt(c)?.kind === 'noxiousGas');
+      if (!stillOnGas) {
+        ref.removeCondition('Poisoned');
+        this.gasPoisoned.delete(id);
+        this.log.push({ kind: 'condition', who: id, condition: 'Poisoned', applied: false, note: 'left the gas' });
+      }
+    }
+  }
+
+  /**
+   * Clear every still-standing gas-sourced Poisoned when the fight ends — the "until leaving"
+   * sweep only runs on moves and turn starts, so a combatant that ends combat inside the gas
+   * would otherwise carry Poisoned into the next room with nothing to tick it off. Called by
+   * `GameStateManager.settleCombatIfOver` before this session is dropped.
+   */
+  endCombatCleanup(): void {
+    for (const id of [...this.gasPoisoned]) {
+      const ref = this.enc.slot(id)?.ref;
+      if (ref?.conditions.some((c) => c.name === 'Poisoned')) {
+        ref.removeCondition('Poisoned');
+        this.log.push({ kind: 'condition', who: id, condition: 'Poisoned', applied: false, note: 'the gas clears' });
+      }
+    }
+    this.gasPoisoned.clear();
   }
 
   private resolveOpportunity(moverId: string, provokers: string[]): void {
@@ -1192,8 +1290,10 @@ export class CombatSession {
     }
 
     // A caster caught in reach of an enemy backs off to the reachable square farthest from all
-    // enemies before doing anything else.
-    if (isCaster && enemyInReach && moveChoice && moveChoice.reachable.length > 0) {
+    // enemies before doing anything else. Exception: when it is the *last* enemy standing, kiting
+    // is futile (it just chases) — stand and fight, or a caster-only party stalls the fight out.
+    const loneEnemyInReach = enemyInReach && this.enc.enemiesOf(this.turn.actorId).length === 1;
+    if (isCaster && enemyInReach && !loneEnemyInReach && moveChoice && moveChoice.reachable.length > 0) {
       const foes = this.enc.enemiesOf(this.turn.actorId);
       const distToNearestFoe = (sq: Coord) => Math.min(...foes.map((e) => chebyshev(sq, e.pos)));
       const safest = [...moveChoice.reachable].sort(
@@ -1304,10 +1404,35 @@ export class CombatSession {
     return { kind: 'endTurn', label: 'End turn' };
   }
 
-  /** Auto-play to a terminal state using `suggest()` each PC turn. */
-  runToEnd(maxSteps = 4000): void {
+  /**
+   * Auto-play to a terminal state using `suggest()` each PC turn. Returns `true` on a real
+   * terminal state, `false` if the no-progress breaker tripped (the auto-player is oscillating —
+   * e.g. a caster kiting a boss it can't finish — and the caller should treat the fight as
+   * unresolved).
+   */
+  runToEnd(maxSteps = 4000): boolean {
     let steps = 0;
+    // No-progress breaker: track the *lowest* total board HP seen. A round that fails to set a
+    // new minimum is a non-progress round; STALL_ROUNDS of them in a row and we bail. Keying on
+    // "strict new low" rather than "exactly equal" means a fight that only trickles 1-2 chip
+    // damage per round while going nowhere still trips it.
+    const totalHp = () =>
+      [...this.enc.party.members, ...this.enc.monsters].reduce((s, c) => s + Math.max(0, c.hp), 0);
+    let bestHp = totalHp();
+    let lastRound = this.enc.round;
+    let stallRounds = 0;
+    const STALL_ROUNDS = 40;
     while (!this.isOver() && steps++ < maxSteps) {
+      if (this.enc.round !== lastRound) {
+        lastRound = this.enc.round;
+        const hp = totalHp();
+        if (hp < bestHp) {
+          bestHp = hp;
+          stallRounds = 0;
+        } else if (++stallRounds >= STALL_ROUNDS) {
+          return false;
+        }
+      }
       if (!this.turn.isPC) {
         // advanceThroughNonPlayers already ran in the constructor / after endTurn; safety net:
         this.endTurn();
@@ -1336,6 +1461,7 @@ export class CombatSession {
         next.kind === 'attack' || (this.turn.feetLeft > 0 && next.kind === 'moveTo');
       if (this.turn.hasActed && !productiveFollowUp) this.endTurn();
     }
+    return this.isOver();
   }
 }
 

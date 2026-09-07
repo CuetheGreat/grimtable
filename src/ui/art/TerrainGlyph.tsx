@@ -11,7 +11,11 @@
  * @module ui/art/TerrainGlyph
  */
 
-export type TerrainGlyphKind = 'wall' | 'difficult' | 'cover';
+import type { HazardKind } from '../../game/combat/hazards';
+
+/** UI alias bound to the game-side hazard union so a new hazard kind forces a glyph + label. */
+export type HazardGlyphKind = HazardKind;
+export type TerrainGlyphKind = 'wall' | 'difficult' | 'cover' | HazardGlyphKind;
 
 const PATHS: Record<TerrainGlyphKind, React.ReactNode> = {
   // Stacked brick courses — a solid, built barrier.
@@ -38,6 +42,35 @@ const PATHS: Record<TerrainGlyphKind, React.ReactNode> = {
       <path d="M8 20l3-6h10l3 6" />
     </>
   ),
+  // Ember vent — a fissure venting flame.
+  emberVent: (
+    <>
+      <path d="M16 5c4 5 6 8 6 12a6 6 0 01-12 0c0-3 2-5 3-8 1 3 3 4 3 6" />
+      <path d="M8 24h16" />
+    </>
+  ),
+  // Spike pit — a rimmed hole bristling with points.
+  spikePit: (
+    <>
+      <path d="M5 12l3 8 3-8 3 8 3-8 3 8 3-8" />
+      <path d="M4 22h24" />
+      <path d="M8 26h16" />
+    </>
+  ),
+  // Briar — tangled thorns.
+  briar: (
+    <>
+      <path d="M6 24C10 16 12 20 16 12s6-4 10 12" />
+      <path d="M11 17l-3-1 1 3M17 13l3-2-1 3M20 20l3 1-1-3" />
+    </>
+  ),
+  // Noxious gas — rising billows.
+  noxiousGas: (
+    <>
+      <path d="M7 22c-2 0-3-2-1-4 0-3 4-4 6-2 1-3 6-3 7 0 3-1 6 1 4 4" />
+      <path d="M9 26c2 2 12 2 14 0" />
+    </>
+  ),
 };
 
 export interface TerrainGlyphProps {
@@ -51,6 +84,10 @@ const LABELS: Record<TerrainGlyphKind, string> = {
   wall: 'Wall — blocks movement and sight',
   difficult: 'Difficult terrain — costs double movement',
   cover: 'Low cover — +2 AC to a creature behind it',
+  emberVent: 'Ember vent — fire damage on entering or starting a turn here',
+  spikePit: 'Spike pit — DEX save or fall prone and take damage',
+  briar: 'Briar — difficult terrain that also cuts anything moving through',
+  noxiousGas: 'Noxious gas — CON save or become poisoned until you leave',
 };
 
 export function TerrainGlyph({ kind, size = 18, weight = 1.7, style }: TerrainGlyphProps) {

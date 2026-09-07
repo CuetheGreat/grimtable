@@ -65,6 +65,7 @@ export function targetSave(
   ability: SpellEffect['saveAbility'],
   dc: number,
   condition?: string,
+  opts?: { consumeInspiration?: boolean },
 ): {
   natural: number;
   total: number;
@@ -75,8 +76,10 @@ export function targetSave(
   const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
   // Species traits (Fey Ancestry vs Charmed, Dwarven Resilience vs Poisoned, …).
   const advantage = !!condition && ref.hasSaveAdvantageAgainst(condition);
-  // Bard Bardic Inspiration: an unspent die on this character is consumed on their own save.
-  const bonus = ref.consumeBardicInspiration();
+  // Bard Bardic Inspiration: an unspent die on this character is consumed on their own save —
+  // but an *ambient* save (walking into terrain, a hazard tick) should not silently burn a
+  // player-held die the way a spell save does.
+  const bonus = opts?.consumeInspiration === false ? 0 : ref.consumeBardicInspiration();
   const check = ref.rollAbilityCheck(ability, dc, {
     isSavingThrow: true,
     proficient,

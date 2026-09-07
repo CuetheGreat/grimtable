@@ -10,11 +10,12 @@ import { __setMonsterFetch, loadStatBlock, type SrdStatBlock } from '../../src/d
 import { srdFinders } from '../../src/data/srdFinders';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
-import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
+import { initializeRNG, wireDiceToSeededRng, resetRNG, Seed } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { GridEncounter, type GridEncounterOptions } from '../../src/game/combat/GridEncounter';
-import { blankBattlefield } from '../../src/game/combat/battlefield';
+import { blankBattlefield, isWallAt } from '../../src/game/combat/battlefield';
+import { ARCHETYPES } from '../../src/game/combat/battlefieldArchetypes';
 import { ckey } from '../../src/game/combat/grid';
 
 beforeAll(() => {
@@ -98,6 +99,40 @@ describe('start placement', () => {
     const c = await layoutFor('jitter-c');
     expect(new Set([a, b, c]).size).toBeGreaterThan(1);
   });
+
+  test('archetype start bands: party deploys left of a chasm divide, monsters right', async () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chasmSplit.stamp(bf, new Seed('enc-chasm'), {
+      roomKind: 'combat',
+      monsterCount: 3,
+      maxFootprint: 1,
+      rangedFraction: 0,
+      act: 2,
+    });
+    bf.startBands = ARCHETYPES.chasmSplit.startBands(bf);
+    const wx = Math.floor(bf.width / 2);
+    const enc = await makeEnc('chasm-enc', { battlefield: bf });
+    for (const n of ['Bram', 'Wren', 'Piety', 'Sable']) expect(enc.posOf(n).x).toBeLessThan(wx);
+    for (const n of ['Goblin 1', 'Goblin 2', 'Goblin 3']) expect(enc.posOf(n).x).toBeGreaterThan(wx);
+    // Nobody is standing on a wall.
+    for (const n of ['Bram', 'Wren', 'Piety', 'Sable', 'Goblin 1', 'Goblin 2', 'Goblin 3'])
+      expect(isWallAt(bf, enc.posOf(n))).toBe(false);
+  });
+
+  test('archetype start bands: no token starts on a chokepoint wall', async () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chokepointCorridor.stamp(bf, new Seed('enc-ck'), {
+      roomKind: 'combat',
+      monsterCount: 4,
+      maxFootprint: 1,
+      rangedFraction: 0,
+      act: 2,
+    });
+    bf.startBands = ARCHETYPES.chokepointCorridor.startBands(bf);
+    const enc = await makeEnc('ck-enc', { battlefield: bf, monsterCount: 4 });
+    for (const n of ['Bram', 'Wren', 'Piety', 'Sable', 'Goblin 1', 'Goblin 2', 'Goblin 3', 'Goblin 4'])
+      expect(isWallAt(bf, enc.posOf(n))).toBe(false);
+  });
 });
 
 describe('move / opportunity attacks', () => {
@@ -113,7 +148,7 @@ describe('move / opportunity attacks', () => {
     ]);
     expect(mv.from).toEqual({ x: 10, y: 7 });
     expect(mv.to).toEqual({ x: 8, y: 7 });
-    expect(mv.provokedBy).toEqual(['Goblin 1']);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual(['Goblin 1']);
   });
 
   test('a Disengaged move provokes nobody', async () => {
@@ -123,7 +158,7 @@ describe('move / opportunity attacks', () => {
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
     const mv = enc.move('Bram', [{ x: 10, y: 7 }, { x: 8, y: 7 }], { disengaged: true });
-    expect(mv.provokedBy).toEqual([]);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual([]);
   });
 
   test('a move that stays adjacent to the enemy does not provoke', async () => {
@@ -133,7 +168,7 @@ describe('move / opportunity attacks', () => {
       monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
     });
     const mv = enc.move('Bram', [{ x: 10, y: 7 }, { x: 11, y: 8 }]);
-    expect(mv.provokedBy).toEqual([]);
+    expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual([]);
   });
 });
 

@@ -98,6 +98,12 @@ export function partyLine(p: Party): string {
 export interface RunResult {
   seed: string;
   outcome: 'victory' | 'game_over';
+  /**
+   * True when a fight never reached a terminal state — the auto-player oscillated and the driver
+   * abandoned it after the retry cap. Not a real death: the balance guard asserts this stays
+   * `false` for every seed, and stalled runs are kept out of the TPK-floor tally.
+   */
+  stalled: boolean;
   /** Floor reached at the terminal state. */
   floor: number;
   fights: number;
@@ -143,6 +149,7 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
   let lastFloor = 1;
   let fights = 0;
   let guard = 0;
+  let stalled = false;
 
   while (guard++ < 2000) {
     const snap = gsm.snapshot();
@@ -157,7 +164,18 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       fights++;
       const enc = snap.pendingEncounter;
       const before = party.members.map((m) => Math.max(0, m.hp));
-      await gsm.execute({ type: 'resolveCombat' });
+      // A fight that runToEnd() can't resolve (auto-player stalemate) is retried a bounded number
+      // of times, then abandoned rather than spinning the driver's whole guard budget. This is a
+      // distinct `stalled` outcome — not a death — so the balance guard can fail loudly on it
+      // instead of it quietly depressing the win rate.
+      let combatTries = 0;
+      while (gsm.snapshot().phase === 'combat' && combatTries++ < 30) {
+        await gsm.execute({ type: 'resolveCombat' });
+      }
+      if (gsm.snapshot().phase === 'combat') {
+        stalled = true;
+        break;
+      }
       const after = party.members.map((m) => Math.max(0, m.hp));
       const dmg = before.map((b, i) => b - after[i]);
       if (trace) {
@@ -274,6 +292,7 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
   return {
     seed,
     outcome: final.phase === 'victory' ? 'victory' : 'game_over',
+    stalled,
     floor: final.floor,
     fights,
     roomsCleared: final.stats.roomsCleared,

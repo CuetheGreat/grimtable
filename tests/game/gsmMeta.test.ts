@@ -75,7 +75,7 @@ describe('GameStateManager — meta rooms (§12.6)', () => {
     // @ts-expect-error — private
     gsm.phase = 'combat';
     // @ts-expect-error — a finished one-sided combat
-    gsm.combat = { isOver: () => true, outcome: () => 'party-victory', xpEarned: () => 0, turnState: () => ({ round: 1 }), autoStabilizeUsed: () => 0 };
+    gsm.combat = { isOver: () => true, outcome: () => 'party-victory', xpEarned: () => 0, turnState: () => ({ round: 1 }), autoStabilizeUsed: () => 0, endCombatCleanup: () => {} };
     // @ts-expect-error — private
     await gsm.settleCombatIfOver();
     expect(party.gold).toBe(before - 100 + Math.round(100 * 1.05));
@@ -94,7 +94,7 @@ describe('GameStateManager — meta rooms (§12.6)', () => {
     gsm.phase = 'combat';
     // prettier-ignore
     // @ts-expect-error — a finished, won combat
-    gsm.combat = { isOver: () => true, outcome: () => 'party-victory', xpEarned: () => 0, turnState: () => ({ round: 3 }), autoStabilizeUsed: () => 0, pcUsedRangedOrSpell: () => false };
+    gsm.combat = { isOver: () => true, outcome: () => 'party-victory', xpEarned: () => 0, turnState: () => ({ round: 3 }), autoStabilizeUsed: () => 0, pcUsedRangedOrSpell: () => false, endCombatCleanup: () => {} };
     // @ts-expect-error — private
     const res = await gsm.settleCombatIfOver();
 

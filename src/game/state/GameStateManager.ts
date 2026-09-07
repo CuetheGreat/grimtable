@@ -85,7 +85,8 @@ import { floorDifficulty } from '../dungeon/config';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { GridEncounter } from '../combat/GridEncounter';
-import { makeBattlefield } from '../combat/battlefield';
+import { makeBattlefield } from '../combat/battlefieldArchetypes';
+import type { HazardKind } from '../combat/hazards';
 import { Monster } from '../combat/Monster';
 import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';
 import { characterToStatBlock } from '../combat/characterToStatBlock';
@@ -795,6 +796,8 @@ export class GameStateManager {
       walls: number[];
       difficult: number[];
       halfCover: number[];
+      /** Environmental hazard squares, each flattened to `y * width + x` with its kind. */
+      hazards: Array<{ index: number; kind: HazardKind }>;
     };
     tokens: Array<{
       id: string;
@@ -889,6 +892,9 @@ export class GameStateManager {
         walls: indices((i) => bf.wall[i] === true),
         difficult: indices((i) => bf.terrain[i] === 'difficult'),
         halfCover: indices((i) => bf.halfCover[i] === true),
+        hazards: (bf.hazards ?? []).flatMap((z) =>
+          z.squares.map((s) => ({ index: s.y * bf.width + s.x, kind: z.kind })),
+        ),
       },
       tokens,
     };
@@ -1378,7 +1384,10 @@ export class GameStateManager {
           ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
           : undefined,
         seed: encSeed,
-        battlefield: makeBattlefield(next.kind, encSeed),
+        battlefield: makeBattlefield(next.kind, encSeed, {
+          monsters: this.pendingEncounter.monsters,
+          partyLevel: this.partyLevel(),
+        }),
       });
       const spellbook = await loadSpellbook(this.party);
       this.combat = new CombatSession(enc, {
@@ -2606,7 +2615,10 @@ export class GameStateManager {
         ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
         : undefined,
       seed: encSeed,
-      battlefield: makeBattlefield('combat', encSeed),
+      battlefield: makeBattlefield('combat', encSeed, {
+        monsters: enc.monsters,
+        partyLevel: this.partyLevel(),
+      }),
     });
     const spellbook = await loadSpellbook(this.party);
     this.combat = new CombatSession(grid, {
@@ -2854,6 +2866,9 @@ export class GameStateManager {
     // Oath Stone "melee only" — a one-fight oath resolved here, before `this.combat` is dropped.
     const hadMeleeOath = this.oath?.kind === 'melee-only';
     const meleeOathBroke = hadMeleeOath && this.combat.pcUsedRangedOrSpell();
+    // A PC that ended the fight standing in noxious gas keeps Poisoned until it's cleared here —
+    // there is no out-of-combat tick for it.
+    this.combat.endCombatCleanup();
     this.combat = null;
     this.pendingEncounter = null;
     // The round-1 aura buff is combat-scoped — make sure it never rides past the fight.

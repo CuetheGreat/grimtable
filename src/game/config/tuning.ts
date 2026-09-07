@@ -24,10 +24,19 @@ export const TUNING = {
    * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
    * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
    * emanating cone/cube geometry, downed PCs that roll death saves every round, and procedural
-   * difficult terrain each cost the naive party a few points. 1.15 holds the 24-seed win rate
-   * at ~71-75% (TPKs f9–f15).
+   * difficult terrain each cost the naive party a few points. The board-archetype pass (open
+   * cavern / pillared hall / chokepoint corridor / chasm split + a majority-ranged difficult
+   * belt) cut both ways and did not move the naive rate off ~71% at scale 1.15. The environmental
+   * hazard layer (ember vent / spike pit / briar / noxious gas) plus a `suggest()` fix that stops
+   * a lone caster kiting a near-dead boss forever pushed 1.15 → 1.05. Review-pass fixes then
+   * followed: spike-pit Prone is one round not permanent; gas Poisoned is cleared at combat end;
+   * hazards keep a footprint-sized margin from deployment squares but otherwise sit anywhere in
+   * the mid-field (an earlier over-tight zone had suppressed most elite/boss hazards). With
+   * hazards now firing on every elite/boss board, the 24-seed naive win rate is ~63% at 1.05
+   * (in the [0.55, 0.78] band, TPKs f8–f15, median win level 17). Scale is very sensitive here —
+   * 1.0 dropped it to ~46% — so re-fit in small steps.
    */
-  MONSTER_DAMAGE_SCALE: 1.15,
+  MONSTER_DAMAGE_SCALE: 1.05,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
@@ -40,6 +49,15 @@ export const TUNING = {
    */
   GRID: {
     START_SEPARATION: 6,
+  },
+
+  /**
+   * Combat-board generation. `HAZARDS_ENABLED` gates the environmental-hazard overlay pass so a
+   * balance regression can be bisected between the structural archetypes and the hazard layer
+   * (the sim flips this flag; unit tests pass `makeBattlefield({ hazards })` directly).
+   */
+  BOARD: {
+    HAZARDS_ENABLED: true,
   },
 
   /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */

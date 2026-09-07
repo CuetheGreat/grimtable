@@ -8,9 +8,8 @@
  * @module game/combat/battlefield
  */
 
-import { Seed } from '../rng/seed';
 import type { Coord } from './grid';
-import { ckey } from './grid';
+import type { HazardZone } from './hazards';
 
 export type TerrainKind = 'open' | 'difficult';
 
@@ -34,6 +33,18 @@ export interface Battlefield {
   /** Signed height in 5-ft steps; unused until the elevation phase. */
   elevation?: Int8Array;
   zones: Zone[];
+  /**
+   * Ordered deployment squares per side, set by an archetype when `makeBattlefield` picks one.
+   * `assignStartPositions` fills from the front of each list. Absent on a `blankBattlefield()`,
+   * where placement falls back to the column bands.
+   */
+  startBands?: { party: Coord[]; monsters: Coord[] };
+  /**
+   * Environmental hazard regions laid by the overlay pass. Each carries the act it was cut for so
+   * the turn-loop resolver needs no party-level lookup. Absent when the overlay is disabled or
+   * placed nothing.
+   */
+  hazards?: HazardZone[];
 }
 
 export const BOARD_WIDTH = 20;
@@ -87,56 +98,23 @@ export function blankBattlefield(width = BOARD_WIDTH, height = BOARD_HEIGHT): Ba
   };
 }
 
+// `makeBattlefield` (the archetype + hazard pipeline) lives in `./battlefieldArchetypes` so this
+// module stays the leaf that everything imports without a cycle.
+
 /**
- * A battlefield for a procedural encounter. Deterministic in `seed`. Obstacle density is
- * deliberately light for now — walls and difficult terrain are populated more aggressively by the
- * tactical-depth phase, gated on the balance sim. Boss rooms get a couple of pillars so a lone
- * apex creature is not simply kited around an empty field.
+ * The non-wall cells of `cols`, ordered row-by-row from the mid row outward so a small group
+ * clusters at the centre. Shared by the archetype deployment bands and
+ * `GridEncounter.assignStartPositions`.
  */
-export function makeBattlefield(kind: BattlefieldKind, seed: string): Battlefield {
-  const bf = blankBattlefield();
-  const rng = new Seed(`${seed}:battlefield:${kind}`);
-  const set = (arr: boolean[], c: Coord) => {
-    if (c.x >= 0 && c.y >= 0 && c.x < bf.width && c.y < bf.height) arr[idx(bf, c)] = true;
-  };
-
-  const placed = new Set<string>();
-  const midX = () => rng.nextInt(5, bf.width - 6);
-  const midY = () => rng.nextInt(1, bf.height - 2);
-
-  // A scatter of low cover across the mid-field (never in the deployment columns).
-  const coverCount = kind === 'boss' ? 5 : rng.nextInt(2, 4);
-  for (let i = 0; i < coverCount; i++) {
-    const c = { x: midX(), y: midY() };
-    if (placed.has(ckey(c))) continue;
-    placed.add(ckey(c));
-    set(bf.halfCover, c);
+export function columnBand(bf: Battlefield, cols: number[]): Coord[] {
+  const mid = Math.floor(bf.height / 2);
+  const rows: number[] = [mid];
+  for (let d = 1; d < bf.height; d++) {
+    if (mid - d >= 0) rows.push(mid - d);
+    if (mid + d < bf.height) rows.push(mid + d);
   }
-
-  // One or two small patches of difficult terrain — rough ground the party routes around or
-  // eats the movement cost through. Never a full-width band (that would wall the board off).
-  const patches = kind === 'boss' ? 2 : rng.nextInt(1, 2);
-  const tidx = (c: Coord) => c.y * bf.width + c.x;
-  for (let p = 0; p < patches; p++) {
-    const anchor = { x: midX(), y: midY() };
-    for (let k = 0; k < 3; k++) {
-      const c = { x: anchor.x + (k % 2), y: anchor.y + (k < 2 ? 0 : 1) };
-      if (c.x < 5 || c.x >= bf.width - 2 || c.y < 1 || c.y >= bf.height - 1) continue;
-      if (placed.has(ckey(c))) continue;
-      placed.add(ckey(c));
-      bf.terrain[tidx(c)] = 'difficult';
-    }
-  }
-
-  // Boss rooms: two solid pillars to break sightlines and give the boss a chokepoint to hold.
-  if (kind === 'boss') {
-    for (const c of [
-      { x: 9, y: 4 },
-      { x: 10, y: 9 },
-    ]) {
-      set(bf.wall, c);
-    }
-  }
-
-  return bf;
+  const out: Coord[] = [];
+  for (const y of rows)
+    for (const x of cols) if (!isWallAt(bf, { x, y })) out.push({ x, y });
+  return out;
 }
