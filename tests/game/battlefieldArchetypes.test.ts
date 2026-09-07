@@ -7,8 +7,10 @@ import {
   actFromPartyLevel,
   deriveFeatures,
   ARCHETYPES,
+  type EncounterFeatures,
 } from '../../src/game/combat/battlefieldArchetypes';
-import { makeBattlefield } from '../../src/game/combat/battlefield';
+import { blankBattlefield, isWallAt, makeBattlefield } from '../../src/game/combat/battlefield';
+import { Seed } from '../../src/game/rng/seed';
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -59,6 +61,108 @@ describe('deriveFeatures', () => {
     expect(f.maxFootprint).toBe(1);
     expect(f.rangedFraction).toBe(0);
     expect(f.act).toBe(1);
+  });
+});
+
+const FEATURES: EncounterFeatures = {
+  roomKind: 'combat',
+  monsterCount: 4,
+  maxFootprint: 1,
+  rangedFraction: 0,
+  act: 2,
+};
+
+const wallCells = (bf: ReturnType<typeof blankBattlefield>): { x: number; y: number }[] => {
+  const out: { x: number; y: number }[] = [];
+  for (let y = 0; y < bf.height; y++)
+    for (let x = 0; x < bf.width; x++) if (bf.wall[y * bf.width + x]) out.push({ x, y });
+  return out;
+};
+
+describe('structural archetypes', () => {
+  test('registry holds the four v1 archetypes', () => {
+    expect(Object.keys(ARCHETYPES).sort()).toEqual(
+      ['chasmSplit', 'chokepointCorridor', 'openCavern', 'pillaredHall'].sort(),
+    );
+  });
+
+  test('open cavern lays no walls and some cover', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.openCavern.stamp(bf, new Seed('oc'), FEATURES);
+    expect(bf.wall.some(Boolean)).toBe(false);
+    expect(bf.halfCover.some(Boolean)).toBe(true);
+  });
+
+  test('pillared hall lays wall pillars, all in the mid-field', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.pillaredHall.stamp(bf, new Seed('ph'), FEATURES);
+    const walls = wallCells(bf);
+    expect(walls.length).toBeGreaterThanOrEqual(3);
+    // Nothing in the deployment columns.
+    expect(walls.every((c) => c.x >= 5 && c.x <= bf.width - 6)).toBe(true);
+  });
+
+  test('chokepoint corridor is a vertical wall run with a >= 2-wide gap', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chokepointCorridor.stamp(bf, new Seed('cc'), FEATURES);
+    const walls = wallCells(bf);
+    // Pick the column carrying the most wall — the corridor spine.
+    const byCol = new Map<number, number>();
+    for (const c of walls) byCol.set(c.x, (byCol.get(c.x) ?? 0) + 1);
+    const spine = [...byCol.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const openRows: number[] = [];
+    for (let y = 0; y < bf.height; y++) if (!isWallAt(bf, { x: spine, y })) openRows.push(y);
+    // At least two contiguous open rows on the spine.
+    const contiguous = openRows.some((y) => openRows.includes(y + 1));
+    expect(contiguous).toBe(true);
+    // Deployment columns are wall-free.
+    for (const x of [1, 2, 3, bf.width - 2, bf.width - 3, bf.width - 4])
+      for (let y = 0; y < bf.height; y++) expect(isWallAt(bf, { x, y })).toBe(false);
+  });
+
+  test('chasm split is a full-height divide with 2-4 open crossing rows', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chasmSplit.stamp(bf, new Seed('cs'), FEATURES);
+    const wx = Math.floor(bf.width / 2);
+    let openOnDivide = 0;
+    for (let y = 0; y < bf.height; y++) if (!isWallAt(bf, { x: wx, y })) openOnDivide++;
+    expect(openOnDivide).toBeGreaterThanOrEqual(2);
+    expect(openOnDivide).toBeLessThanOrEqual(4);
+    // The divide is the only walled column.
+    expect(wallCells(bf).every((c) => c.x === wx)).toBe(true);
+  });
+
+  test('start bands are non-wall, in-bounds, and side-correct for chasm', () => {
+    for (const id of Object.keys(ARCHETYPES)) {
+      const bf = blankBattlefield();
+      ARCHETYPES[id].stamp(bf, new Seed(`sb-${id}`), FEATURES);
+      const bands = ARCHETYPES[id].startBands(bf);
+      for (const side of [bands.party, bands.monsters]) {
+        expect(side.length).toBeGreaterThan(0);
+        for (const c of side) {
+          expect(c.x >= 0 && c.x < bf.width && c.y >= 0 && c.y < bf.height).toBe(true);
+          expect(isWallAt(bf, c)).toBe(false);
+        }
+      }
+    }
+    const bf = blankBattlefield();
+    ARCHETYPES.chasmSplit.stamp(bf, new Seed('cs-sides'), FEATURES);
+    const wx = Math.floor(bf.width / 2);
+    const bands = ARCHETYPES.chasmSplit.startBands(bf);
+    expect(bands.party.every((c) => c.x < wx)).toBe(true);
+    expect(bands.monsters.every((c) => c.x > wx)).toBe(true);
+  });
+
+  test('determinism: same seed + features -> identical board', () => {
+    for (const id of Object.keys(ARCHETYPES)) {
+      const a = blankBattlefield();
+      const b = blankBattlefield();
+      ARCHETYPES[id].stamp(a, new Seed(`det-${id}`), FEATURES);
+      ARCHETYPES[id].stamp(b, new Seed(`det-${id}`), FEATURES);
+      expect(a.wall).toEqual(b.wall);
+      expect(a.terrain).toEqual(b.terrain);
+      expect(a.halfCover).toEqual(b.halfCover);
+    }
   });
 });
 

@@ -8,7 +8,7 @@
  */
 
 import type { Coord } from './grid';
-import type { Battlefield, BattlefieldKind } from './battlefield';
+import { isWallAt, type Battlefield, type BattlefieldKind } from './battlefield';
 import type { Monster } from './Monster';
 import type { Seed } from '../rng/seed';
 import { TUNING } from '../config/tuning';
@@ -44,8 +44,152 @@ export interface Archetype {
   startBands(bf: Battlefield): { party: Coord[]; monsters: Coord[] };
 }
 
-/** Registered structural archetypes, keyed by id. Filled in by the archetype unit. */
-export const ARCHETYPES: Record<string, Archetype> = {};
+/* -------------------------------------------------------------------------- */
+/*  Stamp helpers                                                             */
+/* -------------------------------------------------------------------------- */
+
+const bidx = (bf: Battlefield, x: number, y: number): number => y * bf.width + x;
+const inb = (bf: Battlefield, x: number, y: number): boolean =>
+  x >= 0 && y >= 0 && x < bf.width && y < bf.height;
+
+const setWall = (bf: Battlefield, x: number, y: number): void => {
+  if (inb(bf, x, y)) bf.wall[bidx(bf, x, y)] = true;
+};
+const setDifficult = (bf: Battlefield, x: number, y: number): void => {
+  if (inb(bf, x, y) && !bf.wall[bidx(bf, x, y)]) bf.terrain[bidx(bf, x, y)] = 'difficult';
+};
+const setCover = (bf: Battlefield, x: number, y: number): void => {
+  if (inb(bf, x, y) && !bf.wall[bidx(bf, x, y)]) bf.halfCover[bidx(bf, x, y)] = true;
+};
+
+const midRow = (bf: Battlefield): number => Math.floor(bf.height / 2);
+
+/** Non-wall cells in `cols`, ordered from the mid row outward (mirrors the old column fill). */
+function columnBand(bf: Battlefield, cols: number[]): Coord[] {
+  const mid = midRow(bf);
+  const rows: number[] = [mid];
+  for (let d = 1; d < bf.height; d++) {
+    if (mid - d >= 0) rows.push(mid - d);
+    if (mid + d < bf.height) rows.push(mid + d);
+  }
+  const out: Coord[] = [];
+  for (const y of rows) for (const x of cols) if (inb(bf, x, y) && !isWallAt(bf, { x, y })) out.push({ x, y });
+  return out;
+}
+
+const clampCol = (bf: Battlefield, x: number): number => Math.max(1, Math.min(bf.width - 2, x));
+
+/** The default left/right deployment bands (open cavern, pillared hall). */
+function edgeBands(bf: Battlefield): { party: Coord[]; monsters: Coord[] } {
+  const sep = Math.max(2, TUNING.GRID.START_SEPARATION);
+  const partyCols = [1, 2, 3];
+  const monsterCols = [partyCols[2] + sep, partyCols[1] + sep, partyCols[0] + sep].map((x) =>
+    clampCol(bf, x),
+  );
+  return { party: columnBand(bf, partyCols), monsters: columnBand(bf, monsterCols) };
+}
+
+/** A light scatter of low cover and one or two rough patches across the mid-field. */
+function scatterLight(bf: Battlefield, rng: Seed, kind: BattlefieldKind): void {
+  const mx = () => rng.nextInt(5, bf.width - 6);
+  const my = () => rng.nextInt(1, bf.height - 2);
+  const coverCount = kind === 'boss' ? 5 : rng.nextInt(2, 4);
+  for (let i = 0; i < coverCount; i++) setCover(bf, mx(), my());
+  const patches = kind === 'boss' ? 2 : rng.nextInt(1, 2);
+  for (let p = 0; p < patches; p++) {
+    const ax = mx();
+    const ay = my();
+    for (let k = 0; k < 3; k++) setDifficult(bf, ax + (k % 2), ay + (k < 2 ? 0 : 1));
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Archetypes                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** Near-empty ground — the current default. Position barely matters; the low-variety baseline. */
+const openCavern: Archetype = {
+  id: 'openCavern',
+  stamp(bf, rng, features) {
+    scatterLight(bf, rng, features.roomKind);
+  },
+  startBands: (bf) => edgeBands(bf),
+};
+
+/** Solid pillars across the mid-field break sightlines and give a lone apex a chokepoint to hold. */
+const pillaredHall: Archetype = {
+  id: 'pillaredHall',
+  stamp(bf, rng) {
+    const count = rng.nextInt(3, 5);
+    for (let i = 0; i < count; i++) {
+      const px = rng.nextInt(6, bf.width - 7);
+      const py = rng.nextInt(2, bf.height - 4);
+      const big = rng.nextInt(0, 2) === 0; // ~1 in 3 pillars are 2x2
+      for (let dy = 0; dy <= (big ? 1 : 0); dy++)
+        for (let dx = 0; dx <= (big ? 1 : 0); dx++) setWall(bf, px + dx, py + dy);
+      // A dab of cover beside the pillar.
+      setCover(bf, px - 1, py + (big ? 2 : 1));
+    }
+  },
+  startBands: (bf) => edgeBands(bf),
+};
+
+/** Two wall blocks leave a central gap (>= 2 wide) the party can hold; rough ground at the mouth. */
+const chokepointCorridor: Archetype = {
+  id: 'chokepointCorridor',
+  stamp(bf, rng) {
+    const wx = rng.nextInt(8, Math.min(12, bf.width - 5));
+    const gapTop = midRow(bf) - 1; // a 2-wide gap centred on the mid row
+    const gapBot = gapTop + 1;
+    for (let y = 0; y < bf.height; y++) {
+      if (y >= gapTop && y <= gapBot) continue;
+      setWall(bf, wx, y);
+      if (rng.nextInt(0, 1) === 0) setWall(bf, wx + (y < gapTop ? -1 : 1), y); // a slight jog
+    }
+    // Rough ground fanning out from the mouth on both sides.
+    for (const dx of [-2, -1, 1, 2]) {
+      setDifficult(bf, wx + dx, gapTop - 1);
+      setDifficult(bf, wx + dx, gapBot + 1);
+    }
+  },
+  startBands: (bf) => edgeBands(bf),
+};
+
+/** The column the chasm divide occupies — fixed (not seeded) so `stamp` and `startBands` agree. */
+const chasmDivideX = (bf: Battlefield): number => Math.floor(bf.width / 2);
+
+/** An impassable divide with one or two >= 2-wide crossings; the sides deploy opposite each other. */
+const chasmSplit: Archetype = {
+  id: 'chasmSplit',
+  stamp(bf, rng) {
+    const wx = chasmDivideX(bf);
+    const mid = midRow(bf);
+    // A 2-wide crossing near the mid row, plus (50%) a second one higher or lower.
+    const crossings: number[] = [mid - 1];
+    if (rng.nextInt(0, 1) === 0) crossings.push(rng.nextInt(0, 1) === 0 ? 2 : bf.height - 4);
+    const open = new Set<number>();
+    for (const gy of crossings) {
+      open.add(gy);
+      open.add(gy + 1);
+    }
+    for (let y = 0; y < bf.height; y++) if (!open.has(y)) setWall(bf, wx, y);
+  },
+  startBands(bf) {
+    const wx = chasmDivideX(bf);
+    // Bands sit well clear of the divide on each side; U3 guarantees a path through a crossing.
+    const left = [wx - 5, wx - 4, wx - 3].map((x) => clampCol(bf, x));
+    const right = [wx + 3, wx + 4, wx + 5].map((x) => clampCol(bf, x));
+    return { party: columnBand(bf, left), monsters: columnBand(bf, right) };
+  },
+};
+
+/** Registered structural archetypes, keyed by id. */
+export const ARCHETYPES: Record<string, Archetype> = {
+  openCavern,
+  pillaredHall,
+  chokepointCorridor,
+  chasmSplit,
+};
 
 /** Derive the features the generator keys off, from the drawn monster set and the party's level. */
 export function deriveFeatures(

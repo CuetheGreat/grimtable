@@ -36,6 +36,12 @@ export interface Battlefield {
   /** Signed height in 5-ft steps; unused until the elevation phase. */
   elevation?: Int8Array;
   zones: Zone[];
+  /**
+   * Ordered deployment squares per side, set by an archetype when `makeBattlefield` picks one.
+   * `assignStartPositions` fills from the front of each list. Absent on a `blankBattlefield()`,
+   * where placement falls back to the column bands.
+   */
+  startBands?: { party: Coord[]; monsters: Coord[] };
 }
 
 export const BOARD_WIDTH = 20;
