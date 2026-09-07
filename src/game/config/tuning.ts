@@ -25,7 +25,9 @@ export const TUNING = {
    * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
    * emanating cone/cube geometry, downed PCs that roll death saves every round, and procedural
    * difficult terrain each cost the naive party a few points. 1.15 holds the 24-seed win rate
-   * at ~71-75% (TPKs f9–f15).
+   * at ~71-75% (TPKs f9–f15). The board-archetype pass (open cavern / pillared hall / chokepoint
+   * corridor / chasm split + a majority-ranged difficult belt) cut both ways and did not move
+   * the naive rate off ~71% — no re-fit was needed for the structural layer.
    */
   MONSTER_DAMAGE_SCALE: 1.15,
 
@@ -40,6 +42,15 @@ export const TUNING = {
    */
   GRID: {
     START_SEPARATION: 6,
+  },
+
+  /**
+   * Combat-board generation. `HAZARDS_ENABLED` gates the environmental-hazard overlay pass so a
+   * balance regression can be bisected between the structural archetypes and the hazard layer
+   * (the sim flips this flag; unit tests pass `makeBattlefield({ hazards })` directly).
+   */
+  BOARD: {
+    HAZARDS_ENABLED: true,
   },
 
   /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */
