@@ -190,8 +190,15 @@ export class GridEncounter {
       refs: Array<Character | Monster>,
       cols: number[],
       overrides?: Record<string, Coord>,
+      band?: Coord[],
     ) => {
-      const free = columnSquares(cols);
+      // An archetype-supplied deployment band (already ordered mid-row-outward) overrides the
+      // default column fill; widen/fallback geometry then keys off the band's own column span.
+      const free = band && band.length > 0 ? band.map((c) => ({ ...c })) : columnSquares(cols);
+      const spanCols =
+        band && band.length > 0
+          ? [Math.min(...band.map((c) => c.x)), Math.max(...band.map((c) => c.x))]
+          : cols;
       // A little jitter so runs don't all open in an identical formation. `slice` returns a
       // copy, so shuffle the prefix and write it back over the live array the loop iterates.
       if (free.length > refs.length) {
@@ -211,7 +218,7 @@ export class GridEncounter {
         // can push a token toward the enemy) once every listed square is taken.
         let spot: Coord | undefined = free.find((c) => footprintFree(c, n));
         if (!spot) {
-          const rightward = cols[0] < cols[cols.length - 1];
+          const rightward = spanCols[0] < spanCols[spanCols.length - 1];
           outer: for (const base of free) {
             for (let ex = 1; ex < 6; ex++) {
               const anchor = { x: rightward ? base.x + ex : base.x - ex, y: base.y };
@@ -222,7 +229,7 @@ export class GridEncounter {
             }
           }
         }
-        spot ??= { x: Math.min(cols[0], bf.width - n), y: Math.max(0, bf.height - n) };
+        spot ??= { x: Math.min(spanCols[0], bf.width - n), y: Math.max(0, bf.height - n) };
         out.set(ref.name, spot);
         claim(spot, n);
       }
@@ -235,8 +242,8 @@ export class GridEncounter {
     const monsterCols = [partyCols[2] + sep, partyCols[1] + sep, partyCols[0] + sep].map((x) =>
       Math.min(x, bf.width - 2),
     );
-    place(partyRefs, partyCols, partyStart);
-    place(monsters, monsterCols, monsterStart);
+    place(partyRefs, partyCols, partyStart, this.battlefield.startBands?.party);
+    place(monsters, monsterCols, monsterStart, this.battlefield.startBands?.monsters);
     return out;
   }
 
