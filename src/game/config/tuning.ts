@@ -28,10 +28,13 @@ export const TUNING = {
    * cavern / pillared hall / chokepoint corridor / chasm split + a majority-ranged difficult
    * belt) cut both ways and did not move the naive rate off ~71% at scale 1.15. The environmental
    * hazard layer (ember vent / spike pit / briar / noxious gas) plus a `suggest()` fix that stops
-   * a lone caster kiting a near-dead boss forever then dropped naive play to ~58% at 1.15, so
-   * 1.15 → 1.05. After the review-pass fixes (spike-pit Prone now one round not permanent,
-   * gas Poisoned cleared at combat end, hazards clear of Large monster footprints) the 24-seed
-   * naive win rate settles at ~67% (TPKs f8–f15, median win level 17) at 1.05.
+   * a lone caster kiting a near-dead boss forever pushed 1.15 → 1.05. Review-pass fixes then
+   * followed: spike-pit Prone is one round not permanent; gas Poisoned is cleared at combat end;
+   * hazards keep a footprint-sized margin from deployment squares but otherwise sit anywhere in
+   * the mid-field (an earlier over-tight zone had suppressed most elite/boss hazards). With
+   * hazards now firing on every elite/boss board, the 24-seed naive win rate is ~63% at 1.05
+   * (in the [0.55, 0.78] band, TPKs f8–f15, median win level 17). Scale is very sensitive here —
+   * 1.0 dropped it to ~46% — so re-fit in small steps.
    */
   MONSTER_DAMAGE_SCALE: 1.05,
 

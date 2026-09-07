@@ -306,7 +306,8 @@ export function applyHazardOverlay(
   if (pool.length === 0) return;
 
   // Off-limits squares: a footprint-sized ring around every deployment square (so a Large+
-  // monster's *body*, not just its anchor, stays clear of a hazard), and a chasm's divide column.
+  // monster's *body*, not just its anchor, ends up clear of a hazard on deployment), and a
+  // chasm's divide column.
   const bands = archetype.startBands(bf);
   const pad = Math.max(1, features.maxFootprint);
   const blocked = new Set<string>();
@@ -315,11 +316,11 @@ export function applyHazardOverlay(
       for (let dx = -pad; dx <= pad; dx++) blocked.add(ckey({ x: c.x + dx, y: c.y + dy }));
   const divideX = archetype.id === 'chasmSplit' ? chasmDivideX(bf) : -1;
 
-  // Keep hazards in the contested zone — within the x-span the two bands bracket — rather than
-  // in the dead margins or behind a deployment line where they never matter.
-  const bandXs = [...bands.party, ...bands.monsters].map((c) => c.x);
-  const zoneLo = Math.min(...bandXs);
-  const zoneHi = Math.max(...bandXs);
+  // Anchor zone: the mid-field, off the two deployment edges. The party advances east and the
+  // monsters west through this whole band, so a hazard anywhere in it is fought over — the
+  // padded band rings above are what keep hazards off the deployment squares themselves.
+  const zoneLo = 5;
+  const zoneHi = bf.width - 6;
 
   const free = (x: number, y: number): boolean =>
     inb(bf, x, y) &&
