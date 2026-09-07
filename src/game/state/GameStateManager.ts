@@ -86,6 +86,7 @@ import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnCo
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { GridEncounter } from '../combat/GridEncounter';
 import { makeBattlefield } from '../combat/battlefield';
+import type { HazardKind } from '../combat/hazards';
 import { Monster } from '../combat/Monster';
 import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';
 import { characterToStatBlock } from '../combat/characterToStatBlock';
@@ -796,7 +797,7 @@ export class GameStateManager {
       difficult: number[];
       halfCover: number[];
       /** Environmental hazard squares, each flattened to `y * width + x` with its kind. */
-      hazards: Array<{ index: number; kind: string }>;
+      hazards: Array<{ index: number; kind: HazardKind }>;
     };
     tokens: Array<{
       id: string;
@@ -2865,6 +2866,9 @@ export class GameStateManager {
     // Oath Stone "melee only" — a one-fight oath resolved here, before `this.combat` is dropped.
     const hadMeleeOath = this.oath?.kind === 'melee-only';
     const meleeOathBroke = hadMeleeOath && this.combat.pcUsedRangedOrSpell();
+    // A PC that ended the fight standing in noxious gas keeps Poisoned until it's cleared here —
+    // there is no out-of-combat tick for it.
+    this.combat.endCombatCleanup();
     this.combat = null;
     this.pendingEncounter = null;
     // The round-1 aura buff is combat-scoped — make sure it never rides past the fight.

@@ -712,7 +712,7 @@ function CombatView() {
   const wallSet = new Set(bf.walls);
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
-  const hazardMap = new Map(bf.hazards.map((h) => [h.index, h.kind as HazardGlyphKind]));
+  const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
   const reachSet = new Set(
     moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
   );

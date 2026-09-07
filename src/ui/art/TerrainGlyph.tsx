@@ -11,7 +11,10 @@
  * @module ui/art/TerrainGlyph
  */
 
-export type HazardGlyphKind = 'emberVent' | 'spikePit' | 'briar' | 'noxiousGas';
+import type { HazardKind } from '../../game/combat/hazards';
+
+/** UI alias bound to the game-side hazard union so a new hazard kind forces a glyph + label. */
+export type HazardGlyphKind = HazardKind;
 export type TerrainGlyphKind = 'wall' | 'difficult' | 'cover' | HazardGlyphKind;
 
 const PATHS: Record<TerrainGlyphKind, React.ReactNode> = {

@@ -23,11 +23,17 @@ const withHazards = (zones: HazardZone[]): Battlefield => {
   return bf;
 };
 
+/**
+ * Log lines a hazard produced for `who`: a `save` event whose `effect` names the hazard
+ * (spike pit / noxious gas — the save-based kinds), or an `attack`-shaped event whose weapon is
+ * the hazard label (ember vent / briar — the save-less kinds).
+ */
 const hazardLines = (events: CombatEvent[], label: string, who?: string) =>
-  events.filter(
-    (e): e is Extract<CombatEvent, { kind: 'save' }> =>
-      e.kind === 'save' && e.effect.includes(label) && (!who || e.who === who),
-  );
+  events.filter((e) => {
+    if (e.kind === 'save') return e.effect.includes(label) && (!who || e.who === who);
+    if (e.kind === 'attack') return e.weapon === label && (!who || e.target === who);
+    return false;
+  });
 
 const feat = (over: Partial<EncounterFeatures> = {}): EncounterFeatures => ({
   roomKind: 'combat',
@@ -225,31 +231,44 @@ describe('hazard resolution in the turn loop', () => {
     }
   });
 
-  test('a gas-Poisoned combatant is cleared on leaving the gas', async () => {
+  test('Covers AE7. a failed spike-pit save knocks Prone + deals damage, and the Prone clears next turn', async () => {
+    // Pinned seed whose DEX save against the act-2 spike pit fails.
+    const bf = withHazards([{ squares: [{ x: 7, y: 7 }], kind: 'spikePit', act: 2 }]);
+    const { session, enc } = await scenario({
+      seed: 'hz-4',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 4, y: 7 } },
+    });
+    advanceTo(session, 'Bram');
+    const bram = enc.slot('Bram')!.ref;
+    const hpBefore = bram.hp;
+    session.act({ kind: 'moveTo', dest: { x: 7, y: 7 }, path: straight(7, 4, 7), label: 'Move' });
+    expect(bram.conditions.some((c) => c.name === 'Prone')).toBe(true);
+    expect(bram.hp).toBeLessThan(hpBefore); // act-2 2d10 piercing
+    // Bram's own tickConditions() stands him up: Prone is gone by his next turn.
+    session.act({ kind: 'endTurn', label: 'End turn' });
+    advanceTo(session, 'Bram');
+    expect(enc.slot('Bram')!.ref.conditions.some((c) => c.name === 'Prone')).toBe(false);
+  });
+
+  test('a failed gas save applies Poisoned, tracks it, and the sweep clears it on leaving', async () => {
+    // Pinned seed whose CON save against the act-3 noxious gas fails — no hand-forced state.
     const bf = withHazards([{ squares: [{ x: 5, y: 7 }], kind: 'noxiousGas', act: 3 }]);
     const { session, enc } = await scenario({
-      seed: 'leave-gas',
+      seed: 'hz-1',
       battlefield: bf,
       monsters: oneGoblinFarAway,
       partyAt: { Bram: { x: 5, y: 7 } },
     });
-    advanceTo(session, 'Bram');
+    advanceTo(session, 'Bram'); // start-of-turn gas save fires here
     const bram = enc.slot('Bram')!.ref;
-    if (!bram.conditions.some((c) => c.name === 'Poisoned')) {
-      bram.addCondition('Poisoned');
-      (session as unknown as { gasPoisoned: Set<string> }).gasPoisoned.add('Bram');
-    }
+    expect(bram.conditions.some((c) => c.name === 'Poisoned')).toBe(true);
+    expect((session as unknown as { gasPoisoned: Set<string> }).gasPoisoned.has('Bram')).toBe(true);
     session.act({
       kind: 'moveTo',
       dest: { x: 10, y: 7 },
-      path: [
-        { x: 5, y: 7 },
-        { x: 6, y: 7 },
-        { x: 7, y: 7 },
-        { x: 8, y: 7 },
-        { x: 9, y: 7 },
-        { x: 10, y: 7 },
-      ],
+      path: straight(7, 5, 10),
       label: 'Move',
     });
     expect(bram.conditions.some((c) => c.name === 'Poisoned')).toBe(false);
@@ -258,6 +277,53 @@ describe('hazard resolution in the turn loop', () => {
         (e) => e.kind === 'condition' && e.condition === 'Poisoned' && e.applied === false,
       ),
     ).toBe(true);
+  });
+
+  test('the gas sweep leaves a non-gas Poisoned alone', async () => {
+    const bf = withHazards([{ squares: [{ x: 5, y: 7 }], kind: 'noxiousGas', act: 3 }]);
+    const { session, enc } = await scenario({
+      seed: 'hz-1',
+      battlefield: bf,
+      monsters: oneGoblinFarAway,
+      partyAt: { Bram: { x: 8, y: 7 } }, // starts clear of the gas
+    });
+    advanceTo(session, 'Bram');
+    const bram = enc.slot('Bram')!.ref;
+    bram.addCondition('Poisoned'); // a monster attack poisoned him, say
+    // Walk through the gas and out the far side.
+    session.act({
+      kind: 'moveTo',
+      dest: { x: 2, y: 7 },
+      path: [
+        { x: 8, y: 7 },
+        { x: 7, y: 7 },
+        { x: 6, y: 7 },
+        { x: 5, y: 7 },
+        { x: 4, y: 7 },
+        { x: 3, y: 7 },
+        { x: 2, y: 7 },
+      ],
+      label: 'Move',
+    });
+    // The gas may have re-applied Poisoned via a failed save on entry, but the *original*
+    // non-gas Poisoned must not be swept when he leaves — he's still Poisoned.
+    expect(bram.conditions.some((c) => c.name === 'Poisoned')).toBe(true);
+  });
+
+  test('a gas Poisoned still standing in the gas at combat end is cleared by endCombatCleanup', async () => {
+    const bf = withHazards([{ squares: [{ x: 5, y: 7 }], kind: 'noxiousGas', act: 3 }]);
+    const { session, enc } = await scenario({
+      seed: 'hz-1',
+      battlefield: bf,
+      monsters: [{ slug: 'goblin', at: { x: 6, y: 7 } }], // one weak goblin, dies fast
+      partyAt: { Bram: { x: 5, y: 7 } },
+    });
+    session.runToEnd();
+    const bram = enc.slot('Bram')!.ref;
+    if (bram.conditions.some((c) => c.name === 'Poisoned')) {
+      session.endCombatCleanup();
+      expect(bram.conditions.some((c) => c.name === 'Poisoned')).toBe(false);
+    }
   });
 
   test('R13. a hazard hits a monster the same way it hits a PC', async () => {

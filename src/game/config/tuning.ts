@@ -29,7 +29,9 @@ export const TUNING = {
    * belt) cut both ways and did not move the naive rate off ~71% at scale 1.15. The environmental
    * hazard layer (ember vent / spike pit / briar / noxious gas) plus a `suggest()` fix that stops
    * a lone caster kiting a near-dead boss forever then dropped naive play to ~58% at 1.15, so
-   * 1.15 → 1.05 restores the 24-seed win rate to ~71% (TPKs f9–f15).
+   * 1.15 → 1.05. After the review-pass fixes (spike-pit Prone now one round not permanent,
+   * gas Poisoned cleared at combat end, hazards clear of Large monster footprints) the 24-seed
+   * naive win rate settles at ~67% (TPKs f8–f15, median win level 17) at 1.05.
    */
   MONSTER_DAMAGE_SCALE: 1.05,
 

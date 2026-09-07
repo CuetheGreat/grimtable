@@ -8,7 +8,6 @@
  * @module game/combat/battlefield
  */
 
-import { Seed } from '../rng/seed';
 import type { Coord } from './grid';
 import type { Monster } from './Monster';
 import type { HazardKind, HazardZone } from './hazards';
@@ -112,7 +111,7 @@ export function blankBattlefield(width = BOARD_WIDTH, height = BOARD_HEIGHT): Ba
 
 /**
  * Options that shape a generated board to the fight. All optional and threaded in by later units —
- * `makeBattlefield` currently only accepts the shape so callers can be updated once.
+ * Steers archetype selection and the hazard overlay.
  */
 export interface MakeBattlefieldOpts {
   /** The drawn monster set — lets the generator pick an archetype suited to the pack. */
@@ -128,12 +127,12 @@ export interface MakeBattlefieldOpts {
 }
 
 /**
- * A battlefield for a procedural encounter. Deterministic in `seed`. Two passes: a structural
+ * A battlefield for a procedural encounter. Deterministic in `seed`. Three passes: a structural
  * archetype (open cavern, pillared hall, chokepoint corridor, chasm split) stamps walls /
- * difficult terrain / cover and sets the deployment bands; then a majority-ranged pack adds a
- * difficult-terrain belt between the lines. The hazard-overlay pass lands in a later unit. The
- * board is guaranteed path-connected (see {@link stampConnected}). `opts.monsters` /
- * `opts.partyLevel` steer archetype selection; with neither, a lone open cavern is the default.
+ * difficult terrain / cover and sets the deployment bands; a majority-ranged pack adds a
+ * difficult-terrain belt between the lines; the hazard overlay lays 0–N typed hazard regions.
+ * The board is guaranteed path-connected (see {@link stampConnected}). `opts.monsters` /
+ * `opts.partyLevel` steer archetype selection; with neither, a low-variety open cavern results.
  */
 export function makeBattlefield(
   kind: BattlefieldKind,
@@ -142,11 +141,13 @@ export function makeBattlefield(
 ): Battlefield {
   const base = `${seed}:battlefield:${kind}`;
   const features = deriveFeatures(opts.monsters ?? [], opts.partyLevel ?? 1, kind);
-  const selected = selectArchetype(features, new Seed(`${base}:select`));
+  const selected = selectArchetype(features, `${base}:select`);
   const { bf, archetypeId } = stampConnected(selected, `${base}:stamp`, features);
   const archetype = ARCHETYPES[archetypeId];
   const bands = archetype.startBands(bf);
-  if (features.rangedFraction >= RANGED_BELT_THRESHOLD) applyRangedBelt(bf, bands);
+  if (features.rangedFraction >= RANGED_BELT_THRESHOLD) {
+    applyRangedBelt(bf, bands, archetype.id === 'chasmSplit' ? Math.floor(bf.width / 2) : -1);
+  }
   bf.startBands = bands;
 
   if (opts.hazards ?? TUNING.BOARD.HAZARDS_ENABLED) {

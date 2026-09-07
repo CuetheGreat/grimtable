@@ -33,10 +33,12 @@ describe('balance sim — 24-seed aggregate', () => {
 
       const wins = results.filter((r) => r.outcome === 'victory');
       const losses = results.filter((r) => r.outcome === 'game_over');
+      const stalled = results.filter((r) => r.stalled);
       const winRate = wins.length / results.length;
 
       const tpkFloors: Record<number, number> = {};
-      for (const r of losses) tpkFloors[r.floor] = (tpkFloors[r.floor] ?? 0) + 1;
+      for (const r of losses.filter((r) => !r.stalled))
+        tpkFloors[r.floor] = (tpkFloors[r.floor] ?? 0) + 1;
 
       console.log(`\n=== BALANCE SIM  (${results.length} seeds) ===`);
       console.log(
@@ -85,6 +87,10 @@ describe('balance sim — 24-seed aggregate', () => {
       );
 
       // --- Balance bands (see docs/core-gameplay-design.md §10-11) ---------------------------
+      // The auto-player must always reach a terminal state — a stalled fight is a bug in
+      // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
+      if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
+      expect(stalled.length).toBe(0);
       // Naive play should win ~65%: enough headroom for a thinking player, TPK still real.
       expect(winRate).toBeGreaterThanOrEqual(0.55);
       expect(winRate).toBeLessThanOrEqual(0.78);

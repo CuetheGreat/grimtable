@@ -74,6 +74,79 @@ describe('Covers AE3. a chokepoint board resolves even with unreachable back ran
   });
 });
 
+describe('R5. chokepoint geometry keeps the pack behind the wall', () => {
+  test('the wall spine sits left of the monster deployment band', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chokepointCorridor.stamp(bf, new Seed('r5-choke'), FEATURES);
+    const bands = ARCHETYPES.chokepointCorridor.startBands(bf);
+    // The busiest wall column is the spine.
+    const byCol = new Map<number, number>();
+    for (let y = 0; y < bf.height; y++)
+      for (let x = 0; x < bf.width; x++)
+        if (bf.wall[y * bf.width + x]) byCol.set(x, (byCol.get(x) ?? 0) + 1);
+    const spine = [...byCol.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const minMonsterX = Math.min(...bands.monsters.map((c) => c.x));
+    const maxPartyX = Math.max(...bands.party.map((c) => c.x));
+    expect(maxPartyX).toBeLessThan(spine); // party is on the near side of the wall
+    expect(minMonsterX).toBeGreaterThan(spine); // monsters must come through the gap
+    // No deployment square is a wall.
+    for (const c of [...bands.party, ...bands.monsters])
+      expect(bf.wall[c.y * bf.width + c.x]).toBe(false);
+  });
+});
+
+describe('R16. the auto-player always reaches a terminal state', () => {
+  test('runToEnd returns true on a normal fight', async () => {
+    const { session } = await scenario({
+      seed: 'r16-normal',
+      battlefield: board('openCavern', null, 'r16'),
+      monsters: [{ slug: 'goblin', at: { x: 15, y: 7 } }],
+    });
+    expect(session.runToEnd()).toBe(true);
+    expect(session.isOver()).toBe(true);
+  });
+
+  test('runToEnd returns false (does not hang) on an unresolvable stalemate', async () => {
+    // A full-height wall between the lines: monsters carry no movement budget so they can never
+    // reach the party, the party can never reach them, and no HP changes. The no-progress
+    // breaker must trip and return false within maxSteps rather than spinning.
+    const bf = blankBattlefield();
+    for (let y = 0; y < bf.height; y++) bf.wall[y * bf.width + 10] = true;
+    const { session } = await scenario({
+      seed: 'stalemate',
+      battlefield: bf,
+      monsters: [{ slug: 'goblin', at: { x: 18, y: 7 } }],
+      partyAt: { Bram: { x: 2, y: 7 }, Wren: { x: 2, y: 6 }, Piety: { x: 2, y: 8 }, Sable: { x: 3, y: 7 } },
+    });
+    const resolved = session.runToEnd(3000);
+    expect(resolved).toBe(false);
+    expect(session.isOver()).toBe(false);
+  });
+});
+
+describe('a Large mover takes a hazard under its footprint', () => {
+  test('a Large brown bear closing across a briar band is nicked (footprint, not just anchor)', async () => {
+    // A full-height 2-wide briar band: a melee-only Large brown bear (2x2) closing on the party
+    // from the right must cross it, and its body — not just its anchor — should trigger the briar.
+    const bf = blankBattlefield();
+    const briar: { x: number; y: number }[] = [];
+    for (let y = 0; y < bf.height; y++) briar.push({ x: 11, y }, { x: 12, y });
+    bf.hazards = [{ squares: briar, kind: 'briar', act: 2 }];
+    for (const s of briar) bf.terrain[s.y * bf.width + s.x] = 'difficult';
+    const { session } = await scenario({
+      seed: 'bear-briar',
+      battlefield: bf,
+      monsters: [{ slug: 'brown-bear', label: 'Bear', at: { x: 17, y: 7 } }],
+      partyAt: { Bram: { x: 2, y: 7 }, Wren: { x: 2, y: 6 }, Piety: { x: 2, y: 8 }, Sable: { x: 3, y: 7 } },
+    });
+    session.runToEnd();
+    const briarHits = session.log.events.filter(
+      (e) => e.kind === 'attack' && e.weapon === 'Briar' && e.target === 'Bear',
+    );
+    expect(briarHits.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
 describe('board + run determinism', () => {
   test('same seed + monsters -> identical board layers', () => {
     const a = makeBattlefield('elite', 'det-run', { partyLevel: 8 });

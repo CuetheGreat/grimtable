@@ -241,7 +241,7 @@ describe('makeBattlefield opts (signature only at this stage)', () => {
     const count = (f: EncounterFeatures, want: string) => {
       let n = 0;
       for (let s = 0; s < 200; s++)
-        if (selectArchetype(f, new Seed(`sel-${want}-${s}`)).id === want) n++;
+        if (selectArchetype(f, `sel-${want}-${s}`).id === want) n++;
       return n;
     };
     expect(count(lone, 'pillaredHall')).toBeGreaterThan(count(pack, 'pillaredHall'));
@@ -253,7 +253,7 @@ describe('makeBattlefield opts (signature only at this stage)', () => {
     const count = (f: EncounterFeatures) => {
       let n = 0;
       for (let s = 0; s < 200; s++)
-        if (selectArchetype(f, new Seed(`ck-${f.monsterCount}-${s}`)).id === 'chokepointCorridor') n++;
+        if (selectArchetype(f, `ck-${f.monsterCount}-${s}`).id === 'chokepointCorridor') n++;
       return n;
     };
     expect(count(pack)).toBeGreaterThan(count(solo));
@@ -268,7 +268,7 @@ describe('makeBattlefield opts (signature only at this stage)', () => {
     const fOgre = deriveFeatures(loneOgre, 5, 'combat');
     const tally = (f: EncounterFeatures, id: string) => {
       let n = 0;
-      for (let s = 0; s < 300; s++) if (selectArchetype(f, new Seed(`ae1-${id}-${s}`)).id === id) n++;
+      for (let s = 0; s < 300; s++) if (selectArchetype(f, `ae1-${id}-${s}`).id === id) n++;
       return n;
     };
     expect(tally(fPack, 'chokepointCorridor')).toBeGreaterThan(tally(fPack, 'openCavern'));

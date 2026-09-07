@@ -1,8 +1,8 @@
 /**
  * Combat-board archetypes: hand-authored structural layouts (open cavern, pillared hall,
  * chokepoint corridor, chasm split) that stamp walls / difficult terrain / half-cover into a
- * {@link Battlefield}, plus the encounter-feature derivation the selector keys off. The registry
- * is filled in by a later unit; this module establishes the abstraction and feature derivation.
+ * {@link Battlefield}, the encounter-feature derivation the selector keys off, the seeded
+ * weighted picker, the flood-fill connectivity guarantee, and the typed hazard overlay.
  *
  * @module game/combat/battlefieldArchetypes
  */
@@ -51,6 +51,8 @@ export interface Archetype {
 /*  Stamp helpers                                                             */
 /* -------------------------------------------------------------------------- */
 
+// x,y-arity local helpers: the stamp loops call these thousands of times, so they take bare
+// coords rather than allocating a `Coord` per call the way `grid.ts` `inBounds` does.
 const bidx = (bf: Battlefield, x: number, y: number): number => y * bf.width + x;
 const inb = (bf: Battlefield, x: number, y: number): boolean =>
   x >= 0 && y >= 0 && x < bf.width && y < bf.height;
@@ -139,11 +141,24 @@ const pillaredHall: Archetype = {
   hazardAffinity: ['emberVent', 'noxiousGas'],
 };
 
+/** The column the chokepoint wall occupies — left of centre so the party actually holds the gap
+ *  and the monsters (placed to its right by `chokepointBands`) must funnel through it. */
+const chokepointWallX = (bf: Battlefield): number => Math.floor(bf.width * 0.4);
+
+/** Party at the left edge; monsters just right of the wall so they have to come through the gap. */
+function chokepointBands(bf: Battlefield): { party: Coord[]; monsters: Coord[] } {
+  const wx = chokepointWallX(bf);
+  return {
+    party: columnBand(bf, [1, 2, 3]),
+    monsters: columnBand(bf, [wx + 2, wx + 3, wx + 4].map((x) => clampCol(bf, x))),
+  };
+}
+
 /** Two wall blocks leave a central gap (>= 2 wide) the party can hold; rough ground at the mouth. */
 const chokepointCorridor: Archetype = {
   id: 'chokepointCorridor',
   stamp(bf, rng) {
-    const wx = rng.nextInt(8, Math.min(12, bf.width - 5));
+    const wx = chokepointWallX(bf);
     const gapTop = midRow(bf) - 1; // a 2-wide gap centred on the mid row
     const gapBot = gapTop + 1;
     for (let y = 0; y < bf.height; y++) {
@@ -157,7 +172,7 @@ const chokepointCorridor: Archetype = {
       setDifficult(bf, wx + dx, gapBot + 1);
     }
   },
-  startBands: (bf) => edgeBands(bf),
+  startBands: (bf) => chokepointBands(bf),
   hazardAffinity: ['emberVent', 'spikePit', 'briar'],
 };
 
@@ -215,8 +230,10 @@ export const RANGED_BELT_THRESHOLD = 0.5;
 /** A numerous pack (this many monsters or more) biases toward a holdable chokepoint. */
 const NUMEROUS_PACK = 4;
 
-/** Seeded weighted archetype pick, keyed off room kind and monster composition. */
-export function selectArchetype(features: EncounterFeatures, rng: Seed): Archetype {
+/** Seeded weighted archetype pick, keyed off room kind and monster composition. Takes a seed
+ *  string and builds its own `Seed`, matching `stampConnected` / `applyHazardOverlay`. */
+export function selectArchetype(features: EncounterFeatures, seed: string): Archetype {
+  const rng = new Seed(seed);
   const w: Record<string, number> = { ...BASE_WEIGHTS[features.roomKind] };
   if (features.maxFootprint >= 2 && features.monsterCount <= 2) w.pillaredHall *= 3;
   if (features.monsterCount >= NUMEROUS_PACK) w.chokepointCorridor *= 3;
@@ -236,15 +253,21 @@ export function selectArchetype(features: EncounterFeatures, rng: Seed): Archety
  * bands — the majority-ranged modifier. Difficult terrain only (never walls), so it slows the
  * approach without affecting line of sight or the connectivity guarantee.
  */
-export function applyRangedBelt(bf: Battlefield, bands: { party: Coord[]; monsters: Coord[] }): void {
+export function applyRangedBelt(
+  bf: Battlefield,
+  bands: { party: Coord[]; monsters: Coord[] },
+  avoidX = -1,
+): void {
   if (bands.party.length === 0 || bands.monsters.length === 0) return;
   const maxP = Math.max(...bands.party.map((c) => c.x));
   const minM = Math.min(...bands.monsters.map((c) => c.x));
   if (minM - maxP < 4) return; // no clear ground between the lines
-  const beltX = Math.floor((maxP + minM) / 2);
+  let beltX = Math.floor((maxP + minM) / 2);
+  // Never lay the belt on a chasm's sole crossing column (`avoidX`) — nudge it toward the party.
+  if (beltX === avoidX || beltX + 1 === avoidX) beltX = Math.max(maxP + 1, avoidX - 2);
   for (let y = 0; y < bf.height; y++) {
     setDifficult(bf, beltX, y);
-    if (y % 2 === 0) setDifficult(bf, beltX + 1, y);
+    if (y % 2 === 0 && beltX + 1 !== avoidX) setDifficult(bf, beltX + 1, y);
   }
 }
 
@@ -282,18 +305,27 @@ export function applyHazardOverlay(
   );
   if (pool.length === 0) return;
 
-  // Squares off-limits: within Chebyshev 1 of any band square, and (for a divide) its column.
+  // Off-limits squares: a footprint-sized ring around every deployment square (so a Large+
+  // monster's *body*, not just its anchor, stays clear of a hazard), and a chasm's divide column.
   const bands = archetype.startBands(bf);
+  const pad = Math.max(1, features.maxFootprint);
   const blocked = new Set<string>();
   for (const c of [...bands.party, ...bands.monsters])
-    for (const nb of [c, ...neighbors8(c)]) blocked.add(ckey(nb));
+    for (let dy = -pad; dy <= pad; dy++)
+      for (let dx = -pad; dx <= pad; dx++) blocked.add(ckey({ x: c.x + dx, y: c.y + dy }));
   const divideX = archetype.id === 'chasmSplit' ? chasmDivideX(bf) : -1;
+
+  // Keep hazards in the contested zone — within the x-span the two bands bracket — rather than
+  // in the dead margins or behind a deployment line where they never matter.
+  const bandXs = [...bands.party, ...bands.monsters].map((c) => c.x);
+  const zoneLo = Math.min(...bandXs);
+  const zoneHi = Math.max(...bandXs);
 
   const free = (x: number, y: number): boolean =>
     inb(bf, x, y) &&
     !isWallAt(bf, { x, y }) &&
-    x >= 5 &&
-    x <= bf.width - 6 &&
+    x >= zoneLo &&
+    x <= zoneHi &&
     y >= 1 &&
     y <= bf.height - 2 &&
     x !== divideX &&
@@ -304,8 +336,8 @@ export function applyHazardOverlay(
     const kind = pool[rng.nextInt(0, pool.length - 1)];
     // Find a free anchor, then grow a 1–3 square cluster around it.
     let anchor: Coord | null = null;
-    for (let tries = 0; tries < 30 && !anchor; tries++) {
-      const c = { x: rng.nextInt(5, bf.width - 6), y: rng.nextInt(1, bf.height - 2) };
+    for (let tries = 0; tries < 80 && !anchor; tries++) {
+      const c = { x: rng.nextInt(zoneLo, zoneHi), y: rng.nextInt(1, bf.height - 2) };
       if (free(c.x, c.y)) anchor = c;
     }
     if (!anchor) continue;

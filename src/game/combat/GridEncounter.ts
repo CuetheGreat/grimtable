@@ -215,14 +215,16 @@ export class GridEncounter {
           claim(override, n);
           continue;
         }
-        // Prefer any in-band cell whose n×n block is free; only widen the column band (which
-        // can push a token toward the enemy) once every listed square is taken.
+        // Prefer any in-band cell whose n×n block is free; only widen the band once every listed
+        // square is taken. Widen *toward the enemy* — `cols` is caller-ordered by side (party
+        // ascending, monsters descending), so its endpoints give the direction even when an
+        // archetype band replaced the actual squares.
         let spot: Coord | undefined = free.find((c) => footprintFree(c, n));
+        const towardEnemy = cols[0] < cols[cols.length - 1] ? 1 : -1;
         if (!spot) {
-          const rightward = spanCols[0] < spanCols[spanCols.length - 1];
           outer: for (const base of free) {
             for (let ex = 1; ex < 6; ex++) {
-              const anchor = { x: rightward ? base.x + ex : base.x - ex, y: base.y };
+              const anchor = { x: base.x + towardEnemy * ex, y: base.y };
               if (footprintFree(anchor, n)) {
                 spot = anchor;
                 break outer;
@@ -230,7 +232,9 @@ export class GridEncounter {
             }
           }
         }
-        spot ??= { x: Math.min(spanCols[0], bf.width - n), y: Math.max(0, bf.height - n) };
+        // Last-resort clamp onto the side's near edge.
+        const nearCol = towardEnemy > 0 ? Math.min(...spanCols) : Math.max(...spanCols);
+        spot ??= { x: Math.max(0, Math.min(nearCol, bf.width - n)), y: Math.max(0, bf.height - n) };
         out.set(ref.name, spot);
         claim(spot, n);
       }
