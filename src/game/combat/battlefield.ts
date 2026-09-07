@@ -11,6 +11,8 @@
 import { Seed } from '../rng/seed';
 import type { Coord } from './grid';
 import { ckey } from './grid';
+import type { Monster } from './Monster';
+import type { HazardKind } from './hazards';
 
 export type TerrainKind = 'open' | 'difficult';
 
@@ -88,12 +90,35 @@ export function blankBattlefield(width = BOARD_WIDTH, height = BOARD_HEIGHT): Ba
 }
 
 /**
+ * Options that shape a generated board to the fight. All optional and threaded in by later units —
+ * `makeBattlefield` currently only accepts the shape so callers can be updated once.
+ */
+export interface MakeBattlefieldOpts {
+  /** The drawn monster set — lets the generator pick an archetype suited to the pack. */
+  monsters?: Monster[];
+  /** Party level, for act-scaled hazard damage / save DCs. */
+  partyLevel?: number;
+  /** Hazard-overlay toggle; when unset the generator falls back to the tuning flag. */
+  hazards?: boolean;
+  /** Hazard kinds the encounter/pack asks for, on top of the archetype's affinity. */
+  hazardRequest?: readonly HazardKind[];
+  /** Hazard kinds the encounter/pack forbids. */
+  hazardForbid?: readonly HazardKind[];
+}
+
+/**
  * A battlefield for a procedural encounter. Deterministic in `seed`. Obstacle density is
  * deliberately light for now — walls and difficult terrain are populated more aggressively by the
  * tactical-depth phase, gated on the balance sim. Boss rooms get a couple of pillars so a lone
  * apex creature is not simply kited around an empty field.
  */
-export function makeBattlefield(kind: BattlefieldKind, seed: string): Battlefield {
+export function makeBattlefield(
+  kind: BattlefieldKind,
+  seed: string,
+  // `_`-prefixed: accepted now so every call site can be updated once; consumed by the
+  // archetype-selection unit, which drops the underscore.
+  _opts: MakeBattlefieldOpts = {},
+): Battlefield {
   const bf = blankBattlefield();
   const rng = new Seed(`${seed}:battlefield:${kind}`);
   const set = (arr: boolean[], c: Coord) => {
