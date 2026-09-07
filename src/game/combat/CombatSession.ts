@@ -1267,8 +1267,10 @@ export class CombatSession {
     }
 
     // A caster caught in reach of an enemy backs off to the reachable square farthest from all
-    // enemies before doing anything else.
-    if (isCaster && enemyInReach && moveChoice && moveChoice.reachable.length > 0) {
+    // enemies before doing anything else. Exception: when it is the *last* enemy standing, kiting
+    // is futile (it just chases) — stand and fight, or a caster-only party stalls the fight out.
+    const loneEnemyInReach = enemyInReach && this.enc.enemiesOf(this.turn.actorId).length === 1;
+    if (isCaster && enemyInReach && !loneEnemyInReach && moveChoice && moveChoice.reachable.length > 0) {
       const foes = this.enc.enemiesOf(this.turn.actorId);
       const distToNearestFoe = (sq: Coord) => Math.min(...foes.map((e) => chebyshev(sq, e.pos)));
       const safest = [...moveChoice.reachable].sort(
@@ -1382,7 +1384,22 @@ export class CombatSession {
   /** Auto-play to a terminal state using `suggest()` each PC turn. */
   runToEnd(maxSteps = 4000): void {
     let steps = 0;
+    // No-progress breaker: if the total HP on the board hasn't moved for this many rounds, the
+    // auto-player is oscillating (e.g. a caster kiting a boss it can't finish). Bail rather than
+    // burn the whole step budget — the caller treats an unresolved fight as a loss.
+    const totalHp = () =>
+      [...this.enc.party.members, ...this.enc.monsters].reduce((s, c) => s + Math.max(0, c.hp), 0);
+    let lastHp = totalHp();
+    let lastRound = this.enc.round;
+    let stallRounds = 0;
     while (!this.isOver() && steps++ < maxSteps) {
+      if (this.enc.round !== lastRound) {
+        lastRound = this.enc.round;
+        const hp = totalHp();
+        stallRounds = hp === lastHp ? stallRounds + 1 : 0;
+        lastHp = hp;
+        if (stallRounds >= 40) return;
+      }
       if (!this.turn.isPC) {
         // advanceThroughNonPlayers already ran in the constructor / after endTurn; safety net:
         this.endTurn();

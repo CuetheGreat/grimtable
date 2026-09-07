@@ -24,12 +24,14 @@ export const TUNING = {
    * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
    * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
    * emanating cone/cube geometry, downed PCs that roll death saves every round, and procedural
-   * difficult terrain each cost the naive party a few points. 1.15 holds the 24-seed win rate
-   * at ~71-75% (TPKs f9–f15). The board-archetype pass (open cavern / pillared hall / chokepoint
-   * corridor / chasm split + a majority-ranged difficult belt) cut both ways and did not move
-   * the naive rate off ~71% — no re-fit was needed for the structural layer.
+   * difficult terrain each cost the naive party a few points. The board-archetype pass (open
+   * cavern / pillared hall / chokepoint corridor / chasm split + a majority-ranged difficult
+   * belt) cut both ways and did not move the naive rate off ~71% at scale 1.15. The environmental
+   * hazard layer (ember vent / spike pit / briar / noxious gas) plus a `suggest()` fix that stops
+   * a lone caster kiting a near-dead boss forever then dropped naive play to ~58% at 1.15, so
+   * 1.15 → 1.05 restores the 24-seed win rate to ~71% (TPKs f9–f15).
    */
-  MONSTER_DAMAGE_SCALE: 1.15,
+  MONSTER_DAMAGE_SCALE: 1.05,
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,

@@ -157,7 +157,13 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       fights++;
       const enc = snap.pendingEncounter;
       const before = party.members.map((m) => Math.max(0, m.hp));
-      await gsm.execute({ type: 'resolveCombat' });
+      // A fight that runToEnd() can't resolve (auto-player stalemate) is retried a bounded number
+      // of times, then abandoned as a loss rather than spinning the driver's whole guard budget.
+      let combatTries = 0;
+      while (gsm.snapshot().phase === 'combat' && combatTries++ < 30) {
+        await gsm.execute({ type: 'resolveCombat' });
+      }
+      if (gsm.snapshot().phase === 'combat') break; // unresolved -> treated as game_over below
       const after = party.members.map((m) => Math.max(0, m.hp));
       const dmg = before.map((b, i) => b - after[i]);
       if (trace) {
