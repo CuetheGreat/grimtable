@@ -85,7 +85,7 @@ import { floorDifficulty } from '../dungeon/config';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { GridEncounter } from '../combat/GridEncounter';
-import { makeBattlefield } from '../combat/battlefield';
+import { makeBattlefield } from '../combat/battlefieldArchetypes';
 import type { HazardKind } from '../combat/hazards';
 import { Monster } from '../combat/Monster';
 import { loadStatBlock, type SrdStatBlock } from '../../data/monsterSource';

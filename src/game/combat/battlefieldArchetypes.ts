@@ -8,11 +8,34 @@
  */
 
 import { ckey, inBounds, neighbors8, type Coord } from './grid';
-import { blankBattlefield, isWallAt, type Battlefield, type BattlefieldKind } from './battlefield';
+import {
+  blankBattlefield,
+  columnBand,
+  isWallAt,
+  type Battlefield,
+  type BattlefieldKind,
+} from './battlefield';
 import type { Monster } from './Monster';
 import { HAZARDS, type HazardKind } from './hazards';
 import { Seed } from '../rng/seed';
 import { TUNING } from '../config/tuning';
+
+/**
+ * Options that shape a generated board to the fight. `monsters` / `partyLevel` steer archetype
+ * selection and act-scaled hazards; the hazard fields gate and bias the overlay pass.
+ */
+export interface MakeBattlefieldOpts {
+  /** The drawn monster set — lets the generator pick an archetype suited to the pack. */
+  monsters?: Monster[];
+  /** Party level, for act-scaled hazard damage / save DCs. */
+  partyLevel?: number;
+  /** Hazard-overlay toggle; when unset the generator falls back to `TUNING.BOARD.HAZARDS_ENABLED`. */
+  hazards?: boolean;
+  /** Hazard kinds the encounter/pack asks for, on top of the archetype's affinity. */
+  hazardRequest?: readonly HazardKind[];
+  /** Hazard kinds the encounter/pack forbids. */
+  hazardForbid?: readonly HazardKind[];
+}
 
 /**
  * The run act (1 | 2 | 3), derived from party level rather than floor. `makeBattlefield` is handed
@@ -68,19 +91,6 @@ const setCover = (bf: Battlefield, x: number, y: number): void => {
 };
 
 const midRow = (bf: Battlefield): number => Math.floor(bf.height / 2);
-
-/** Non-wall cells in `cols`, ordered from the mid row outward (mirrors the old column fill). */
-function columnBand(bf: Battlefield, cols: number[]): Coord[] {
-  const mid = midRow(bf);
-  const rows: number[] = [mid];
-  for (let d = 1; d < bf.height; d++) {
-    if (mid - d >= 0) rows.push(mid - d);
-    if (mid + d < bf.height) rows.push(mid + d);
-  }
-  const out: Coord[] = [];
-  for (const y of rows) for (const x of cols) if (inb(bf, x, y) && !isWallAt(bf, { x, y })) out.push({ x, y });
-  return out;
-}
 
 const clampCol = (bf: Battlefield, x: number): number => Math.max(1, Math.min(bf.width - 2, x));
 
@@ -416,4 +426,41 @@ export function deriveFeatures(
     rangedFraction: monsterCount > 0 ? ranged / monsterCount : 0,
     act: actFromPartyLevel(partyLevel),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  The generator                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A battlefield for a procedural encounter. Deterministic in `seed`. Three passes: a structural
+ * archetype (open cavern, pillared hall, chokepoint corridor, chasm split) stamps walls /
+ * difficult terrain / cover and sets the deployment bands (guaranteed path-connected — see
+ * {@link stampConnected}); a majority-ranged pack adds a difficult-terrain belt between the
+ * lines; the hazard overlay lays 0–N typed hazard regions. `opts.monsters` / `opts.partyLevel`
+ * steer archetype selection; with neither, a low-variety open cavern results.
+ */
+export function makeBattlefield(
+  kind: BattlefieldKind,
+  seed: string,
+  opts: MakeBattlefieldOpts = {},
+): Battlefield {
+  const base = `${seed}:battlefield:${kind}`;
+  const features = deriveFeatures(opts.monsters ?? [], opts.partyLevel ?? 1, kind);
+  const selected = selectArchetype(features, `${base}:select`);
+  const { bf, archetypeId } = stampConnected(selected, `${base}:stamp`, features);
+  const archetype = ARCHETYPES[archetypeId];
+  const bands = archetype.startBands(bf);
+  if (features.rangedFraction >= RANGED_BELT_THRESHOLD) {
+    applyRangedBelt(bf, bands, archetype.id === 'chasmSplit' ? chasmDivideX(bf) : -1);
+  }
+  bf.startBands = bands;
+
+  if (opts.hazards ?? TUNING.BOARD.HAZARDS_ENABLED) {
+    applyHazardOverlay(bf, archetype, features, `${base}:hazards`, {
+      request: opts.hazardRequest,
+      forbid: opts.hazardForbid,
+    });
+  }
+  return bf;
 }

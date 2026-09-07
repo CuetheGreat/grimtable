@@ -29,6 +29,7 @@ import {
 } from './grid';
 import {
   blankBattlefield,
+  columnBand,
   entryCostFt,
   isWallAt,
   obstacleAt,
@@ -152,24 +153,10 @@ export class GridEncounter {
     const out = new Map<string, Coord>();
     const rng = new Seed(`${seed}:positions`);
     const bf = this.battlefield;
-    const midRow = Math.floor(bf.height / 2);
 
-    const columnSquares = (cols: number[]): Coord[] => {
-      const cells: Coord[] = [];
-      // Fill outward from the mid row so a small group clusters at centre.
-      const rowOrder: number[] = [midRow];
-      for (let d = 1; d < bf.height; d++) {
-        if (midRow - d >= 0) rowOrder.push(midRow - d);
-        if (midRow + d < bf.height) rowOrder.push(midRow + d);
-      }
-      for (const y of rowOrder) {
-        for (const x of cols) {
-          const c = { x, y };
-          if (!isWallAt(bf, c)) cells.push(c);
-        }
-      }
-      return cells;
-    };
+    // Shared with the archetype deployment bands — non-wall cells of the given columns, ordered
+    // mid-row-outward.
+    const columnSquares = (cols: number[]): Coord[] => columnBand(bf, cols);
 
     const claimed = new Set<string>();
     const footprintFree = (a: Coord, n: number): boolean => {

@@ -4,7 +4,8 @@
  * the mid-field, deployment bands kept clear of walls, and every row left with an open lane.
  */
 import { describe, test, expect } from 'vitest';
-import { makeBattlefield, terrainAt, isWallAt } from '../../src/game/combat/battlefield';
+import { terrainAt, isWallAt } from '../../src/game/combat/battlefield';
+import { makeBattlefield } from '../../src/game/combat/battlefieldArchetypes';
 
 const cells = (bf: ReturnType<typeof makeBattlefield>) =>
   Array.from({ length: bf.width * bf.height }, (_, i) => ({ x: i % bf.width, y: Math.floor(i / bf.width) }));

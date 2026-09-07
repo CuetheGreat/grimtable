@@ -7,13 +7,14 @@ import {
   actFromPartyLevel,
   deriveFeatures,
   selectArchetype,
+  makeBattlefield,
   ARCHETYPES,
   isConnected,
   stampConnected,
   type Archetype,
   type EncounterFeatures,
 } from '../../src/game/combat/battlefieldArchetypes';
-import { blankBattlefield, isWallAt, makeBattlefield } from '../../src/game/combat/battlefield';
+import { blankBattlefield, isWallAt } from '../../src/game/combat/battlefield';
 import { Seed } from '../../src/game/rng/seed';
 
 beforeAll(() => {

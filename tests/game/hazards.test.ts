@@ -5,7 +5,8 @@ import {
   applyHazardOverlay,
   type EncounterFeatures,
 } from '../../src/game/combat/battlefieldArchetypes';
-import { blankBattlefield, makeBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
+import { blankBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
+import { makeBattlefield } from '../../src/game/combat/battlefieldArchetypes';
 import { Seed } from '../../src/game/rng/seed';
 import { installSrdShims, removeSrdShims, scenario, advanceTo } from '../helpers/combatScenario';
 import { CombatLog, type CombatEvent } from '../../src/game/combat/events';

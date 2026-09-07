@@ -7,7 +7,8 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import { installSrdShims, removeSrdShims, scenario } from '../helpers/combatScenario';
 import { ARCHETYPES, type EncounterFeatures } from '../../src/game/combat/battlefieldArchetypes';
-import { blankBattlefield, makeBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
+import { blankBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
+import { makeBattlefield } from '../../src/game/combat/battlefieldArchetypes';
 import { HAZARDS, type HazardKind } from '../../src/game/combat/hazards';
 import { Seed } from '../../src/game/rng/seed';
 
