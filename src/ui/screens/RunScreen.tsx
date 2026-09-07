@@ -91,10 +91,7 @@ export function RunScreen() {
         : roomLabel(room.kind);
 
   return (
-    <div
-      className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`}
-      style={S.screenPos}
-    >
+    <div className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`} style={S.screenPos}>
       <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
       {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--brass)" />}
 
@@ -133,11 +130,11 @@ export function RunScreen() {
         </span>
       </header>
 
-      <div
-        className="gt-gutter"
-        style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}
-      >
-        <aside className={narrow ? undefined : 'gt-scroll'} style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}>
+      <div className="gt-gutter" style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}>
+        <aside
+          className={narrow ? undefined : 'gt-scroll'}
+          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
+        >
           <h3 className="gt-eyebrow" style={S.h3}>
             <span className="gt-lozenge" /> Party
           </h3>
@@ -158,10 +155,7 @@ export function RunScreen() {
         >
           <RoomBand kind={headerKind} title={headerTitle} />
 
-          <NotesFeed
-            notes={notes}
-            classes={party.members.map((m) => m.characterClass ?? '')}
-          />
+          <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
 
           {roster.length > 0 && <MonsterRoster monsters={roster} />}
 
@@ -237,7 +231,10 @@ export function RunScreen() {
           )}
         </main>
 
-        <aside className={narrow ? undefined : 'gt-scroll'} style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}>
+        <aside
+          className={narrow ? undefined : 'gt-scroll'}
+          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
+        >
           <h3 className="gt-eyebrow" style={S.h3}>
             <span className="gt-lozenge" /> Descent
           </h3>
@@ -284,7 +281,8 @@ function computeDread(party: Party, floor: number, totalFloors: number): number 
 }
 
 function DreadMeter({ value }: { value: number }) {
-  const hue = value < 0.5 ? 'var(--verd-lit)' : value < 0.8 ? 'var(--brass-lit)' : 'var(--oxblood-lit)';
+  const hue =
+    value < 0.5 ? 'var(--verd-lit)' : value < 0.8 ? 'var(--brass-lit)' : 'var(--oxblood-lit)';
   return (
     <Tip
       align="end"
@@ -448,7 +446,14 @@ const RARITY_TONE: Record<Rarity, string> = {
 
 type NoteView =
   | { kind: 'levelup'; level: number }
-  | { kind: 'loot'; item: string; rarity?: Rarity; who?: string; equipped: boolean; effect?: string }
+  | {
+      kind: 'loot';
+      item: string;
+      rarity?: Rarity;
+      who?: string;
+      equipped: boolean;
+      effect?: string;
+    }
   | { kind: 'gold'; amount: number }
   | { kind: 'good'; text: string }
   | { kind: 'bad'; text: string }
@@ -472,9 +477,8 @@ function classifyNote(text: string): NoteView {
       effect: itemEffect(bought[1]),
     };
 
-  const drop = /^(.+?) \((common|uncommon|rare|very-rare|legendary)\) → (.+?)( \[equipped\])?\.?$/.exec(
-    text,
-  );
+  const drop =
+    /^(.+?) \((common|uncommon|rare|very-rare|legendary)\) → (.+?)( \[equipped\])?\.?$/.exec(text);
   if (drop && RARITIES.has(drop[2]))
     return {
       kind: 'loot',
@@ -604,7 +608,13 @@ function RestView() {
   );
 }
 
-type OrderEntry = { id: string; side: 'party' | 'monsters'; down: boolean; art?: string; img?: string };
+type OrderEntry = {
+  id: string;
+  side: 'party' | 'monsters';
+  down: boolean;
+  art?: string;
+  img?: string;
+};
 
 /** Initiative order for the fight — active pulses, combatants who've gone this round dim, downed fade. */
 function InitiativeStrip({
@@ -652,12 +662,16 @@ function InitiativeStrip({
 }
 
 function CombatView() {
-  const { combat, execute } = useGame();
+  const { combat, execute, aoePreview, breathPreview } = useGame();
   const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
   const [moving, setMoving] = useState(false);
   const [zoneHint, setZoneHint] = useState<Array<{ x: number; y: number }>>(EMPTY_ZONE);
+  // Free-aim reticle: cursor position over the battlemap in content px (border- and scroll-
+  // adjusted), or null when the pointer is away / no action is being aimed.
+  const [aimPx, setAimPx] = useState<{ x: number; y: number } | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
 
   const actorId = combat?.turn?.actorId;
   // Drop any half-picked action the moment the turn advances (render-phase guard, not an effect).
@@ -667,6 +681,7 @@ function CombatView() {
     setPending(null);
     setMoving(false);
     setZoneHint(EMPTY_ZONE);
+    setAimPx(null);
   }
 
   useEffect(() => {
@@ -675,6 +690,7 @@ function CombatView() {
       if (e.key === 'Escape') {
         setPending(null);
         setMoving(false);
+        setAimPx(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -688,22 +704,91 @@ function CombatView() {
     (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
   );
   const bf = combat.battlefield;
-  const CELL = 35;
   const wallSet = new Set(bf.walls);
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
   const reachSet = new Set(
     moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
   );
-  // Area-of-effect preview: the pending spell's zone, else whatever tray action is hovered.
-  const zoneCells = pending?.zone ?? zoneHint;
+
+  // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
+  const pendingFirst = pending?.subChoices[0];
+  // 'aoe' = a templated spell or Breath Weapon being placed; 'token' = single-target pick.
+  const aimKind: 'token' | 'aoe' | null =
+    !pending || moving
+      ? null
+      : pendingFirst?.kind === 'breathWeapon' ||
+          (pendingFirst?.kind === 'cast' && !!pendingFirst.zone)
+        ? 'aoe'
+        : 'token';
+  const aimCell = aimKind && aimPx ? pxToCell(aimPx.x, aimPx.y, STRIDE, bf.width, bf.height) : null;
+  const snappedId =
+    aimKind === 'token' && aimCell && pending
+      ? snapToToken(aimCell, combat.tokens, pending.targetIds)
+      : null;
+  const snapTok = snappedId ? combat.tokens.find((t) => t.id === snappedId) : undefined;
+  const aoe =
+    aimKind === 'aoe' && aimCell && pendingFirst
+      ? pendingFirst.kind === 'breathWeapon'
+        ? breathPreview(aimCell)
+        : pendingFirst.kind === 'cast'
+          ? aoePreview(pendingFirst.spellSlug, aimCell)
+          : null
+      : null;
+
+  // While free-aiming an AoE the live reticle draws coverage, so suppress the static blob.
+  const zoneCells = aimKind === 'aoe' ? EMPTY_ZONE : (pending?.zone ?? zoneHint);
   const zoneSet = new Set(zoneCells.map((p) => p.y * bf.width + p.x));
   const tokenAt = new Map(combat.tokens.map((c) => [c.y * bf.width + c.x, c]));
 
+  const readLocal = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+    const el = gridRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return {
+      x: e.clientX - r.left - el.clientLeft + el.scrollLeft,
+      y: e.clientY - r.top - el.clientTop + el.scrollTop,
+    };
+  };
+
+  const dispatchAoe = (cell: { x: number; y: number }) => {
+    const first = pending?.subChoices[0];
+    if (first?.kind === 'breathWeapon') {
+      execute({
+        type: 'combatChoice',
+        choice: { kind: 'breathWeapon', aim: cell, label: 'Breath Weapon' },
+      } as GameAction);
+    } else if (first?.kind === 'cast') {
+      execute({
+        type: 'combatChoice',
+        choice: {
+          kind: 'cast',
+          spellSlug: first.spellSlug,
+          slotLevel: first.slotLevel,
+          // Advisory only — resolveSpell recomputes the caught set from `origin`.
+          targetIds: aoe?.caughtIds ?? [],
+          origin: cell,
+          label: first.label,
+          castKind: first.castKind,
+        },
+      } as GameAction);
+    }
+    setPending(null);
+    setAimPx(null);
+  };
+
   const pickAction = (a: TrayAction) => {
-    if (a.subChoices[0]?.kind === 'move') {
+    const first = a.subChoices[0];
+    if (first?.kind === 'move') {
       setMoving(true);
       setPending(null);
+      return;
+    }
+    // Templated spell / Breath Weapon: enter free-aim mode so the reticle places it, rather
+    // than firing at a pre-baked enemy-anchored placement.
+    if (first?.kind === 'breathWeapon' || (first?.kind === 'cast' && first.zone)) {
+      setPending(a);
+      setAimPx(null);
       return;
     }
     if (a.noTarget || a.subChoices.length === 1) {
@@ -731,6 +816,24 @@ function CombatView() {
     <div style={S.combat}>
       <InitiativeStrip order={combat.order} activeId={actorId} round={combat.turn?.round ?? 1} />
       <div
+        ref={gridRef}
+        onPointerMove={
+          aimKind
+            ? (e) => {
+                const p = readLocal(e);
+                if (p) setAimPx(p);
+              }
+            : undefined
+        }
+        onPointerLeave={aimKind ? () => setAimPx(null) : undefined}
+        onClick={
+          aimKind
+            ? () => {
+                if (aimKind === 'token' && snappedId) selectTarget(snappedId);
+                else if (aimKind === 'aoe' && aimCell && aoe?.legal) dispatchAoe(aimCell);
+              }
+            : undefined
+        }
         style={{
           display: 'grid',
           gridTemplateColumns: `repeat(${bf.width}, ${CELL}px)`,
@@ -742,6 +845,8 @@ function CombatView() {
           maxHeight: '62vh',
           overflow: 'auto',
           border: '1px solid var(--line)',
+          position: 'relative',
+          cursor: aimKind ? 'crosshair' : undefined,
         }}
       >
         {Array.from({ length: bf.width * bf.height }, (_, i) => {
@@ -751,7 +856,10 @@ function CombatView() {
           const isReach = reachSet.has(i);
           const isWall = wallSet.has(i);
           const inZone = zoneSet.has(i) && !isWall;
-          const isTarget = !!tok && !!pending && pending.targetIds.includes(tok.id);
+          const isTarget =
+            !!tok && aimKind === 'token' && !!pending && pending.targetIds.includes(tok.id);
+          // AoE free-aim: ring whoever the live template currently catches.
+          const isCaught = !!tok && aimKind === 'aoe' && !!aoe?.caughtIds.includes(tok.id);
           // Terrain classes are mutually exclusive on the board: wall > difficult > cover > open.
           const terrain: TerrainGlyphKind | null = isWall
             ? 'wall'
@@ -834,8 +942,12 @@ function CombatView() {
                       c={tok}
                       active={tok.id === actorId}
                       fx={fx.filter((f) => f.targetId === tok.id)}
-                      previewed={pending ? isTarget : previewed.includes(tok.id)}
+                      previewed={isTarget || isCaught || (!pending && previewed.includes(tok.id))}
                       selectable={isTarget}
+                      // Hand pointer clicks to the grid container only once the reticle is
+                      // actually tracking a cursor; a plain tap with no pointer-move still
+                      // resolves through the token's own onClick.
+                      aimActive={aimKind === 'token' && aimPx != null}
                       onSelect={selectTarget}
                       intent={tok.side === 'monsters' ? intentByMonster.get(tok.id) : undefined}
                     />
@@ -845,15 +957,37 @@ function CombatView() {
             </div>
           );
         })}
+        {aimKind && (
+          <PointerAim
+            px={aimPx}
+            snap={
+              aimKind === 'token' && snapTok
+                ? {
+                    ...tokenCenterPx(snapTok, STRIDE, CELL),
+                    foot: snapTok.size * CELL + (snapTok.size - 1),
+                  }
+                : null
+            }
+            aoeZone={aimKind === 'aoe' && aimCell ? (aoe?.zone ?? EMPTY_ZONE) : null}
+            aoeLegal={aoe?.legal ?? false}
+          />
+        )}
       </div>
 
       <div className="gt-frame" style={S.actionBar}>
         {pending ? (
           <div style={S.targetBanner}>
             <span>
-              <b style={{ color: 'var(--brass-lit)' }}>{pending.label}</b> — choose a target
+              <b style={{ color: 'var(--brass-lit)' }}>{pending.label}</b> —{' '}
+              {aimKind === 'aoe' ? 'aim, then click to place' : 'point at a target'}
             </span>
-            <button style={S.chip} onClick={() => setPending(null)}>
+            <button
+              style={S.chip}
+              onClick={() => {
+                setPending(null);
+                setAimPx(null);
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -1064,6 +1198,67 @@ export function groupByAction(
 const EMPTY_PREVIEW: string[] = [];
 const EMPTY_ZONE: Array<{ x: number; y: number }> = [];
 
+/** Battlemap tile size (px) and on-screen cell-to-cell stride (tile + the 1px grid gap). */
+const CELL = 35;
+const STRIDE = CELL + 1;
+
+/**
+ * Border- and scroll-adjusted content px → grid cell. Returns null when the point falls outside
+ * the board. Pure; exported for tests. `stride` is {@link STRIDE} (tile + grid gap).
+ */
+export function pxToCell(
+  localX: number,
+  localY: number,
+  stride: number,
+  width: number,
+  height: number,
+): { x: number; y: number } | null {
+  if (localX < 0 || localY < 0) return null;
+  const x = Math.floor(localX / stride);
+  const y = Math.floor(localY / stride);
+  if (x >= width || y >= height) return null;
+  return { x, y };
+}
+
+/** Centre of a token's footprint in content px — matches the Token wrapper's `size*CELL + gap` box. */
+export function tokenCenterPx(
+  t: { x: number; y: number; size: number },
+  stride: number,
+  cell: number,
+): { x: number; y: number } {
+  const foot = t.size * cell + (t.size - 1);
+  return { x: t.x * stride + foot / 2, y: t.y * stride + foot / 2 };
+}
+
+/**
+ * Which valid target the reticle should lock onto for a hovered cell: the token (from
+ * `validIds`) whose footprint contains `cell`, ties broken by nearest Chebyshev centre. Null
+ * when the cell is over no valid target. Pure; exported for tests.
+ */
+export function snapToToken(
+  cell: { x: number; y: number },
+  tokens: ReadonlyArray<{ id: string; x: number; y: number; size: number }>,
+  validIds: readonly string[],
+): string | null {
+  const valid = new Set(validIds);
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const t of tokens) {
+    if (!valid.has(t.id)) continue;
+    if (cell.x < t.x || cell.x > t.x + t.size - 1 || cell.y < t.y || cell.y > t.y + t.size - 1) {
+      continue;
+    }
+    const cx = t.x + (t.size - 1) / 2;
+    const cy = t.y + (t.size - 1) / 2;
+    const d = Math.max(Math.abs(cell.x - cx), Math.abs(cell.y - cy));
+    if (d < bestD) {
+      bestD = d;
+      best = t.id;
+    }
+  }
+  return best;
+}
+
 /** Which token ids a choice would affect, so a hover can preview it before it's played. */
 function targetsOf(choice: CombatChoice): string[] {
   if (choice.kind === 'attack') return [choice.targetId];
@@ -1084,7 +1279,13 @@ const EMPTY_EVENTS: CombatEvent[] = [];
 function MonsterRoster({
   monsters,
 }: {
-  monsters: Array<{ name: string; hp: number; maxHp: number; cr: number; block: { image?: string } }>;
+  monsters: Array<{
+    name: string;
+    hp: number;
+    maxHp: number;
+    cr: number;
+    block: { image?: string };
+  }>;
 }) {
   return (
     <div className="gt-frame" style={S.roster}>
@@ -1159,7 +1360,11 @@ const COND_ABBR: Record<string, string> = {
   Deafened: 'DEAF',
 };
 const conditionTone = (n: string) =>
-  COND_BUFF.has(n) ? 'var(--verd-lit)' : COND_CONTROL.has(n) ? 'var(--oxblood-lit)' : 'var(--oxblood)';
+  COND_BUFF.has(n)
+    ? 'var(--verd-lit)'
+    : COND_CONTROL.has(n)
+      ? 'var(--oxblood-lit)'
+      : 'var(--oxblood)';
 const conditionAbbr = (n: string) => COND_ABBR[n] ?? n.slice(0, 5).toUpperCase();
 
 /** Spell slots as filled/hollow diamonds grouped by level — reads at a glance vs. "4/2/0/0/…". */
@@ -1196,9 +1401,7 @@ function ConditionBadges({ names, hideDown = false }: { names: string[]; hideDow
     <span style={S.condRow}>
       {shown.map((n, i) => (
         <Tip key={i} content={n}>
-          <span
-            style={{ ...S.condBadge, color: conditionTone(n), borderColor: conditionTone(n) }}
-          >
+          <span style={{ ...S.condBadge, color: conditionTone(n), borderColor: conditionTone(n) }}>
             {conditionAbbr(n)}
           </span>
         </Tip>
@@ -1207,12 +1410,80 @@ function ConditionBadges({ names, hideDown = false }: { names: string[]; hideDow
   );
 }
 
+/**
+ * The free-aim reticle overlaid on the battlemap. Positioned in content px (so it scrolls with
+ * the cells) and non-interactive. Three looks: a dim crosshair trailing the cursor, a solid
+ * pulsing ring locked to a snapped token, and — for AoE — a fill of the template's covered
+ * squares (violet if the placement is legal, oxblood if not).
+ */
+function PointerAim({
+  px,
+  snap,
+  aoeZone,
+  aoeLegal,
+}: {
+  px: { x: number; y: number } | null;
+  snap: { x: number; y: number; foot: number } | null;
+  aoeZone: Array<{ x: number; y: number }> | null;
+  aoeLegal: boolean;
+}) {
+  const crosshair = px && (
+    <div
+      className="gt-reticle"
+      aria-hidden="true"
+      style={{
+        width: CELL,
+        height: CELL,
+        transform: `translate(${px.x - CELL / 2}px, ${px.y - CELL / 2}px)`,
+      }}
+    />
+  );
+
+  if (aoeZone) {
+    return (
+      <>
+        {aoeZone.map((c, i) => (
+          <div
+            key={i}
+            aria-hidden="true"
+            className={`gt-reticle-cell${aoeLegal ? '' : ' gt-reticle-cell--bad'}`}
+            style={{
+              width: CELL,
+              height: CELL,
+              transform: `translate(${c.x * STRIDE}px, ${c.y * STRIDE}px)`,
+            }}
+          />
+        ))}
+        {crosshair}
+      </>
+    );
+  }
+
+  if (snap) {
+    const size = snap.foot + 8;
+    return (
+      <div
+        className="gt-reticle gt-reticle--lock"
+        aria-hidden="true"
+        style={{
+          width: size,
+          height: size,
+          transform: `translate(${snap.x - size / 2}px, ${snap.y - size / 2}px)`,
+        }}
+      />
+    );
+  }
+
+  return crosshair;
+}
+
 function Token({
   c,
   active,
   fx,
   previewed,
   selectable = false,
+  aimActive = false,
   onSelect,
   intent,
 }: {
@@ -1221,6 +1492,10 @@ function Token({
   fx: Fx[];
   previewed: boolean;
   selectable?: boolean;
+  /** True while the free-aim reticle is driving single-target selection — pointer clicks are
+   *  handled by the grid container instead, so the token's own onClick is suppressed. Keyboard
+   *  selection (Tab + Enter/Space) is unaffected. */
+  aimActive?: boolean;
   onSelect?: (id: string) => void;
   intent?: MonsterIntent;
 }) {
@@ -1242,7 +1517,7 @@ function Token({
       className={classes || undefined}
       role={selectable ? 'button' : undefined}
       tabIndex={selectable ? 0 : undefined}
-      onClick={selectable ? () => onSelect?.(c.id) : undefined}
+      onClick={selectable && !aimActive ? () => onSelect?.(c.id) : undefined}
       onKeyDown={
         selectable
           ? (e) => {
@@ -1325,7 +1600,7 @@ function Token({
             display: 'block',
             height: '100%',
             width: `${hpPct}%`,
-            background: isParty ? 'var(--health-fill)' : 'linear-gradient(90deg,#5b4d34,#8f2b21)',
+            background: isParty ? 'var(--health-fill)' : 'var(--enemy-hp-fill)',
           }}
         />
       </span>
@@ -1395,48 +1670,56 @@ function ShopView() {
     <div style={{ ...S.combat, position: 'relative', overflow: 'hidden' }}>
       <SceneBackdrop name="shop" scrim="center" opacity={0.25} />
       <div style={{ position: 'relative', zIndex: 1, ...S.combat }}>
-      <div style={S.shopHead}>
-        <span className="gt-eyebrow">Wandering merchant</span>
-        <span style={S.shopGold}>
-          <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp
-        </span>
-      </div>
+        <div style={S.shopHead}>
+          <span className="gt-eyebrow">Wandering merchant</span>
+          <span style={S.shopGold}>
+            <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp
+          </span>
+        </div>
 
-      <div style={S.shopGrid}>
-        {snapshot.shop.map((entry, i) => {
-          const affordable = entry.price <= snapshot.gold;
-          const tone = RARITY_TONE[entry.item.rarity as Rarity] ?? 'var(--bone-dim)';
-          return (
-            <div
-              key={i}
-              className="gt-frame"
-              style={{ ...S.shopCard, borderLeft: `3px solid ${tone}`, opacity: affordable ? 1 : 0.5 }}
-            >
-              <div style={S.shopCardHead}>
-                <strong style={{ color: tone }}>{entry.item.name}</strong>
-                <span className="gt-eyebrow">{entry.item.rarity}</span>
-              </div>
-              {entry.item.slot && <span style={S.shopSlot}>{entry.item.slot}</span>}
-              <p style={S.shopNote}>{entry.item.note}</p>
-              <button
-                style={{ ...S.shopBuy, borderColor: tone, color: affordable ? 'var(--bone)' : 'var(--ash)' }}
-                disabled={!affordable}
-                onClick={() => {
-                  sfxCoin();
-                  execute({ type: 'buy', index: i });
+        <div style={S.shopGrid}>
+          {snapshot.shop.map((entry, i) => {
+            const affordable = entry.price <= snapshot.gold;
+            const tone = RARITY_TONE[entry.item.rarity as Rarity] ?? 'var(--bone-dim)';
+            return (
+              <div
+                key={i}
+                className="gt-frame"
+                style={{
+                  ...S.shopCard,
+                  borderLeft: `3px solid ${tone}`,
+                  opacity: affordable ? 1 : 0.5,
                 }}
               >
-                {affordable ? `Buy — ${entry.price} gp` : `${entry.price} gp — can't afford`}
-              </button>
-            </div>
-          );
-        })}
-        {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
-      </div>
+                <div style={S.shopCardHead}>
+                  <strong style={{ color: tone }}>{entry.item.name}</strong>
+                  <span className="gt-eyebrow">{entry.item.rarity}</span>
+                </div>
+                {entry.item.slot && <span style={S.shopSlot}>{entry.item.slot}</span>}
+                <p style={S.shopNote}>{entry.item.note}</p>
+                <button
+                  style={{
+                    ...S.shopBuy,
+                    borderColor: tone,
+                    color: affordable ? 'var(--bone)' : 'var(--ash)',
+                  }}
+                  disabled={!affordable}
+                  onClick={() => {
+                    sfxCoin();
+                    execute({ type: 'buy', index: i });
+                  }}
+                >
+                  {affordable ? `Buy — ${entry.price} gp` : `${entry.price} gp — can't afford`}
+                </button>
+              </div>
+            );
+          })}
+          {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
+        </div>
 
-      <button style={S.ghostWide} onClick={() => execute({ type: 'leaveShop' })}>
-        Leave
-      </button>
+        <button style={S.ghostWide} onClick={() => execute({ type: 'leaveShop' })}>
+          Leave
+        </button>
       </div>
     </div>
   );
@@ -1499,7 +1782,17 @@ function EventView() {
   );
 }
 
-function GodFrame({ name, domain, blurb, children }: { name: string; domain: string; blurb: string; children: ReactNode }) {
+function GodFrame({
+  name,
+  domain,
+  blurb,
+  children,
+}: {
+  name: string;
+  domain: string;
+  blurb: string;
+  children: ReactNode;
+}) {
   return (
     <div
       className="gt-frame"
@@ -1512,7 +1805,13 @@ function GodFrame({ name, domain, blurb, children }: { name: string; domain: str
     >
       <SceneBackdrop name="room-god" scrim="center" opacity={0.25} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('god') }}>
           <RoomGlyph kind="god" size={26} />
@@ -1528,12 +1827,26 @@ function GodFrame({ name, domain, blurb, children }: { name: string; domain: str
 }
 
 /** The step log, newest first so an assignment's result reads before the next obstacle. */
-function GodStepLog({ steps }: { steps: Array<{ who: string; skill?: string; ability: string; dc: number; total: number; success: boolean }> }) {
+function GodStepLog({
+  steps,
+}: {
+  steps: Array<{
+    who: string;
+    skill?: string;
+    ability: string;
+    dc: number;
+    total: number;
+    success: boolean;
+  }>;
+}) {
   if (steps.length === 0) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       {[...steps].reverse().map((s, i) => (
-        <span key={steps.length - 1 - i} style={{ ...S.restChoiceDesc, opacity: i === 0 ? 1 : 0.65 }}>
+        <span
+          key={steps.length - 1 - i}
+          style={{ ...S.restChoiceDesc, opacity: i === 0 ? 1 : 0.65 }}
+        >
           {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} — {s.success ? 'clear' : 'fail'}
         </span>
       ))}
@@ -1545,7 +1858,8 @@ function GodTrialView() {
   const { snapshot, execute } = useGame();
   const autoResolved = useRef(false);
   const g = snapshot?.god ?? null;
-  const allDown = !!g && g.stage === 'trial' && g.candidates.length > 0 && g.candidates.every((c) => c.downed);
+  const allDown =
+    !!g && g.stage === 'trial' && g.candidates.length > 0 && g.candidates.every((c) => c.downed);
 
   useEffect(() => {
     if (allDown && !autoResolved.current) {
@@ -1572,7 +1886,9 @@ function GodTrialView() {
         <GodStepLog steps={g.steps} />
 
         {allDown ? (
-          <p style={S.shopNote}>The party is in no state to face the trial — the god judges you as you are.</p>
+          <p style={S.shopNote}>
+            The party is in no state to face the trial — the god judges you as you are.
+          </p>
         ) : (
           g.candidates.map((c, i) => (
             <button
@@ -1582,7 +1898,8 @@ function GodTrialView() {
               onClick={() => execute({ type: 'godAssign', pcName: c.name })}
             >
               <span style={S.restChoiceName}>
-                {c.name} — {g.current?.skill ?? g.current?.ability} {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
+                {c.name} — {g.current?.skill ?? g.current?.ability}{' '}
+                {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
                 {c.proficient ? ' ·prof' : ''}
                 {c.downed ? ' ·down' : ''}
               </span>
@@ -1653,15 +1970,26 @@ function ShrineView() {
     >
       <SceneBackdrop name="room-shrine" scrim="center" opacity={0.28} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('shrine') }}>
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('shrine') }}
+        >
           <RoomGlyph kind="shrine" size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
             An old shrine
           </span>
         </div>
-        <button style={S.restChoice} onClick={() => execute({ type: 'shrineChoose', choice: 'mend' })}>
+        <button
+          style={S.restChoice}
+          onClick={() => execute({ type: 'shrineChoose', choice: 'mend' })}
+        >
           <span style={S.restChoiceName}>Mend</span>
           <span style={S.restChoiceDesc}>
             Restore 25% HP{s.hasCurse ? ' and lift one curse.' : '.'}
@@ -1694,8 +2022,7 @@ function ForgeView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.forge) return null;
   const f = snapshot.forge;
-  const empty =
-    f.enhance.length === 0 && f.reforge.length === 0 && !f.temper.available;
+  const empty = f.enhance.length === 0 && f.reforge.length === 0 && !f.temper.available;
   return (
     <div
       className="gt-frame"
@@ -1708,7 +2035,13 @@ function ForgeView() {
     >
       <SceneBackdrop name="room-forge" scrim="center" opacity={0.28} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('forge') }}>
           <RoomGlyph kind="forge" size={26} />
@@ -1723,7 +2056,12 @@ function ForgeView() {
             style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
             disabled={!c.canAfford}
             onClick={() =>
-              execute({ type: 'forgeChoose', op: 'enhance', pcName: c.pcName, itemName: c.itemName })
+              execute({
+                type: 'forgeChoose',
+                op: 'enhance',
+                pcName: c.pcName,
+                itemName: c.itemName,
+              })
             }
           >
             <span style={S.restChoiceName}>
@@ -1741,7 +2079,12 @@ function ForgeView() {
             style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
             disabled={!c.canAfford}
             onClick={() =>
-              execute({ type: 'forgeChoose', op: 'reforge', pcName: c.pcName, itemName: c.itemName })
+              execute({
+                type: 'forgeChoose',
+                op: 'reforge',
+                pcName: c.pcName,
+                itemName: c.itemName,
+              })
             }
           >
             <span style={S.restChoiceName}>
@@ -1761,7 +2104,9 @@ function ForgeView() {
             onClick={() => execute({ type: 'forgeChoose', op: 'temper' })}
           >
             <span style={S.restChoiceName}>
-              {f.temper.alreadyTempered ? 'Weapons tempered' : `Temper weapons (+${f.temper.damage} damage)`}
+              {f.temper.alreadyTempered
+                ? 'Weapons tempered'
+                : `Temper weapons (+${f.temper.damage} damage)`}
             </span>
             <span style={S.restChoiceDesc}>
               {f.temper.emberCost} Emberstone · until the next long rest
@@ -1801,9 +2146,17 @@ function PuzzleRoomView() {
     >
       <SceneBackdrop name="room-puzzle" scrim="center" opacity={0.25} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('puzzle') }}>
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('puzzle') }}
+        >
           <RoomGlyph kind="puzzle" size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
             {p.title}
@@ -1832,11 +2185,13 @@ function PuzzleRoomView() {
         {p.stage === 'challenge' && (
           <>
             <p style={S.shopNote}>
-              {prog.successes}/{prog.successesNeeded} cleared · {prog.failures}/{prog.failuresAllowed} failed
+              {prog.successes}/{prog.successesNeeded} cleared · {prog.failures}/
+              {prog.failuresAllowed} failed
             </p>
             {p.currentObstacle && (
               <p style={S.shopNote}>
-                Next: <b>{p.currentObstacle.skill ?? p.currentObstacle.ability}</b> — DC {p.currentObstacle.dc}
+                Next: <b>{p.currentObstacle.skill ?? p.currentObstacle.ability}</b> — DC{' '}
+                {p.currentObstacle.dc}
               </p>
             )}
             {p.candidates.map((c, i) => (
@@ -1847,7 +2202,8 @@ function PuzzleRoomView() {
                 onClick={() => execute({ type: 'puzzleAssign', pcName: c.pcName })}
               >
                 <span style={S.restChoiceName}>
-                  {c.pcName} — {c.skill ?? c.ability} {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
+                  {c.pcName} — {c.skill ?? c.ability}{' '}
+                  {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
                   {c.proficient ? ' ·prof' : ''}
                   {c.down ? ' ·down' : ''}
                 </span>
@@ -1868,24 +2224,24 @@ function PuzzleRoomView() {
         {p.stage === 'reward' && p.reward && (
           <>
             <p style={S.shopNote}>{p.reward.text}</p>
-            {p.reward.choices?.length
-              ? p.reward.choices.map((it, i) => (
-                  <button
-                    key={i}
-                    style={S.restChoice}
-                    onClick={() => execute({ type: 'puzzleClaim', index: i })}
-                  >
-                    <span style={S.restChoiceName}>
-                      {it.name} <span style={{ color: 'var(--bone-dim)' }}>({it.rarity})</span>
-                    </span>
-                    <span style={S.restChoiceDesc}>{it.note}</span>
-                  </button>
-                ))
-              : (
-                  <button style={S.restChoice} onClick={() => execute({ type: 'puzzleClaim' })}>
-                    <span style={S.restChoiceName}>Take it</span>
-                  </button>
-                )}
+            {p.reward.choices?.length ? (
+              p.reward.choices.map((it, i) => (
+                <button
+                  key={i}
+                  style={S.restChoice}
+                  onClick={() => execute({ type: 'puzzleClaim', index: i })}
+                >
+                  <span style={S.restChoiceName}>
+                    {it.name} <span style={{ color: 'var(--bone-dim)' }}>({it.rarity})</span>
+                  </span>
+                  <span style={S.restChoiceDesc}>{it.note}</span>
+                </button>
+              ))
+            ) : (
+              <button style={S.restChoice} onClick={() => execute({ type: 'puzzleClaim' })}>
+                <span style={S.restChoiceName}>Take it</span>
+              </button>
+            )}
           </>
         )}
 
@@ -1893,7 +2249,8 @@ function PuzzleRoomView() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {p.steps.map((s, i) => (
               <span key={i} style={S.restChoiceDesc}>
-                {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} — {s.success ? 'clear' : 'fail'}
+                {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} —{' '}
+                {s.success ? 'clear' : 'fail'}
               </span>
             ))}
           </div>
@@ -1923,7 +2280,13 @@ function GateRoomView() {
     >
       <SceneBackdrop name={`room-${g.kind}`} scrim="center" opacity={0.22} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(g.kind) }}>
           <RoomGlyph kind={g.kind} size={26} />
@@ -1985,9 +2348,17 @@ function TollRoomView() {
     >
       <SceneBackdrop name={`room-${t.kind}`} scrim="center" opacity={0.22} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--oxblood-lit)' }}>
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--oxblood-lit)' }}
+        >
           <RoomGlyph kind={t.kind} size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
             An elite warband guards the {roomLabel(t.kind)}
@@ -2027,9 +2398,22 @@ function BloodAltarView() {
     >
       <SceneBackdrop name="room-bloodAltar" scrim="center" opacity={0.28} />
       <div
-        style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('bloodAltar') }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            color: roomAccent('bloodAltar'),
+          }}
+        >
           <RoomGlyph kind="bloodAltar" size={26} />
           <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
             The Blood Altar — {a.pulls} pull{a.pulls === 1 ? '' : 's'} taken
@@ -2060,13 +2444,28 @@ function metaFrame(kind: RoomKind, eyebrow: string, children: ReactNode) {
   return (
     <div
       className="gt-frame"
-      style={{ ...S.restPanel, borderBottom: `3px solid ${roomAccent(kind)}`, position: 'relative', overflow: 'hidden' }}
+      style={{
+        ...S.restPanel,
+        borderBottom: `3px solid ${roomAccent(kind)}`,
+        position: 'relative',
+        overflow: 'hidden',
+      }}
     >
       <SceneBackdrop name={`room-${kind}`} scrim="center" opacity={0.24} />
-      <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-sm)',
+        }}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(kind) }}>
           <RoomGlyph kind={kind} size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>{eyebrow}</span>
+          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+            {eyebrow}
+          </span>
         </div>
         {children}
       </div>
@@ -2077,55 +2476,81 @@ function metaFrame(kind: RoomKind, eyebrow: string, children: ReactNode) {
 function QuietRoomView() {
   const { snapshot, execute } = useGame();
   if (!snapshot) return null;
-  return metaFrame('quietRoom', 'A quiet room', (
+  return metaFrame(
+    'quietRoom',
+    'A quiet room',
     <>
       <button style={S.restChoice} onClick={() => execute({ type: 'quietRest' })}>
         <span style={S.restChoiceName}>Meditate</span>
-        <span style={S.restChoiceDesc}>Restore all spell slots and class resources. No HP, no hit dice.</span>
+        <span style={S.restChoiceDesc}>
+          Restore all spell slots and class resources. No HP, no hit dice.
+        </span>
       </button>
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveQuiet' })}>Move on</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveQuiet' })}>
+        Move on
+      </button>
+    </>,
+  );
 }
 
 function StashRoomView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.stash) return null;
   const s = snapshot.stash;
-  return metaFrame('stash', `The Stash — ${s.banked} gp banked`, (
+  return metaFrame(
+    'stash',
+    `The Stash — ${s.banked} gp banked`,
     <>
-      <p style={S.shopNote}>Deposited gold is safe from theft and pays out +5% when the boss falls. No withdrawals.</p>
+      <p style={S.shopNote}>
+        Deposited gold is safe from theft and pays out +5% when the boss falls. No withdrawals.
+      </p>
       {s.buckets.map((amount, i) => (
-        <button key={i} style={S.restChoice} onClick={() => execute({ type: 'stashDeposit', amount })}>
+        <button
+          key={i}
+          style={S.restChoice}
+          onClick={() => execute({ type: 'stashDeposit', amount })}
+        >
           <span style={S.restChoiceName}>Bank {amount} gp</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveStash' })}>Lock it and move on</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveStash' })}>
+        Lock it and move on
+      </button>
+    </>,
+  );
 }
 
 function ReliquaryView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.reliquary) return null;
-  return metaFrame('reliquary', 'The Reliquary', (
+  return metaFrame(
+    'reliquary',
+    'The Reliquary',
     <>
       {snapshot.reliquary.offer.map((r, i) => (
-        <button key={r.id} style={S.restChoice} onClick={() => execute({ type: 'reliquaryChoose', index: i })}>
+        <button
+          key={r.id}
+          style={S.restChoice}
+          onClick={() => execute({ type: 'reliquaryChoose', index: i })}
+        >
           <span style={S.restChoiceName}>{r.name}</span>
           <span style={S.restChoiceDesc}>{r.desc}</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveReliquary' })}>Leave them</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveReliquary' })}>
+        Leave them
+      </button>
+    </>,
+  );
 }
 
 function BoundAllyRoomView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.boundAlly) return null;
   const b = snapshot.boundAlly;
-  return metaFrame('boundAlly', `A caged ${b.captiveName} — ${b.tier} lock`, (
+  return metaFrame(
+    'boundAlly',
+    `A caged ${b.captiveName} — ${b.tier} lock`,
     <>
       {b.sealed && <p style={S.shopNote}>The cage is fast for good — the prisoner is lost.</p>}
       {!b.forceTried && (
@@ -2140,65 +2565,90 @@ function BoundAllyRoomView() {
           <span style={S.restChoiceDesc}>One try.</span>
         </button>
       )}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveBoundAlly' })}>Leave them</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveBoundAlly' })}>
+        Leave them
+      </button>
+    </>,
+  );
 }
 
 function GauntletView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.gauntlet) return null;
   const g = snapshot.gauntlet;
-  return metaFrame('gauntlet', `The Gauntlet — wave ${g.wave + 1} of ${g.totalWaves}`, (
+  return metaFrame(
+    'gauntlet',
+    `The Gauntlet — wave ${g.wave + 1} of ${g.totalWaves}`,
     <>
-      <p style={S.shopNote}>Three waves, escalating, no rest between. Clear all three for an Emberstone cache and a rare-plus item.</p>
+      <p style={S.shopNote}>
+        Three waves, escalating, no rest between. Clear all three for an Emberstone cache and a
+        rare-plus item.
+      </p>
       <button style={S.restChoice} onClick={() => execute({ type: 'gauntletFight' })}>
         <span style={S.restChoiceName}>{g.wave === 0 ? 'Begin' : 'Face the next wave'}</span>
       </button>
       {g.wave === 0 && (
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGauntlet' })}>Back out</button>
+        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGauntlet' })}>
+          Back out
+        </button>
       )}
-    </>
-  ));
+    </>,
+  );
 }
 
 function TrappedView() {
   const { execute } = useGame();
-  return metaFrame('trappedCorridor', 'A trapped corridor', (
+  return metaFrame(
+    'trappedCorridor',
+    'A trapped corridor',
     <>
       <button style={S.restChoice} onClick={() => execute({ type: 'trappedProbe' })}>
         <span style={S.restChoiceName}>Probe for the trap (Perception)</span>
-        <span style={S.restChoiceDesc}>Spot it and you get the surprise round. Miss and they do.</span>
+        <span style={S.restChoiceDesc}>
+          Spot it and you get the surprise round. Miss and they do.
+        </span>
       </button>
       <button style={S.restChoice} onClick={() => execute({ type: 'trappedRush' })}>
         <span style={S.restChoiceName}>Rush in</span>
         <span style={S.restChoiceDesc}>Skip the check — the ambush strikes first.</span>
       </button>
-    </>
-  ));
+    </>,
+  );
 }
 
 function ArenaView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.arena) return null;
-  return metaFrame('arenaEchoes', 'The Arena of Echoes', (
+  return metaFrame(
+    'arenaEchoes',
+    'The Arena of Echoes',
     <>
-      <p style={S.shopNote}>Pick a champion to fight a shade of themselves. Win and they keep a small permanent edge.</p>
+      <p style={S.shopNote}>
+        Pick a champion to fight a shade of themselves. Win and they keep a small permanent edge.
+      </p>
       {snapshot.arena.pcNames.map((name) => (
-        <button key={name} style={S.restChoice} onClick={() => execute({ type: 'arenaChoose', pcName: name })}>
+        <button
+          key={name}
+          style={S.restChoice}
+          onClick={() => execute({ type: 'arenaChoose', pcName: name })}
+        >
           <span style={S.restChoiceName}>Send {name} against their shade</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveArena' })}>Turn away</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveArena' })}>
+        Turn away
+      </button>
+    </>,
+  );
 }
 
 function CartographerView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.cartographer) return null;
   const m = snapshot.cartographer;
-  return metaFrame('cartographer', `The Cartographer — ${m.gold} gp`, (
+  return metaFrame(
+    'cartographer',
+    `The Cartographer — ${m.gold} gp`,
     <>
       <button
         style={{ ...S.restChoice, opacity: m.gold >= m.branchCost ? 1 : 0.4 }}
@@ -2216,9 +2666,11 @@ function CartographerView() {
         <span style={S.restChoiceName}>Full survey ({m.surveyCost} gp)</span>
         <span style={S.restChoiceDesc}>Reveal the next four floors.</span>
       </button>
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveCartographer' })}>Move on</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveCartographer' })}>
+        Move on
+      </button>
+    </>,
+  );
 }
 
 function CollapseView() {
@@ -2228,25 +2680,30 @@ function CollapseView() {
   const assigns = actionsNow().filter(
     (a): a is Extract<GameAction, { type: 'collapseAssign' }> => a.type === 'collapseAssign',
   );
-  return metaFrame('collapsingCavern', 'The Collapsing Cavern', (
+  return metaFrame(
+    'collapsingCavern',
+    'The Collapsing Cavern',
     <>
       <p style={S.shopNote}>
-        {c.successes}/{c.needed} stretches held · {c.roundsLeft} round{c.roundsLeft === 1 ? '' : 's'} before it buries you.
+        {c.successes}/{c.needed} stretches held · {c.roundsLeft} round
+        {c.roundsLeft === 1 ? '' : 's'} before it buries you.
       </p>
       {assigns.map((a, i) => (
         <button key={i} style={S.restChoice} onClick={() => execute(a)}>
           <span style={S.restChoiceName}>Send {a.pcName} to brace the next stretch</span>
         </button>
       ))}
-    </>
-  ));
+    </>,
+  );
 }
 
 function MercCampRoomView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.mercCamp) return null;
   const m = snapshot.mercCamp;
-  return metaFrame('mercCamp', `A mercenary camp — ${m.gold} gp`, (
+  return metaFrame(
+    'mercCamp',
+    `A mercenary camp — ${m.gold} gp`,
     <>
       {m.hasAlly && <p style={S.shopNote}>You already travel with a hireling.</p>}
       {!m.hasAlly && (
@@ -2279,9 +2736,11 @@ function MercCampRoomView() {
           <span style={S.restChoiceDesc}>Stands in for a fallen ally for the rest of the run.</span>
         </button>
       )}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveMerc' })}>Move on</button>
-    </>
-  ));
+      <button style={S.restLeave} onClick={() => execute({ type: 'leaveMerc' })}>
+        Move on
+      </button>
+    </>,
+  );
 }
 
 const MAP_ROW = 26; // cell (22) + S.map gap (4)
@@ -2315,7 +2774,8 @@ function MapView() {
 
   const edgeTone = (from: string) => {
     if (from === snapshot.currentRoomId) return { stroke: 'var(--brass-lit)', width: 1.6, op: 1 };
-    if (map.rooms[from].state === 'cleared') return { stroke: 'var(--line-lit)', width: 1, op: 0.9 };
+    if (map.rooms[from].state === 'cleared')
+      return { stroke: 'var(--line-lit)', width: 1, op: 0.9 };
     return { stroke: 'var(--line)', width: 1, op: 0.4 };
   };
 
@@ -2608,13 +3068,14 @@ function explorationActions(
   const moves = room.exits.map((id) => {
     const lk = rooms[id].lock;
     const guarded = room.guardedExits?.includes(id);
-    const suffix = lk && !lk.opened
-      ? lk.forceTried && lk.pickTried
-        ? ' — sealed'
-        : ' — locked'
-      : guarded
-        ? ' — elite toll'
-        : '';
+    const suffix =
+      lk && !lk.opened
+        ? lk.forceTried && lk.pickTried
+          ? ' — sealed'
+          : ' — locked'
+        : guarded
+          ? ' — elite toll'
+          : '';
     return {
       action: { type: 'move', roomId: id } as GameAction,
       label: `Go to ${roomLabel(rooms[id].kind)} (floor ${rooms[id].floor})${suffix}`,
@@ -2675,8 +3136,7 @@ const S: Record<string, React.CSSProperties> = {
     inset: 0,
     zIndex: 0,
     pointerEvents: 'none',
-    background:
-      'radial-gradient(120% 85% at 50% 8%, transparent 55%, var(--oxblood) 130%)',
+    background: 'radial-gradient(120% 85% at 50% 8%, transparent 55%, var(--oxblood) 130%)',
     transition: 'opacity 900ms ease',
   },
   dreadWrap: {
@@ -2958,7 +3418,13 @@ const S: Record<string, React.CSSProperties> = {
     textTransform: 'uppercase',
     color: 'var(--ash)',
   },
-  shopNote: { margin: '2px 0 6px', fontSize: '0.76rem', color: 'var(--bone-dim)', lineHeight: 1.4, flex: 1 },
+  shopNote: {
+    margin: '2px 0 6px',
+    fontSize: '0.76rem',
+    color: 'var(--bone-dim)',
+    lineHeight: 1.4,
+    flex: 1,
+  },
   shopBuy: {
     background: 'var(--pitch)',
     borderWidth: '1px',
@@ -3065,7 +3531,12 @@ const S: Record<string, React.CSSProperties> = {
     padding: '5px 6px 6px',
     width: 62,
   },
-  fxAnchor: { position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' },
+  fxAnchor: {
+    position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+  },
   tokenSigil: {
     width: 44,
     height: 44,

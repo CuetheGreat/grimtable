@@ -391,7 +391,13 @@ export class GameStateManager {
   /** Temp party combatant (Bound Ally / Mercenary Camp) — an AI Monster for `floorsLeft` floors. */
   private pendingAlly: { block: SrdStatBlock; label: string; floorsLeft: number } | null = null;
   /** The interactive Bound Ally room's captive offer, if the room is active. */
-  private pendingCaptive: { block: SrdStatBlock; label: string; tier: 'easy' | 'medium' | 'hard'; forceTried: boolean; pickTried: boolean } | null = null;
+  private pendingCaptive: {
+    block: SrdStatBlock;
+    label: string;
+    tier: 'easy' | 'medium' | 'hard';
+    forceTried: boolean;
+    pickTried: boolean;
+  } | null = null;
 
   /** Combat-variant rooms (§12.5). All transient — the run isn't savable mid-sequence. */
   private pendingGauntlet: { wave: number } | null = null;
@@ -500,7 +506,9 @@ export class GameStateManager {
           : null,
       arena:
         this.phase === 'arena'
-          ? { pcNames: this.party.members.filter((m) => m.hp > 0 && !m.isDead()).map((m) => m.name) }
+          ? {
+              pcNames: this.party.members.filter((m) => m.hp > 0 && !m.isDead()).map((m) => m.name),
+            }
           : null,
       collapse:
         this.phase === 'collapsing' && this.pendingCollapse
@@ -523,7 +531,9 @@ export class GameStateManager {
       oath: this.oath ? { kind: this.oath.kind, label: OATH_LABELS[this.oath.kind] } : null,
       partyLevel: this.partyLevel(),
       xpToNextLevel:
-        this.partyLevel() >= 20 ? 0 : Math.max(0, bonusLevelCost(this.partyLevel()) - this.xpBanked),
+        this.partyLevel() >= 20
+          ? 0
+          : Math.max(0, bonusLevelCost(this.partyLevel()) - this.xpBanked),
     };
   }
 
@@ -606,9 +616,7 @@ export class GameStateManager {
   private shrineView(): ShrineView {
     const hpCost = Math.max(
       1,
-      Math.ceil(
-        ((this.party.members[0]?.maxHP ?? 1) * TUNING.SHRINE_OFFERING_HP_PCT) / 100,
-      ),
+      Math.ceil(((this.party.members[0]?.maxHP ?? 1) * TUNING.SHRINE_OFFERING_HP_PCT) / 100),
     );
     return {
       hasCurse: this.curseIds.length > 0,
@@ -656,12 +664,10 @@ export class GameStateManager {
 
   private bloodAltarView(): BloodAltarView {
     const pulls = this.pendingBloodAltar?.pulls ?? 0;
-    const hpCostPct =
-      TUNING.BLOOD_ALTAR.BASE_HP_PCT + pulls * TUNING.BLOOD_ALTAR.STEP_HP_PCT;
+    const hpCostPct = TUNING.BLOOD_ALTAR.BASE_HP_PCT + pulls * TUNING.BLOOD_ALTAR.STEP_HP_PCT;
     const living = this.party.members.filter((m) => m.hp > 0 && !m.isDead());
     const canAfford =
-      living.length > 0 &&
-      living.every((m) => m.hp - Math.ceil((m.maxHP * hpCostPct) / 100) >= 1);
+      living.length > 0 && living.every((m) => m.hp - Math.ceil((m.maxHP * hpCostPct) / 100) >= 1);
     return { pulls, hpCostPct, canAfford };
   }
 
@@ -888,6 +894,17 @@ export class GameStateManager {
     };
   }
 
+  /** Live AoE aim preview for the combat reticle — where a templated spell lands if aimed at
+   *  `aimCell` now, whether that's legal, and who it catches. Read-only; null off a PC turn. */
+  aoePreview(spellSlug: string, aimCell: { x: number; y: number }) {
+    return this.combat?.aoePreview(spellSlug, aimCell) ?? null;
+  }
+
+  /** Live aim preview for the fixed 15-ft Breath Weapon cone. Read-only. */
+  breathPreview(aimCell: { x: number; y: number }) {
+    return this.combat?.breathPreview(aimCell) ?? null;
+  }
+
   currentRoom(): RoomNode {
     return this.map.rooms[this.currentRoomId];
   }
@@ -941,7 +958,10 @@ export class GameStateManager {
       case 'god': {
         if (this.pendingGodTrial) {
           const up = this.party.members.filter((m) => m.hp > 0 && !m.isDead());
-          const acts: GameAction[] = up.map((m) => ({ type: 'godAssign' as const, pcName: m.name }));
+          const acts: GameAction[] = up.map((m) => ({
+            type: 'godAssign' as const,
+            pcName: m.name,
+          }));
           acts.push({ type: 'godResolveTrial' as const });
           return acts;
         }
@@ -1298,7 +1318,10 @@ export class GameStateManager {
     if (room.guardedExits?.includes(roomId) && this.tollTarget !== roomId) {
       this.pendingTollRoomId = roomId;
       this.phase = 'toll';
-      return { ok: true, notes: [`An elite warband holds the way to the ${roomLabel(target.kind)}.`] };
+      return {
+        ok: true,
+        notes: [`An elite warband holds the way to the ${roomLabel(target.kind)}.`],
+      };
     }
     this.tollTarget = null;
 
@@ -1318,9 +1341,7 @@ export class GameStateManager {
       this.stats.floorsCleared = next.floor - 1;
       this.shortRestsUsed = 0;
       await this.levelPartyTo(Math.min(20, next.floor + this.bonusLevels));
-      notes.push(
-        `Descended to floor ${this.floor}; the party is level ${this.partyLevel()}.`,
-      );
+      notes.push(`Descended to floor ${this.floor}; the party is level ${this.partyLevel()}.`);
       if (this.pendingAlly) {
         this.pendingAlly.floorsLeft -= 1;
         if (this.pendingAlly.floorsLeft <= 0) {
@@ -1463,13 +1484,14 @@ export class GameStateManager {
     } else if (next.kind === 'stash') {
       next.hydrated = true;
       this.phase = 'stash';
-      notes.push('A strongbox bolted to the bedrock. Bank gold now — it comes back with interest at the end.');
+      notes.push(
+        'A strongbox bolted to the bedrock. Bank gold now — it comes back with interest at the end.',
+      );
     } else if (next.kind === 'reliquary') {
       next.hydrated = true;
-      this.pendingReliquary = offerRelics(
-        `${this.seed}:${roomId}:reliquary`,
-        this.relicIds,
-      ).map((r) => r.id);
+      this.pendingReliquary = offerRelics(`${this.seed}:${roomId}:reliquary`, this.relicIds).map(
+        (r) => r.id,
+      );
       this.phase = 'reliquary';
       notes.push('A shelf of strange relics under dust. Take one — no god will weigh you for it.');
     } else if (next.kind === 'boundAlly') {
@@ -1486,7 +1508,9 @@ export class GameStateManager {
         pickTried: false,
       };
       this.phase = 'boundAlly';
-      notes.push('A prisoner in a rusted cage. Cut them loose and they will fight at your side a while.');
+      notes.push(
+        'A prisoner in a rusted cage. Cut them loose and they will fight at your side a while.',
+      );
     } else if (next.kind === 'mercCamp') {
       next.hydrated = true;
       this.phase = 'mercCamp';
@@ -1507,7 +1531,9 @@ export class GameStateManager {
     } else if (next.kind === 'cartographer') {
       next.hydrated = true;
       this.phase = 'cartographer';
-      notes.push('A cartographer bent over a half-drawn chart. Coin buys a look at what lies ahead.');
+      notes.push(
+        'A cartographer bent over a half-drawn chart. Coin buys a look at what lies ahead.',
+      );
     } else if (next.kind === 'collapsingCavern') {
       next.hydrated = true;
       const tier = (['easy', 'medium', 'hard'] as const)[
@@ -1530,7 +1556,9 @@ export class GameStateManager {
         roundsLeft: TUNING.ROOMS.COLLAPSE_ROUNDS,
       };
       this.phase = 'collapsing';
-      notes.push('The roof is coming down. Brace and clear a path — fast — or be buried and dropped.');
+      notes.push(
+        'The roof is coming down. Brace and clear a path — fast — or be buried and dropped.',
+      );
     } else {
       next.hydrated = true;
       notes.push(`Entered a ${roomLabel(next.kind)} room. Nothing of note.`);
@@ -1591,7 +1619,9 @@ export class GameStateManager {
           const name = pick ? this.grantBlessing(pick.id) : null;
           notes.push(
             `You swear: ${OATH_LABELS[re.oath]}.` +
-              (name ? ` The stone answers — a blessing takes hold: ${name}.` : ' The stone is silent.'),
+              (name
+                ? ` The stone answers — a blessing takes hold: ${name}.`
+                : ' The stone is silent.'),
           );
         }
       } else if (re.kind === 'trophyBuff') {
@@ -1728,7 +1758,14 @@ export class GameStateManager {
     const thematic = godThematic(t.godId, pc, ob) ?? ob.thematic;
     const step = resolveAssignedCheck(
       this.party,
-      { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic, dcDelta: ob.dcDelta, tags: ob.tags },
+      {
+        ability: ob.ability,
+        skill: ob.skill,
+        tier: ob.tier,
+        thematic,
+        dcDelta: ob.dcDelta,
+        tags: ob.tags,
+      },
       pcName,
       `${t.seed}:ob${t.cursor}`,
       this.partyLevel(),
@@ -1762,7 +1799,8 @@ export class GameStateManager {
     const t = this.pendingGodTrial;
     if (this.phase !== 'god' || !t) return { ok: false, error: 'not at a god trial' };
     const pc = this.party.members.find((m) => m.name === pcName);
-    if (!pc || pc.hp <= 0 || pc.isDead()) return { ok: false, error: 'that PC cannot face the trial' };
+    if (!pc || pc.hp <= 0 || pc.isDead())
+      return { ok: false, error: 'that PC cannot face the trial' };
     const notes = this.stepGodTrial(t, pcName);
     if (this.godTrialDone(t)) notes.push(...this.finalizeGodTrial(this.resultFromSteps(t)));
     return { ok: true, notes };
@@ -1843,7 +1881,10 @@ export class GameStateManager {
     this.favor -= TUNING.GOD_PETITION_FAVOR;
     this.pendingGod = null;
     this.phase = 'exploration';
-    return { ok: true, notes: [`Petition granted: ${name}. (−${TUNING.GOD_PETITION_FAVOR} Favor)`] };
+    return {
+      ok: true,
+      notes: [`Petition granted: ${name}. (−${TUNING.GOD_PETITION_FAVOR} Favor)`],
+    };
   }
 
   private shrineChoose(choice: 'mend' | 'offering', pay?: 'hp' | 'gold'): ActionResult {
@@ -1966,8 +2007,7 @@ export class GameStateManager {
       m.inventory.some((i) => i.name === (variant.requires?.item ?? 'Vault Key')),
     );
     const keyless = !!variant.requires && !hasKey;
-    const dcDelta =
-      this.mods.checkDcDelta + (keyless ? TUNING.PUZZLE.VAULT_NO_KEY_DC_DELTA : 0);
+    const dcDelta = this.mods.checkDcDelta + (keyless ? TUNING.PUZZLE.VAULT_NO_KEY_DC_DELTA : 0);
     const obstacles = buildPuzzleObstacles(variant, act, dcDelta);
     const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
     const riddle = variant.id === 'riddle' ? pickRiddle(`${seed}:riddle`) : undefined;
@@ -2145,7 +2185,10 @@ export class GameStateManager {
       this.party.addGold(gold);
       for (const m of this.party.members) {
         if (m.hp <= 0 || m.isDead()) continue;
-        m.hp = Math.max(0, m.hp - Math.ceil((m.maxHP * TUNING.PUZZLE.CONSOLATION_DAMAGE_PCT) / 100));
+        m.hp = Math.max(
+          0,
+          m.hp - Math.ceil((m.maxHP * TUNING.PUZZLE.CONSOLATION_DAMAGE_PCT) / 100),
+        );
       }
       p.reward = {
         outcome,
@@ -2211,9 +2254,15 @@ export class GameStateManager {
   /* -- consumables (see game/loot/consumables) -- */
 
   /** Distinct consumable names the party is carrying, with what each does. */
-  private heldConsumables(): Array<{ name: string; kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']> }> {
+  private heldConsumables(): Array<{
+    name: string;
+    kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']>;
+  }> {
     const seen = new Set<string>();
-    const out: Array<{ name: string; kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']> }> = [];
+    const out: Array<{
+      name: string;
+      kind: NonNullable<(typeof MAGIC_ITEMS)[number]['consumable']>;
+    }> = [];
     for (const m of this.party.members) {
       for (const it of m.inventory) {
         if (seen.has(it.name)) continue;
@@ -2238,7 +2287,9 @@ export class GameStateManager {
       const n = this.revealFloors(this.floor + 2);
       return {
         ok: true,
-        notes: [`You unfold the ${itemName} — ${n} room${n === 1 ? '' : 's'} on the way ahead come into focus.`],
+        notes: [
+          `You unfold the ${itemName} — ${n} room${n === 1 ? '' : 's'} on the way ahead come into focus.`,
+        ],
       };
     }
     const r = applyConsumable(this.party, itemName, { pcName });
@@ -2355,9 +2406,7 @@ export class GameStateManager {
       'hard',
       { seed: `${this.seed}:${gid}:toll`, kind: 'elite' },
     );
-    return (
-      (await this.startCombat(enc)) ?? { ok: true, notes: ['The warband bars the way.'] }
-    );
+    return (await this.startCombat(enc)) ?? { ok: true, notes: ['The warband bars the way.'] };
   }
 
   /** One-way shortcut (§9.2): a cleared room has a seeded ~15% chance to reveal candidate
@@ -2459,7 +2508,10 @@ export class GameStateManager {
     const name = this.grantRelic(id);
     this.pendingReliquary = [];
     this.phase = 'exploration';
-    return { ok: true, notes: [name ? `Relic taken: ${name}.` : 'The relic crumbles at your touch.'] };
+    return {
+      ok: true,
+      notes: [name ? `Relic taken: ${name}.` : 'The relic crumbles at your touch.'],
+    };
   }
 
   /* -- Temp party combatants (docs/core-gameplay-design.md §12.4) -- */
@@ -2580,7 +2632,10 @@ export class GameStateManager {
     const enc = await buildEncounter(
       this.party.members.map((m) => m.level ?? 1),
       diff,
-      { seed: `${this.seed}:${this.currentRoomId}:gauntlet:${wave}`, kind: wave >= 2 ? 'elite' : 'combat' },
+      {
+        seed: `${this.seed}:${this.currentRoomId}:gauntlet:${wave}`,
+        kind: wave >= 2 ? 'elite' : 'combat',
+      },
     );
     const settled = await this.startCombat(enc);
     return settled ?? { ok: true, notes: [`Gauntlet — wave ${wave + 1} of 3 (${diff}).`] };
@@ -2627,7 +2682,9 @@ export class GameStateManager {
       totalXP: shade.xp,
     };
     const settled = await this.startCombat(enc);
-    return settled ?? { ok: true, notes: [`${pc.name} steps into the ring against their own shade.`] };
+    return (
+      settled ?? { ok: true, notes: [`${pc.name} steps into the ring against their own shade.`] }
+    );
   }
 
   private async collapseAssign(pcName: string): Promise<ActionResult> {
@@ -2699,7 +2756,9 @@ export class GameStateManager {
     this.phase = 'exploration';
     return {
       ok: true,
-      notes: [`The chart fills in — ${n} room${n === 1 ? '' : 's'} up to floor ${Math.min(depth, this.map.floors.length)} revealed. (−${cost} gp)`],
+      notes: [
+        `The chart fills in — ${n} room${n === 1 ? '' : 's'} up to floor ${Math.min(depth, this.map.floors.length)} revealed. (−${cost} gp)`,
+      ],
     };
   }
 
@@ -2734,9 +2793,7 @@ export class GameStateManager {
       await this.levelPartyTo(Math.min(20, nextFloor + this.bonusLevels));
     }
     this.phase = 'exploration';
-    notes.push(
-      `— and you drop into a ${this.map.rooms[target].kind} on floor ${this.floor}.`,
-    );
+    notes.push(`— and you drop into a ${this.map.rooms[target].kind} on floor ${this.floor}.`);
     return notes;
   }
 
@@ -2897,7 +2954,10 @@ export class GameStateManager {
         this.phase = 'gauntlet';
         return {
           ok: true,
-          notes: [`Wave ${this.pendingGauntlet.wave} down. No rest — the next gate is rising.`, ...levelNotes],
+          notes: [
+            `Wave ${this.pendingGauntlet.wave} down. No rest — the next gate is rising.`,
+            ...levelNotes,
+          ],
         };
       }
       // Cleared all three.
@@ -2947,7 +3007,9 @@ export class GameStateManager {
       if (pc && !pc.isDead()) {
         if (pc.traits.some((t) => t.name === 'Echo-Tempered')) pc.removeTrait('Echo-Tempered');
         pc.addTrait({ name: 'Echo-Tempered', source: 'feat', attackBonus: 1 });
-        notes.unshift(`${pc.name} beats their shade — Echo-Tempered (+1 to hit) for the rest of the run.`);
+        notes.unshift(
+          `${pc.name} beats their shade — Echo-Tempered (+1 to hit) for the rest of the run.`,
+        );
       } else {
         notes.unshift('The shade fades, unavenged.');
       }
@@ -3022,10 +3084,7 @@ export class GameStateManager {
     this.phase = 'exploration';
     return {
       ok: true,
-      notes: [
-        ...oathNotes,
-        'The party takes a long rest. HP, slots, and resources restored.',
-      ],
+      notes: [...oathNotes, 'The party takes a long rest. HP, slots, and resources restored.'],
     };
   }
 

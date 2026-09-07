@@ -21,9 +21,16 @@ import {
   resolvePcAttack,
   withMod,
 } from './resolveAttack';
-import { resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
+import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveDeathSaveTurn } from './deathSaves';
-import { chebyshev, chebyshevFeet, pathCostFt, templateSquares, type Coord } from './grid';
+import {
+  chebyshev,
+  chebyshevFeet,
+  pathCostFt,
+  templateSquares,
+  type Coord,
+  type Template,
+} from './grid';
 import { entryCostFt } from './battlefield';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
@@ -95,6 +102,17 @@ export interface MonsterIntent {
   ranged: boolean;
   /** True if it must close/open distance before it can land a hit this turn. */
   willMove: boolean;
+}
+
+/** Result of a live AoE aim query (see {@link CombatSession.aoePreview}). */
+export interface AimPreview {
+  /** Whether the resolver's checks pass (range for a placed blast; line of sight). */
+  legal: boolean;
+  reason?: string;
+  /** Squares the template covers from the aim point, clamped to the board. */
+  zone: Coord[];
+  /** Ids of every combatant (enemy or ally) the zone currently catches. */
+  caughtIds: string[];
 }
 
 export interface TurnState {
@@ -306,12 +324,18 @@ export class CombatSession {
       if ((breath?.current ?? 0) > 0 && breathTargets.length > 0) {
         // Default the cone at the nearest reachable enemy; the board lets the player re-aim.
         const aimAt = [...breathTargets].sort(
-          (a, b) => chebyshev(this.enc.posOf(actorId), a.pos) - chebyshev(this.enc.posOf(actorId), b.pos),
+          (a, b) =>
+            chebyshev(this.enc.posOf(actorId), a.pos) - chebyshev(this.enc.posOf(actorId), b.pos),
         )[0];
-        const zone = templateSquares({ shape: 'cone', lengthFt: 15 }, this.enc.posOf(actorId), aimAt.pos, {
-          width: this.enc.battlefield.width,
-          height: this.enc.battlefield.height,
-        });
+        const zone = templateSquares(
+          { shape: 'cone', lengthFt: 15 },
+          this.enc.posOf(actorId),
+          aimAt.pos,
+          {
+            width: this.enc.battlefield.width,
+            height: this.enc.battlefield.height,
+          },
+        );
         out.push({ kind: 'breathWeapon', aim: aimAt.pos, zone, label: 'Breath Weapon' });
       }
       // Healer feat: expend a Healer's Kit use to patch a hurt or downed ally in reach.
@@ -519,7 +543,9 @@ export class CombatSession {
         // Cone / line / range-0 cube (Thunderwave) emanate from the caster; sphere / placed cube
         // centre on the picked square. `templateSquares` snaps the emanation to an 8-way axis.
         const directional =
-          tmpl.shape === 'cone' || tmpl.shape === 'line' || (tmpl.shape === 'cube' && eff.range === 0);
+          tmpl.shape === 'cone' ||
+          tmpl.shape === 'line' ||
+          (tmpl.shape === 'cube' && eff.range === 0);
         const casterPos = this.enc.posOf(actorId);
         const bounds = { width: this.enc.battlefield.width, height: this.enc.battlefield.height };
         const alliesById = new Set(allies.map((a) => a.id));
@@ -570,6 +596,36 @@ export class CombatSession {
       }
     }
     return out;
+  }
+
+  /* -- aim previews (read-only; for the UI's free-aim reticle) -- */
+
+  /**
+   * Where a templated spell would land if the active PC aimed it at `aimCell` right now, whether
+   * that placement is legal, and which combatants it catches. Never mutates or spends a slot.
+   * Returns null when it isn't a PC's turn or `spellSlug` has no area template.
+   */
+  aoePreview(spellSlug: string, aimCell: Coord): AimPreview | null {
+    if (this.isOver() || !this.turn.isPC) return null;
+    const eff = this.book?.get(spellSlug);
+    if (!eff?.template) return null;
+    return this.previewTemplate(eff.template, eff.range, aimCell);
+  }
+
+  /** As {@link aoePreview}, for the fixed 15-ft Breath Weapon cone (it has no spellbook entry). */
+  breathPreview(aimCell: Coord): AimPreview | null {
+    if (this.isOver() || !this.turn.isPC) return null;
+    return this.previewTemplate({ shape: 'cone', lengthFt: 15 }, 0, aimCell);
+  }
+
+  private previewTemplate(template: Template, rangeFt: number, aimCell: Coord): AimPreview {
+    const actorId = this.turn.actorId;
+    const place = aoePlacement(this.enc, actorId, template, rangeFt, aimCell);
+    const squares = new Set(place.zone.map((c) => `${c.x},${c.y}`));
+    const caughtIds = [...this.enc.enemiesOf(actorId), ...this.enc.alliesOf(actorId)]
+      .filter((s) => this.enc.cellsOf(s.id).some((c) => squares.has(`${c.x},${c.y}`)))
+      .map((s) => s.id);
+    return { legal: place.legal, reason: place.reason, zone: place.zone, caughtIds };
   }
 
   /* -- actions -- */
@@ -645,10 +701,7 @@ export class CombatSession {
           disengaged,
           threatCellsOf: (eid) => this.threatCellsOf(eid),
         });
-        this.turn.feetLeft = Math.max(
-          0,
-          this.turn.feetLeft - pathCostFt(path, cost),
-        );
+        this.turn.feetLeft = Math.max(0, this.turn.feetLeft - pathCostFt(path, cost));
         this.log.push({
           kind: 'move',
           actor: actorId,
@@ -744,7 +797,10 @@ export class CombatSession {
         if (target && cleric.useResource('Channel Divinity')) {
           const level = cleric.level ?? 1;
           const diceCount = level >= 18 ? 4 : level >= 13 ? 3 : level >= 7 ? 2 : 1;
-          const roll = Math.max(0, rollDamage(`${diceCount}d8`).total + cleric.abilityModifier('wis'));
+          const roll = Math.max(
+            0,
+            rollDamage(`${diceCount}d8`).total + cleric.abilityModifier('wis'),
+          );
           if (choice.heal) {
             const healed = target instanceof Character ? target.heal(roll) : 0;
             this.log.push({
@@ -1044,10 +1100,7 @@ export class CombatSession {
   private pcSpeed(id: string): number {
     const ref = this.enc.slot(id)?.ref;
     if (!(ref instanceof Character)) return 30;
-    const gear = ref.inventory.reduce(
-      (s, i) => s + (i.equipped ? (i.auraSpeedBonus ?? 0) : 0),
-      0,
-    );
+    const gear = ref.inventory.reduce((s, i) => s + (i.equipped ? (i.auraSpeedBonus ?? 0) : 0), 0);
     return (ref.effectiveSpeed() ?? 30) + gear;
   }
 
@@ -1159,8 +1212,9 @@ export class CombatSession {
       );
       if (
         breath &&
-        this.enc.enemiesOf(this.turn.actorId).filter((e) => this.enc.canReach(this.turn.actorId, e.id, 15))
-          .length >= 2
+        this.enc
+          .enemiesOf(this.turn.actorId)
+          .filter((e) => this.enc.canReach(this.turn.actorId, e.id, 15)).length >= 2
       ) {
         return breath;
       }
@@ -1198,7 +1252,6 @@ export class CombatSession {
         const cantrip = casts.find((c) => this.book?.get(c.spellSlug)?.isCantrip);
         if (cantrip) return cantrip;
       }
-
     }
 
     // Weapon attack the lowest-HP reachable enemy — first attack or an Extra Attack. Prefer a
@@ -1261,14 +1314,18 @@ export class CombatSession {
         continue;
       }
       const choice = this.suggest();
-      const posBefore = choice.kind === 'moveTo' ? `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}` : '';
+      const posBefore =
+        choice.kind === 'moveTo'
+          ? `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}`
+          : '';
       this.act(choice);
       if (choice.kind === 'endTurn') continue;
       // A `moveTo` that didn't actually move (budget can't pay for the next square — e.g. it's
       // difficult terrain) would otherwise be re-suggested forever. Stuck ⇒ end the turn.
       if (
         choice.kind === 'moveTo' &&
-        `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}` === posBefore
+        `${this.enc.posOf(this.turn.actorId).x},${this.enc.posOf(this.turn.actorId).y}` ===
+          posBefore
       ) {
         this.endTurn();
         continue;

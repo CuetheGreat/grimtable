@@ -12,26 +12,40 @@
  */
 
 :root {
-  /* ---- core palette: atomic-age memento mori ---- */
-  --ink: #161311; /* warm near-black ground */
-  --pitch: #0e0c0a; /* deeper wells: logs, tracks, fields */
+  /* ---- core palette: atomic-age memento mori ----
+   *
+   * Tuned in OKLCH so the pieces relate by rule, not by eye:
+   *   · one warm hue (H~60) runs the whole ink→slab spine; chroma stays under
+   *     0.02 so the darks read as unlit paper stock, never "blue night".
+   *   · the text ramp bone→bone-dim→ash drops in even ~0.17 lightness steps and
+   *     holds a single warm hue (H~88); ash clears 3:1 on both ink and slab.
+   *   · three deliberate chroma tiers for colour, so hierarchy is built in:
+   *       oxblood  C~0.15   the one loud wound
+   *       brass    C~0.11   gilt — a step quieter
+   *       verd/violet C~0.07  structural semantics, chromatic but held back
+   *     verd and violet also share a lightness (L~0.51) so the combat lanes
+   *     read as one tonal set separated only by hue.
+   */
+  --ink: #171310; /* warm near-black ground */
+  --pitch: #0e0c09; /* deeper wells: logs, tracks, fields */
   --slab: #211c17; /* raised panels */
-  --slab-2: #2b241d; /* hover / pressed / active field */
+  --slab-2: #2c251f; /* hover / pressed / active field */
 
-  --bone: #e7ddc7; /* primary text — paper */
-  --bone-dim: #a89c81; /* secondary text */
-  --ash: #726a58; /* muted / disabled */
+  --bone: #e6ddca; /* primary text — paper */
+  --bone-dim: #a89e84; /* secondary text */
+  --ash: #7c7461; /* muted / disabled — now clears 3:1 on ink & slab */
 
   --oxblood: #8f2b21; /* THE accent: blood, danger, HP, the boss */
   --oxblood-lit: #bd4130;
   --brass: #b98a3c; /* gilt: gold, XP, treasure, the active mark */
   --brass-lit: #e0b45c;
-  --verd: #4a6f5e; /* aged copper: rest, allies, success, the near band */
-  --verd-lit: #6f9a85;
-  --violet: #7a6384; /* dusk: puzzles / events / the auto button */
+  --verd: #35705f; /* aged copper: rest, allies, success, the near band */
+  --verd-lit: #5e9e89;
+  --violet: #6c6091; /* dusk: puzzles / events / arcane / the auto button */
+  --violet-lit: #9887c3;
 
-  --line: #3c3323; /* hairline rules */
-  --line-lit: #5b4d34; /* heavy rules */
+  --line: #3d3425; /* hairline rules */
+  --line-lit: #5f5038; /* heavy rules */
 
   /* ---- back-compat aliases (existing inline styles read these) ---- */
   --bg-primary: var(--ink);
@@ -49,18 +63,23 @@
   --accent-red: var(--oxblood-lit);
   --accent-red-bright: #d65b48;
   --accent-blue: #cabfa0; /* allies read as carved bone, not "team blue" */
-  --accent-blue-bright: #e7ddc7;
+  --accent-blue-bright: var(--bone);
   --accent-green: var(--verd);
   --accent-green-bright: var(--verd-lit);
   --accent-purple: var(--violet);
 
-  /* Health / mana / xp bars — flat, poster-ink */
-  --health-fill: linear-gradient(90deg, #6f2018, #b23a2c);
+  /* Resource bars — flat poster-ink, each a two-stop ramp inside its own hue so
+   * the fill has depth without introducing a second colour. Mana is arcane
+   * *violet*, not cornflower blue: it keeps the palette's no-stray-blue rule and
+   * makes "arcane" one consistent hue across bars, events, and puzzle rooms. */
+  --health-fill: linear-gradient(90deg, #591b14, var(--oxblood));
   --health-track: #241611;
-  --mana-fill: linear-gradient(90deg, #2f4a68, #4d6f94);
-  --mana-track: #141a1f;
-  --xp-fill: linear-gradient(90deg, #7a5a22, #c29a4a);
+  --mana-fill: linear-gradient(90deg, #382f4e, var(--violet));
+  --mana-track: #17121f;
+  --xp-fill: linear-gradient(90deg, var(--brass), var(--brass-lit));
   --xp-track: #191308;
+  /* enemy HP: a bruise — dark gilt bleeding into oxblood */
+  --enemy-hp-fill: linear-gradient(90deg, var(--line-lit), var(--oxblood));
 
   /* Borders & shadows — the shadow is a hard offset block, not a blur */
   --border-subtle: var(--line);
@@ -188,12 +207,15 @@ input::placeholder {
 
 select {
   appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--bone-dim) 50%),
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--bone-dim) 50%),
     linear-gradient(135deg, var(--bone-dim) 50%, transparent 50%);
   background-position:
     calc(100% - 15px) center,
     calc(100% - 10px) center;
-  background-size: 5px 5px, 5px 5px;
+  background-size:
+    5px 5px,
+    5px 5px;
   background-repeat: no-repeat;
   padding-right: 1.75rem;
 }
@@ -268,15 +290,27 @@ hr {
   border-left-width: 3px;
 }
 .gt-lane--melee {
-  background: linear-gradient(90deg, rgba(143, 43, 33, 0.22), rgba(143, 43, 33, 0.05));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--oxblood) 24%, transparent),
+    color-mix(in srgb, var(--oxblood) 5%, transparent)
+  );
   border-left-color: var(--oxblood);
 }
 .gt-lane--near {
-  background: linear-gradient(90deg, rgba(74, 111, 94, 0.2), rgba(74, 111, 94, 0.04));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--verd) 22%, transparent),
+    color-mix(in srgb, var(--verd) 4%, transparent)
+  );
   border-left-color: var(--verd);
 }
 .gt-lane--far {
-  background: linear-gradient(90deg, rgba(122, 99, 132, 0.16), rgba(122, 99, 132, 0.03));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--violet) 20%, transparent),
+    color-mix(in srgb, var(--violet) 3%, transparent)
+  );
   border-left-color: var(--violet);
 }
 .gt-lane--distant {
@@ -394,10 +428,36 @@ body::before {
 /* a torn-photograph silhouette for combat portraits, in place of a soft photo rectangle */
 .gt-portrait--torn {
   clip-path: polygon(
-    2% 4%, 12% 0%, 25% 3%, 38% 0%, 52% 4%, 65% 1%, 79% 5%, 92% 0%, 100% 6%,
-    97% 18%, 100% 32%, 96% 45%, 100% 58%, 95% 71%, 100% 85%, 94% 96%,
-    82% 100%, 68% 97%, 55% 100%, 41% 96%, 27% 100%, 14% 97%, 3% 100%,
-    0% 88%, 4% 75%, 0% 61%, 5% 48%, 0% 35%, 4% 22%, 0% 10%
+    2% 4%,
+    12% 0%,
+    25% 3%,
+    38% 0%,
+    52% 4%,
+    65% 1%,
+    79% 5%,
+    92% 0%,
+    100% 6%,
+    97% 18%,
+    100% 32%,
+    96% 45%,
+    100% 58%,
+    95% 71%,
+    100% 85%,
+    94% 96%,
+    82% 100%,
+    68% 97%,
+    55% 100%,
+    41% 96%,
+    27% 100%,
+    14% 97%,
+    3% 100%,
+    0% 88%,
+    4% 75%,
+    0% 61%,
+    5% 48%,
+    0% 35%,
+    4% 22%,
+    0% 10%
   );
   transition: transform 150ms ease-out;
 }
@@ -594,6 +654,54 @@ body::before {
   animation: gt-pulse-target 0.9s ease-in-out infinite;
   outline: 2px dashed var(--oxblood-lit);
   outline-offset: 2px;
+}
+
+/* ---- free-aim targeting reticle (positioned in the battlemap's content px) ---- */
+.gt-reticle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 6;
+  border: 2px dashed color-mix(in srgb, var(--line-lit) 80%, transparent);
+  border-radius: 6px;
+  opacity: 0.6;
+  transition:
+    transform 0.08s ease-out,
+    width 0.08s ease-out,
+    height 0.08s ease-out,
+    border-color 0.12s,
+    opacity 0.12s;
+  will-change: transform;
+}
+.gt-reticle--lock {
+  border-style: solid;
+  border-color: var(--oxblood-lit);
+  border-radius: 50%;
+  opacity: 1;
+  animation: gt-pulse-target 0.9s ease-in-out infinite;
+}
+.gt-reticle-cell {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 2; /* below tokens (3) so caught-target rings stay legible */
+  background: color-mix(in srgb, var(--violet) 42%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--violet) 90%, white);
+  outline-offset: -1px;
+}
+.gt-reticle-cell--bad {
+  background: color-mix(in srgb, var(--oxblood) 42%, transparent);
+  outline-color: var(--oxblood-lit);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gt-reticle {
+    transition: none;
+  }
+  .gt-reticle--lock {
+    animation: none;
+  }
 }
 
 /* ---- transition wipe: a flat panel sweeps across on screen/floor/end changes ---- */

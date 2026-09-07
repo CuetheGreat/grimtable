@@ -15,7 +15,7 @@ import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/sp
 import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
 import { spellAttackAdvDis } from './resolveAttack';
-import { templateSquares, within, type Coord } from './grid';
+import { templateSquares, within, type Coord, type Template } from './grid';
 
 export interface CastOptions {
   /** Slot level to cast at. Ignored for a cantrip. */
@@ -86,6 +86,50 @@ export function targetSave(
   return { natural: check.roll.chosen, total: check.roll.total, success: check.success };
 }
 
+export interface AoePlacement {
+  /** Whether the placement passes the checks the resolver would apply (range for a placed
+   *  blast; line of sight to the aim cell). Directional spells are always legal. */
+  legal: boolean;
+  reason?: string;
+  /** Point of origin actually used: the caster's square for a directional spell, else `aimCell`. */
+  origin: Coord;
+  /** Every square the template covers from that origin, clamped to the board. */
+  zone: Coord[];
+}
+
+/**
+ * Where a templated spell lands for a given caster and aim cell, and whether that placement is
+ * legal. Cones, lines and a range-0 cube (Thunderwave) emanate from the caster and take `aimCell`
+ * only as an 8-way direction; a placed sphere / cube centres on `aimCell`. Shared by
+ * {@link resolveSpell} and the UI's live aim preview so both agree on the covered zone.
+ */
+export function aoePlacement(
+  enc: GridEncounter,
+  casterId: string,
+  template: Template,
+  rangeFt: number,
+  aimCell: Coord,
+): AoePlacement {
+  const casterPos = enc.posOf(casterId);
+  const directional =
+    template.shape === 'cone' ||
+    template.shape === 'line' ||
+    (template.shape === 'cube' && rangeFt === 0);
+  const origin = directional ? casterPos : aimCell;
+  const bounds = { width: enc.battlefield.width, height: enc.battlefield.height };
+  const zone = templateSquares(template, origin, aimCell, bounds);
+  let legal = true;
+  let reason: string | undefined;
+  if (!directional && rangeFt > 5 && !within(casterPos, aimCell, rangeFt)) {
+    legal = false;
+    reason = 'blast centre out of range';
+  } else if (!directional && !enc.lineOfSightPos(casterPos, aimCell)) {
+    legal = false;
+    reason = 'no line of sight';
+  }
+  return { legal, reason, origin, zone };
+}
+
 /**
  * Resolve a cast. Returns { cast: false, reason } without side effects if the caster has no slot.
  */
@@ -108,23 +152,15 @@ export function resolveSpell(
   // a slot. Single/multi-target spells cap at the spell's upcast-aware target count.
   let targets: string[];
   if (effect.template) {
-    const casterPos = enc.posOf(casterId);
-    const picked = opts.origin ?? casterPos;
-    // Cones, lines, and a Thunderwave-style cube (range 0) emanate from the caster and take
-    // `picked` as an aim direction; a placed sphere / cube (Faerie Fire, Fireball) centres on it.
-    const directional =
-      effect.template.shape === 'cone' ||
-      effect.template.shape === 'line' ||
-      (effect.template.shape === 'cube' && effect.range === 0);
-    if (!directional && effect.range > 5 && !within(casterPos, picked, effect.range)) {
-      return { cast: false, reason: 'blast centre out of range' };
+    const picked = opts.origin ?? enc.posOf(casterId);
+    const place = aoePlacement(enc, casterId, effect.template, effect.range, picked);
+    // A placed blast whose centre is out of range aborts before a slot is spent. Line-of-sight
+    // to the aim cell is reported by `aoePlacement` for the UI preview but is intentionally not
+    // gated here — matching prior resolve behaviour (see the combat sim regression guard).
+    if (!place.legal && place.reason === 'blast centre out of range') {
+      return { cast: false, reason: place.reason };
     }
-    const bounds = { width: enc.battlefield.width, height: enc.battlefield.height };
-    const hit = new Set(
-      templateSquares(effect.template, directional ? casterPos : picked, picked, bounds).map(
-        (c) => `${c.x},${c.y}`,
-      ),
-    );
+    const hit = new Set(place.zone.map((c) => `${c.x},${c.y}`));
     targets = enc
       .enemiesOf(casterId)
       .concat(enc.alliesOf(casterId))

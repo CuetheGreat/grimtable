@@ -57,6 +57,10 @@ interface GameContextValue {
   execute: (action: GameAction) => Promise<void>;
   /** Fresh action list from the live state machine — call during render. */
   actionsNow: () => GameAction[];
+  /** Live AoE aim preview for the combat reticle. Read-only — safe to call on pointer-move. */
+  aoePreview: GameStateManager['aoePreview'];
+  /** Live Breath Weapon aim preview. Read-only. */
+  breathPreview: GameStateManager['breathPreview'];
   buyBoon: (id: string) => void;
   reset: () => void;
 }
@@ -151,6 +155,15 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const actionsNow = useCallback(() => gsmRef.current?.availableActions() ?? [], []);
 
+  const aoePreview = useCallback<GameStateManager['aoePreview']>(
+    (slug, cell) => gsmRef.current?.aoePreview(slug, cell) ?? null,
+    [],
+  );
+  const breathPreview = useCallback<GameStateManager['breathPreview']>(
+    (cell) => gsmRef.current?.breathPreview(cell) ?? null,
+    [],
+  );
+
   const buyBoon = useCallback((id: string) => {
     setMeta((prev) => {
       const { state, ok } = buyBoonPure(prev, id);
@@ -184,6 +197,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       continueRun,
       execute,
       actionsNow,
+      aoePreview,
+      breathPreview,
       buyBoon,
       reset,
     }),
@@ -200,6 +215,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       continueRun,
       execute,
       actionsNow,
+      aoePreview,
+      breathPreview,
       buyBoon,
       reset,
     ],
