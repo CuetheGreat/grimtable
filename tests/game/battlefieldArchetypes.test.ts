@@ -7,6 +7,9 @@ import {
   actFromPartyLevel,
   deriveFeatures,
   ARCHETYPES,
+  isConnected,
+  stampConnected,
+  type Archetype,
   type EncounterFeatures,
 } from '../../src/game/combat/battlefieldArchetypes';
 import { blankBattlefield, isWallAt, makeBattlefield } from '../../src/game/combat/battlefield';
@@ -163,6 +166,55 @@ describe('structural archetypes', () => {
       expect(a.terrain).toEqual(b.terrain);
       expect(a.halfCover).toEqual(b.halfCover);
     }
+  });
+});
+
+describe('connectivity guarantee', () => {
+  test('isConnected: a fully walled-off column is reported not connected', () => {
+    const bf = blankBattlefield();
+    for (let y = 0; y < bf.height; y++) bf.wall[y * bf.width + 10] = true;
+    expect(isConnected(bf, { x: 1, y: 7 })).toBe(false);
+  });
+
+  test('isConnected: a chasm layout with crossings is connected', () => {
+    const bf = blankBattlefield();
+    ARCHETYPES.chasmSplit.stamp(bf, new Seed('conn-cs'), FEATURES);
+    const anchor = ARCHETYPES.chasmSplit.startBands(bf).party[0];
+    expect(isConnected(bf, anchor)).toBe(true);
+  });
+
+  test('Covers AE6. an isolating stamp falls back to open cavern after retries', () => {
+    const isolator: Archetype = {
+      id: 'isolator',
+      stamp(bf) {
+        for (let y = 0; y < bf.height; y++) bf.wall[y * bf.width + 10] = true; // no crossing
+      },
+      startBands: (bf) => ({
+        party: [{ x: 1, y: Math.floor(bf.height / 2) }],
+        monsters: [{ x: bf.width - 2, y: Math.floor(bf.height / 2) }],
+      }),
+    };
+    const { bf, archetypeId } = stampConnected(isolator, 'iso-seed', FEATURES);
+    expect(archetypeId).toBe('openCavern');
+    expect(isConnected(bf, { x: 1, y: 7 })).toBe(true);
+  });
+
+  test('every archetype yields a connected board across a seed sweep', () => {
+    for (const id of Object.keys(ARCHETYPES)) {
+      for (let s = 0; s < 12; s++) {
+        const { bf } = stampConnected(ARCHETYPES[id], `sweep-${id}-${s}`, FEATURES);
+        const anchor = ARCHETYPES[id].startBands(bf).party[0];
+        expect(isConnected(bf, anchor)).toBe(true);
+      }
+    }
+  });
+
+  test('stampConnected is deterministic for a fixed seed', () => {
+    const a = stampConnected(ARCHETYPES.chokepointCorridor, 'det-conn', FEATURES);
+    const b = stampConnected(ARCHETYPES.chokepointCorridor, 'det-conn', FEATURES);
+    expect(a.archetypeId).toBe(b.archetypeId);
+    expect(a.bf.wall).toEqual(b.bf.wall);
+    expect(a.bf.terrain).toEqual(b.bf.terrain);
   });
 });
 

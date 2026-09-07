@@ -7,10 +7,10 @@
  * @module game/combat/battlefieldArchetypes
  */
 
-import type { Coord } from './grid';
-import { isWallAt, type Battlefield, type BattlefieldKind } from './battlefield';
+import { ckey, inBounds, neighbors8, type Coord } from './grid';
+import { blankBattlefield, isWallAt, type Battlefield, type BattlefieldKind } from './battlefield';
 import type { Monster } from './Monster';
-import type { Seed } from '../rng/seed';
+import { Seed } from '../rng/seed';
 import { TUNING } from '../config/tuning';
 
 /**
@@ -190,6 +190,54 @@ export const ARCHETYPES: Record<string, Archetype> = {
   chokepointCorridor,
   chasmSplit,
 };
+
+/* -------------------------------------------------------------------------- */
+/*  Connectivity guarantee                                                    */
+/* -------------------------------------------------------------------------- */
+
+const CONNECTIVITY_RETRIES = 5;
+
+/**
+ * True when every non-wall square is reachable from `from` via 8-way movement. `from` must itself
+ * be non-wall. Pure — walls only, no combatants.
+ */
+export function isConnected(bf: Battlefield, from: Coord): boolean {
+  if (isWallAt(bf, from)) return false;
+  const total = bf.wall.reduce((n, w) => n + (w ? 0 : 1), 0);
+  const seen = new Set<string>([ckey(from)]);
+  const stack: Coord[] = [from];
+  while (stack.length) {
+    const c = stack.pop() as Coord;
+    for (const nb of neighbors8(c)) {
+      if (!inBounds(nb, bf) || isWallAt(bf, nb) || seen.has(ckey(nb))) continue;
+      seen.add(ckey(nb));
+      stack.push(nb);
+    }
+  }
+  return seen.size === total;
+}
+
+/**
+ * Stamp `archetype` into a fresh board, re-rolling the seed up to {@link CONNECTIVITY_RETRIES}
+ * times until the board is fully path-connected (bands → all non-wall squares). On exhaustion,
+ * falls back to open cavern, which is always connected. Returns the board and the id that
+ * actually produced it.
+ */
+export function stampConnected(
+  archetype: Archetype,
+  seed: string,
+  features: EncounterFeatures,
+): { bf: Battlefield; archetypeId: string } {
+  for (let n = 0; n <= CONNECTIVITY_RETRIES; n++) {
+    const bf = blankBattlefield();
+    archetype.stamp(bf, new Seed(n === 0 ? seed : `${seed}:retry${n}`), features);
+    const anchor = archetype.startBands(bf).party[0];
+    if (anchor && isConnected(bf, anchor)) return { bf, archetypeId: archetype.id };
+  }
+  const bf = blankBattlefield();
+  openCavern.stamp(bf, new Seed(`${seed}:fallback`), features);
+  return { bf, archetypeId: openCavern.id };
+}
 
 /** Derive the features the generator keys off, from the drawn monster set and the party's level. */
 export function deriveFeatures(
