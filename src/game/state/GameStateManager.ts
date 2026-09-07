@@ -1378,7 +1378,10 @@ export class GameStateManager {
           ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
           : undefined,
         seed: encSeed,
-        battlefield: makeBattlefield(next.kind, encSeed),
+        battlefield: makeBattlefield(next.kind, encSeed, {
+          monsters: this.pendingEncounter.monsters,
+          partyLevel: this.partyLevel(),
+        }),
       });
       const spellbook = await loadSpellbook(this.party);
       this.combat = new CombatSession(enc, {
@@ -2606,7 +2609,10 @@ export class GameStateManager {
         ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
         : undefined,
       seed: encSeed,
-      battlefield: makeBattlefield('combat', encSeed),
+      battlefield: makeBattlefield('combat', encSeed, {
+        monsters: enc.monsters,
+        partyLevel: this.partyLevel(),
+      }),
     });
     const spellbook = await loadSpellbook(this.party);
     this.combat = new CombatSession(grid, {

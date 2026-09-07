@@ -10,9 +10,16 @@
 
 import { Seed } from '../rng/seed';
 import type { Coord } from './grid';
-import { ckey } from './grid';
 import type { Monster } from './Monster';
 import type { HazardKind } from './hazards';
+import {
+  ARCHETYPES,
+  RANGED_BELT_THRESHOLD,
+  applyRangedBelt,
+  deriveFeatures,
+  selectArchetype,
+  stampConnected,
+} from './battlefieldArchetypes';
 
 export type TerrainKind = 'open' | 'difficult';
 
@@ -113,61 +120,25 @@ export interface MakeBattlefieldOpts {
 }
 
 /**
- * A battlefield for a procedural encounter. Deterministic in `seed`. Obstacle density is
- * deliberately light for now — walls and difficult terrain are populated more aggressively by the
- * tactical-depth phase, gated on the balance sim. Boss rooms get a couple of pillars so a lone
- * apex creature is not simply kited around an empty field.
+ * A battlefield for a procedural encounter. Deterministic in `seed`. Two passes: a structural
+ * archetype (open cavern, pillared hall, chokepoint corridor, chasm split) stamps walls /
+ * difficult terrain / cover and sets the deployment bands; then a majority-ranged pack adds a
+ * difficult-terrain belt between the lines. The hazard-overlay pass lands in a later unit. The
+ * board is guaranteed path-connected (see {@link stampConnected}). `opts.monsters` /
+ * `opts.partyLevel` steer archetype selection; with neither, a lone open cavern is the default.
  */
 export function makeBattlefield(
   kind: BattlefieldKind,
   seed: string,
-  // `_`-prefixed: accepted now so every call site can be updated once; consumed by the
-  // archetype-selection unit, which drops the underscore.
-  _opts: MakeBattlefieldOpts = {},
+  opts: MakeBattlefieldOpts = {},
 ): Battlefield {
-  const bf = blankBattlefield();
-  const rng = new Seed(`${seed}:battlefield:${kind}`);
-  const set = (arr: boolean[], c: Coord) => {
-    if (c.x >= 0 && c.y >= 0 && c.x < bf.width && c.y < bf.height) arr[idx(bf, c)] = true;
-  };
-
-  const placed = new Set<string>();
-  const midX = () => rng.nextInt(5, bf.width - 6);
-  const midY = () => rng.nextInt(1, bf.height - 2);
-
-  // A scatter of low cover across the mid-field (never in the deployment columns).
-  const coverCount = kind === 'boss' ? 5 : rng.nextInt(2, 4);
-  for (let i = 0; i < coverCount; i++) {
-    const c = { x: midX(), y: midY() };
-    if (placed.has(ckey(c))) continue;
-    placed.add(ckey(c));
-    set(bf.halfCover, c);
-  }
-
-  // One or two small patches of difficult terrain — rough ground the party routes around or
-  // eats the movement cost through. Never a full-width band (that would wall the board off).
-  const patches = kind === 'boss' ? 2 : rng.nextInt(1, 2);
-  const tidx = (c: Coord) => c.y * bf.width + c.x;
-  for (let p = 0; p < patches; p++) {
-    const anchor = { x: midX(), y: midY() };
-    for (let k = 0; k < 3; k++) {
-      const c = { x: anchor.x + (k % 2), y: anchor.y + (k < 2 ? 0 : 1) };
-      if (c.x < 5 || c.x >= bf.width - 2 || c.y < 1 || c.y >= bf.height - 1) continue;
-      if (placed.has(ckey(c))) continue;
-      placed.add(ckey(c));
-      bf.terrain[tidx(c)] = 'difficult';
-    }
-  }
-
-  // Boss rooms: two solid pillars to break sightlines and give the boss a chokepoint to hold.
-  if (kind === 'boss') {
-    for (const c of [
-      { x: 9, y: 4 },
-      { x: 10, y: 9 },
-    ]) {
-      set(bf.wall, c);
-    }
-  }
-
+  const base = `${seed}:battlefield:${kind}`;
+  const features = deriveFeatures(opts.monsters ?? [], opts.partyLevel ?? 1, kind);
+  const selected = selectArchetype(features, new Seed(`${base}:select`));
+  const { bf, archetypeId } = stampConnected(selected, `${base}:stamp`, features);
+  const bands = ARCHETYPES[archetypeId].startBands(bf);
+  if (features.rangedFraction >= RANGED_BELT_THRESHOLD) applyRangedBelt(bf, bands);
+  bf.startBands = bands;
+  // Hazard overlay (opts.hazards / hazardRequest / hazardForbid) is applied by a later unit.
   return bf;
 }

@@ -192,6 +192,56 @@ export const ARCHETYPES: Record<string, Archetype> = {
 };
 
 /* -------------------------------------------------------------------------- */
+/*  Selection                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Base archetype weights by room kind. Feature modifiers are applied on top in `selectArchetype`. */
+const BASE_WEIGHTS: Record<BattlefieldKind, Record<string, number>> = {
+  combat: { openCavern: 4, pillaredHall: 2, chokepointCorridor: 2, chasmSplit: 1 },
+  elite: { openCavern: 2, pillaredHall: 3, chokepointCorridor: 2, chasmSplit: 2 },
+  boss: { openCavern: 1, pillaredHall: 3, chokepointCorridor: 1, chasmSplit: 3 },
+};
+
+/** At or above this ranged fraction, `makeBattlefield` lays a difficult-terrain belt between bands. */
+export const RANGED_BELT_THRESHOLD = 0.5;
+
+/** A numerous pack (this many monsters or more) biases toward a holdable chokepoint. */
+const NUMEROUS_PACK = 4;
+
+/** Seeded weighted archetype pick, keyed off room kind and monster composition. */
+export function selectArchetype(features: EncounterFeatures, rng: Seed): Archetype {
+  const w: Record<string, number> = { ...BASE_WEIGHTS[features.roomKind] };
+  if (features.maxFootprint >= 2 && features.monsterCount <= 2) w.pillaredHall *= 3;
+  if (features.monsterCount >= NUMEROUS_PACK) w.chokepointCorridor *= 3;
+
+  const ids = Object.keys(w);
+  const total = ids.reduce((s, id) => s + w[id], 0);
+  let r = rng.nextFloat() * total;
+  for (const id of ids) {
+    r -= w[id];
+    if (r < 0) return ARCHETYPES[id];
+  }
+  return ARCHETYPES[ids[ids.length - 1]];
+}
+
+/**
+ * Lay a ragged vertical belt of difficult terrain roughly midway between the two deployment
+ * bands — the majority-ranged modifier. Difficult terrain only (never walls), so it slows the
+ * approach without affecting line of sight or the connectivity guarantee.
+ */
+export function applyRangedBelt(bf: Battlefield, bands: { party: Coord[]; monsters: Coord[] }): void {
+  if (bands.party.length === 0 || bands.monsters.length === 0) return;
+  const maxP = Math.max(...bands.party.map((c) => c.x));
+  const minM = Math.min(...bands.monsters.map((c) => c.x));
+  if (minM - maxP < 4) return; // no clear ground between the lines
+  const beltX = Math.floor((maxP + minM) / 2);
+  for (let y = 0; y < bf.height; y++) {
+    setDifficult(bf, beltX, y);
+    if (y % 2 === 0) setDifficult(bf, beltX + 1, y);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Connectivity guarantee                                                    */
 /* -------------------------------------------------------------------------- */
 
