@@ -681,11 +681,11 @@ function CombatView() {
   // Free-aim reticle: cursor position over the battlemap in content px (border- and scroll-
   // adjusted), or null when the pointer is away / no action is being aimed.
   const [aimPx, setAimPx] = useState<{ x: number; y: number } | null>(null);
-  // Move-mode tactical overlay: the *latched* last reachable square the pointer was over. It
-  // survives the pointer moving onto a token / non-reachable space so the route stays drawn
-  // while the player reads an enemy's threat wash (U12 / F2).
+  // The *latched* last reachable square the pointer was over in move-mode. It survives the
+  // pointer moving onto a token or dead space so the route stays drawn while the player reads
+  // an enemy's threat wash.
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  // The enemy token the pointer is over — its next-turn strike envelope washes the grid (R9/R10).
+  // The enemy token the pointer is over — its next-turn strike envelope washes the grid.
   const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -727,39 +727,35 @@ function CombatView() {
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
   const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
-  // Move-mode reachable squares, keyed by flat index. `reachSet` (the R5 boundary) is derived
-  // from it; the per-square provoke tint (R3) reads `.provokes`.
+  // Move-mode reachable squares, keyed by flat index; the highlight boundary and the per-square
+  // provoke tint both read from this one map.
   const reachByIndex = new Map<number, ReachableSquare>(
     moving && moveChoice
       ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s])
       : [],
   );
-  const reachSet = new Set(reachByIndex.keys());
 
-  // --- move-mode hovered route (R1/R2/R4) — derived from the latched hover index ---
+  // The latched hover route: `hoveredPath` looks the entry up by `hoverIdx` and each entry's
+  // path ends on its own square, so the head cell's flat index is exactly `hoverIdx`.
   const hp = hoveredPath(reachByIndex, moving ? hoverIdx : null);
   // Path cells (excluding the actor's own start square) and the subset that provoke.
-  const pathCells = new Set(
-    hp ? hp.path.slice(1).map((c) => c.y * bf.width + c.x) : [],
-  );
+  const pathCells = new Set(hp ? hp.path.slice(1).map((c) => c.y * bf.width + c.x) : []);
   const provokeCells = new Set(
     hp ? hp.provokeSteps.map((si) => hp.path[si].y * bf.width + hp.path[si].x) : [],
   );
-  const headIdx = hp ? (() => {
-    const last = hp.path[hp.path.length - 1];
-    return last.y * bf.width + last.x;
-  })() : null;
+  const headIdx = hp ? hoverIdx : null;
   const headCostFt = headIdx != null ? (reachByIndex.get(headIdx)?.costFt ?? null) : null;
 
-  // --- enemy threat wash (R9/R10/R12) — read straight from the memoised DTO field, no recompute ---
+  // Enemy threat wash — only the hovered enemy's squares are ever consulted, read straight from
+  // the per-snapshot DTO field.
   const isPCTurn = !!combat.turn?.isPC;
-  const threatByEnemy = new Map<string, Set<number>>(
-    combat.threats.map((t) => [t.id, new Set(t.squares)]),
-  );
-  const threatSet =
+  const hoveredEnemyThreat =
     hoveredEnemyId && isPCTurn
-      ? (threatByEnemy.get(hoveredEnemyId) ?? EMPTY_THREAT)
-      : EMPTY_THREAT;
+      ? combat.threats.find((t) => t.id === hoveredEnemyId)
+      : undefined;
+  const threatSet: ReadonlySet<number> = hoveredEnemyThreat
+    ? new Set(hoveredEnemyThreat.squares)
+    : EMPTY_THREAT;
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
@@ -883,7 +879,7 @@ function CombatView() {
                   const idx = cell.y * bf.width + cell.x;
                   // Latch: only follow the pointer onto another *reachable* square. Moving onto a
                   // token or dead space keeps the last route drawn (F2).
-                  if (reachSet.has(idx)) setHoverIdx(idx);
+                  if (reachByIndex.has(idx)) setHoverIdx(idx);
                 }
               : undefined
         }
@@ -917,7 +913,7 @@ function CombatView() {
           const x = i % bf.width;
           const y = Math.floor(i / bf.width);
           const tok = tokenAt.get(i);
-          const isReach = reachSet.has(i);
+          const isReach = reachByIndex.has(i);
           const isWall = wallSet.has(i);
           const inZone = zoneSet.has(i) && !isWall;
           const isTarget =
@@ -956,9 +952,9 @@ function CombatView() {
                   : terrain === 'cover'
                     ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                     : 'var(--slab)'));
-          // Tactical overlay: per-reachable-square safe/provoke tint (R3), the hovered route's
-          // per-step tint (R4), and the hovered enemy's threat wash (R9). resolveCellOverlay
-          // composes them so an AE7 cell reads as both a provoke step and inside the wash.
+          // Tactical overlay: the per-square safe/provoke tint, the hovered route's per-step
+          // tint, and the hovered enemy's threat wash — resolveCellOverlay composes them so a
+          // cell that is both a provoke step and inside the wash reads as both.
           const ov = resolveCellOverlay({
             isWall,
             reachable: isReach,
@@ -968,6 +964,8 @@ function CombatView() {
             inThreat: threatSet.has(i),
           });
           const ovStyle = overlayStyle(ov);
+          const chipAnchor =
+            i === headIdx && headCostFt != null ? costChipAnchor(x, y, bf.width) : null;
           return (
             <div
               key={i}
@@ -1002,16 +1000,12 @@ function CombatView() {
                 position: 'relative',
               }}
             >
-              {i === headIdx && headCostFt != null && (
+              {chipAnchor && headCostFt != null && (
                 <span
                   style={{
                     position: 'absolute',
-                    ...(costChipAnchor(x, y, bf.width).vertical === 'below'
-                      ? { top: CELL - 2 }
-                      : { bottom: CELL - 2 }),
-                    ...(costChipAnchor(x, y, bf.width).horizontal === 'right'
-                      ? { right: 0 }
-                      : { left: 0 }),
+                    ...(chipAnchor.vertical === 'below' ? { top: CELL - 2 } : { bottom: CELL - 2 }),
+                    ...(chipAnchor.horizontal === 'right' ? { right: 0 } : { left: 0 }),
                     zIndex: 5,
                     padding: '0 3px',
                     borderRadius: 3,
@@ -1403,9 +1397,9 @@ export function snapToToken(
 export type MoveTint = 'none' | 'safe' | 'provoke';
 
 export interface CellOverlay {
-  /** The move-mode tint (R3 per reachable square, or R4 for a cell on the hovered route). */
+  /** The move-mode tint: the square's own shortest-path classification, or the hovered route's. */
   move: MoveTint;
-  /** Inside the hovered enemy's threat wash (R9). Composes with `move` — an AE7 cell has both. */
+  /** Inside the hovered enemy's threat wash. Composes with `move` — a cell can be both. */
   threat: boolean;
 }
 
@@ -1413,9 +1407,9 @@ export interface CellOverlay {
  * Resolve the tactical-overlay treatment for one cell. The base terrain precedence
  * (wall &gt; hazard &gt; difficult &gt; cover) is the caller's job and unchanged; this only decides
  * the overlay that composes on top. A cell on the currently-hovered route takes that step's
- * safe/provoke classification (R4), which wins over the cell's own shortest-path classification
- * (R3). The threat wash is independent so a square that is both a provoking step and inside an
- * enemy's reach still reads as both (R11 / AE7). Walls never take an overlay.
+ * safe/provoke classification, which wins over the cell's own shortest-path classification. The
+ * threat wash is independent so a square that is both a provoking step and inside an enemy's
+ * reach still reads as both. Walls never take an overlay.
  */
 export function resolveCellOverlay(input: {
   isWall: boolean;
@@ -1442,7 +1436,7 @@ export function overlayStyle(o: CellOverlay): {
   boxShadow?: string;
   outline?: string;
 } {
-  const layers: string[] = [];
+  let backgroundImage: string | undefined;
   let boxShadow: string | undefined;
   let outline: string | undefined;
   if (o.threat) {
@@ -1451,16 +1445,11 @@ export function overlayStyle(o: CellOverlay): {
   if (o.move === 'safe') {
     outline = '1px solid color-mix(in srgb, var(--verd-lit) 70%, transparent)';
   } else if (o.move === 'provoke') {
-    layers.push(
-      'repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--brass) 78%, #000) 3px 5px)',
-    );
+    backgroundImage =
+      'repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--brass) 78%, #000) 3px 5px)';
     outline = '1px solid color-mix(in srgb, var(--brass) 90%, white)';
   }
-  return {
-    backgroundImage: layers.length ? layers.join(',') : undefined,
-    boxShadow,
-    outline,
-  };
+  return { backgroundImage, boxShadow, outline };
 }
 
 /**

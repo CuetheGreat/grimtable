@@ -27,6 +27,7 @@ import { resolveDeathSaveTurn } from './deathSaves';
 import {
   chebyshev,
   chebyshevFeet,
+  ckey,
   pathCostFt,
   templateSquares,
   type Coord,
@@ -479,7 +480,6 @@ export class CombatSession {
    */
   threatEnvelopes(): Array<{ id: string; squares: Coord[] }> {
     const bf = this.enc.battlefield;
-    const inBounds = (c: Coord) => c.x >= 0 && c.y >= 0 && c.x < bf.width && c.y < bf.height;
     const out: Array<{ id: string; squares: Coord[] }> = [];
 
     for (const mon of this.enc.monsters) {
@@ -491,11 +491,11 @@ export class CombatSession {
         continue;
       }
       const footprint = this.enc.cellsOf(id);
-      const nearestFootprint = (x: number, y: number): [Coord, number] => {
+      const nearestFootprint = (c: Coord): [Coord, number] => {
         let best = footprint[0];
         let bestD = Infinity;
         for (const fc of footprint) {
-          const d = Math.max(Math.abs(fc.x - x), Math.abs(fc.y - y));
+          const d = chebyshev(fc, c);
           if (d < bestD) {
             bestD = d;
             best = fc;
@@ -507,8 +507,9 @@ export class CombatSession {
       const seen = new Set<string>();
       const squares: Coord[] = [];
       const add = (c: Coord) => {
-        if (!inBounds(c) || isWallAt(bf, c)) return;
-        const k = `${c.x},${c.y}`;
+        // `isWallAt` reads out-of-bounds as a wall, so it also bounds-checks.
+        if (isWallAt(bf, c)) return;
+        const k = ckey(c);
         if (seen.has(k)) return;
         seen.add(k);
         squares.push(c);
@@ -529,12 +530,21 @@ export class CombatSession {
       }
 
       // Ranged: LoS-limited range footprint from the nearest footprint cell, no movement ring.
+      // The scan is bounded to the range box around the footprint — cells outside it always fail
+      // the `d * 5 > maxRangeFt` guard anyway.
       const ranged = profiles.filter((p) => p.ranged);
       if (ranged.length > 0) {
         const maxRangeFt = Math.max(...ranged.map((p) => p.rangeFeet[1]));
-        for (let y = 0; y < bf.height; y++) {
-          for (let x = 0; x < bf.width; x++) {
-            const [fc, d] = nearestFootprint(x, y);
+        const r = Math.ceil(maxRangeFt / 5);
+        const fxs = footprint.map((c) => c.x);
+        const fys = footprint.map((c) => c.y);
+        const x0 = Math.max(0, Math.min(...fxs) - r);
+        const x1 = Math.min(bf.width - 1, Math.max(...fxs) + r);
+        const y0 = Math.max(0, Math.min(...fys) - r);
+        const y1 = Math.min(bf.height - 1, Math.max(...fys) + r);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const [fc, d] = nearestFootprint({ x, y });
             if (d * 5 > maxRangeFt) continue;
             if (!this.enc.lineOfSightPos(fc, { x, y })) continue;
             add({ x, y });
