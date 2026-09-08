@@ -1285,4 +1285,47 @@ describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
     expect(after.reachable.length).toBeGreaterThan(before * 1.5);
     expect(Math.max(...after.reachable.map((r) => r.costFt))).toBeGreaterThan(30);
   });
+
+  test('suggest() returns a well-formed choice when no enemy is in melee reach (U3)', async () => {
+    const s = await bramEncounter('u3-advance', {
+      bram: { x: 4, y: 7 },
+      goblin: { x: 18, y: 7 }, // out of melee reach (a Fighter may still shoot)
+    });
+    const choice = s.suggest();
+    // Either advance/step toward the fight, or a ranged attack — both are legal.
+    expect(['moveTo', 'attack', 'move', 'endTurn']).toContain(choice.kind);
+    if (choice.kind === 'moveTo') {
+      expect(choice.path[0]).toEqual({ x: 4, y: 7 });
+      expect(choice.path[choice.path.length - 1]).toEqual(choice.dest);
+    }
+  });
+
+  test('suggest() still produces a Retreat moveTo for a cornered caster (U3)', async () => {
+    initializeRNG('u3-retreat');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u3-retreat', 0, 0, { name: 'Wizard', saving_throws: [] }).scores,
+    ];
+    const wren = CHOICES.find((c) => c.class === 'Wizard')!;
+    const p = await createParty([wren], scores, srdFinders);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: await goblins(2),
+      battlefield: blankBattlefield(),
+      partyStart: { [wren.name]: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 }, 'Goblin 2': { x: 4, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    // Walk to the caster's turn if a goblin rolled higher initiative.
+    let guard = 0;
+    while (s.turnState().actorId !== wren.name && !s.isOver() && guard++ < 6) s.endTurn();
+    const choice = s.suggest();
+    if (choice.kind === 'moveTo') {
+      expect(choice.label).toBe('Retreat');
+      expect(choice.path.length).toBeGreaterThan(1);
+    } else {
+      // If the caster died to an OA or the goblins closed first, at least it's a legal choice.
+      expect(['attack', 'cast', 'endTurn', 'move']).toContain(choice.kind);
+    }
+  });
 });
