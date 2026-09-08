@@ -42,6 +42,7 @@ import {
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import { KeybindProvider, useOverlayRef } from '../keybinds/KeybindProvider';
+import { MapPanel, MapButton } from '../keybinds/MapPanel';
 import {
   isMuted,
   setMuted,
@@ -61,6 +62,8 @@ export function RunScreen() {
   const narrow = useIsNarrow();
   const floorRef = useRef<number | null>(null);
   const [floorWipe, setFloorWipe] = useState(0);
+  // Focus returns to this masthead button when the map overlay closes (AE4).
+  const mapBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -139,6 +142,8 @@ export function RunScreen() {
           <DreadMeter value={dread} />
           <span style={S.metaSep}>·</span>
           <SoundToggle />
+          <span style={S.metaSep}>·</span>
+          <MapButton openerRef={mapBtnRef} />
         </span>
       </header>
 
@@ -254,6 +259,11 @@ export function RunScreen() {
           <MapLegend />
         </aside>
       </div>
+
+      <MapPanel openerRef={mapBtnRef}>
+        <MapView />
+        <MapLegend />
+      </MapPanel>
     </div>
     </KeybindProvider>
   );
