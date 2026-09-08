@@ -41,6 +41,7 @@ import {
 } from '../art/TerrainGlyph';
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
+import { KeybindProvider } from '../keybinds/KeybindProvider';
 import {
   isMuted,
   setMuted,
@@ -101,6 +102,7 @@ export function RunScreen() {
         : roomLabel(room.kind);
 
   return (
+    <KeybindProvider>
     <div className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`} style={S.screenPos}>
       <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
       {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--brass)" />}
@@ -253,6 +255,7 @@ export function RunScreen() {
         </aside>
       </div>
     </div>
+    </KeybindProvider>
   );
 }
 
