@@ -192,4 +192,41 @@ describe('GameStateManager.combatView()', () => {
     }
     throw new Error('no PC was offered an attack in the opening rounds');
   });
+
+  test('the move choice surfaces the enriched reachable entries on the DTO (U4)', async () => {
+    const { gsm } = await combatFixture('cv-reach');
+    const { width, height } = gsm.combatView()!.battlefield;
+
+    let view = gsm.combatView()!;
+    let guard = 0;
+    while (view.turn && view.turn.isPC && guard++ < 12) {
+      const move = view.choices.find((c) => c.kind === 'move');
+      if (move && 'reachable' in move && move.reachable.length > 0) {
+        for (const r of move.reachable) {
+          // All five fields, well-typed and on the board.
+          expect(Number.isInteger(r.pos.x) && Number.isInteger(r.pos.y)).toBe(true);
+          expect(r.pos.x).toBeGreaterThanOrEqual(0);
+          expect(r.pos.x).toBeLessThan(width);
+          expect(r.pos.y).toBeGreaterThanOrEqual(0);
+          expect(r.pos.y).toBeLessThan(height);
+          expect(r.costFt).toBeGreaterThan(0);
+          expect(Array.isArray(r.path)).toBe(true);
+          expect(typeof r.provokes).toBe('boolean');
+          expect(Array.isArray(r.provokeSteps)).toBe(true);
+          // path is non-empty and ends at pos; provokeSteps are valid path indices.
+          expect(r.path.length).toBeGreaterThanOrEqual(2);
+          expect(r.path[r.path.length - 1]).toEqual(r.pos);
+          for (const i of r.provokeSteps) {
+            expect(i).toBeGreaterThanOrEqual(1);
+            expect(i).toBeLessThan(r.path.length);
+          }
+          expect(r.provokes).toBe(r.provokeSteps.length > 0);
+        }
+        return;
+      }
+      await gsm.execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End Turn' } });
+      view = gsm.combatView()!;
+    }
+    throw new Error('no PC was offered a Move in the opening rounds');
+  });
 });
