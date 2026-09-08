@@ -229,4 +229,48 @@ describe('GameStateManager.combatView()', () => {
     }
     throw new Error('no PC was offered a Move in the opening rounds');
   });
+
+  test('the threats field is well-formed and tracks the standing monsters (U7)', async () => {
+    const { gsm } = await combatFixture('cv-threats');
+    const view = gsm.combatView()!;
+    const { width, height } = view.battlefield;
+    const cells = width * height;
+
+    expect(Array.isArray(view.threats)).toBe(true);
+    expect(view.threats.length).toBeGreaterThan(0);
+
+    const standingMon = new Set(
+      view.tokens.filter((t) => t.side === 'monsters' && !t.down).map((t) => t.id),
+    );
+    for (const e of view.threats) {
+      expect(standingMon.has(e.id)).toBe(true);
+      expect(Array.isArray(e.squares)).toBe(true);
+      for (const idx of e.squares) {
+        expect(Number.isInteger(idx)).toBe(true);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        expect(idx).toBeLessThan(cells);
+      }
+    }
+    // At least one standing monster has a non-empty wash (they can all strike something).
+    expect(view.threats.some((e) => e.squares.length > 0)).toBe(true);
+  });
+
+  test('threats updates as the fight advances (U7)', async () => {
+    const { gsm } = await combatFixture('cv-threats-move');
+    const key = (t: { id: string; squares: number[] }) => `${t.id}:${[...t.squares].sort((a, b) => a - b).join(',')}`;
+    const before = gsm.combatView()!.threats.map(key).sort().join('|');
+
+    // Run several turns so monsters move / some drop.
+    for (let i = 0; i < 8 && gsm.snapshot().phase === 'combat'; i++) {
+      const v = gsm.combatView();
+      if (!v?.turn) break;
+      await gsm.execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End Turn' } });
+    }
+    const after = gsm.combatView();
+    if (after) {
+      // Still well-formed; and something changed (positions moved or a monster fell).
+      for (const e of after.threats) expect(Array.isArray(e.squares)).toBe(true);
+      expect(after.threats.map(key).sort().join('|')).not.toBe(before);
+    }
+  });
 });
