@@ -519,12 +519,58 @@ export class GridEncounter {
   }
 
   /**
+   * Which enemies' reach the mover *exits* at each step of `path` — an opportunity attack —
+   * computed without moving anyone. `path[0]` is the mover's current square; one entry is
+   * returned per subsequent square, in order. `threatCellsOf` gives an enemy's reach in squares
+   * (1 = 5 ft; a Reach weapon / 10-ft monster passes 2), defaulting to 1. When `disengaged`,
+   * every entry's `provokedBy` is empty. `move()` walks over exactly this; the overlay reads it
+   * for a hypothetical path via the `combatView()` DTO.
+   */
+  provokedAlong(
+    id: string,
+    path: Coord[],
+    opts?: { disengaged?: boolean; threatCellsOf?: (enemyId: string) => number },
+  ): Array<{ sq: Coord; provokedBy: string[] }> {
+    const n = this.footprintOfSlot(this.mustSlot(id));
+
+    // Least Chebyshev between an enemy's cells and the mover's n×n footprint at a given anchor.
+    const gapToFootprint = (e: GridSlot, anchor: Coord): number => {
+      let min = Infinity;
+      for (const ec of this.slotCells(e)) {
+        for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+          const d = Math.max(Math.abs(ec.x - (anchor.x + dx)), Math.abs(ec.y - (anchor.y + dy)));
+          if (d < min) min = d;
+        }
+      }
+      return min;
+    };
+    const threatOf = (e: GridSlot) => Math.max(1, opts?.threatCellsOf?.(e.id) ?? 1);
+    const foes = this.enemiesOf(id).filter((e) => !this.isIncapacitated(e));
+
+    const out: Array<{ sq: Coord; provokedBy: string[] }> = [];
+    for (let i = 1; i < path.length; i++) {
+      const prev = path[i - 1];
+      const cur = path[i];
+      const provokedBy = opts?.disengaged
+        ? []
+        : foes
+            .filter((e) => {
+              const t = threatOf(e);
+              return gapToFootprint(e, prev) <= t && gapToFootprint(e, cur) > t;
+            })
+            .map((e) => e.id);
+      out.push({ sq: cur, provokedBy });
+    }
+    return out;
+  }
+
+  /**
    * Walk `id` along `path` (first entry is its current square, last is the destination). Returns
    * the from/to squares plus `entered` — one entry per square stepped into, in order, each tagged
    * with the enemies whose reach the mover exits *at that step* (an opportunity attack), unless
-   * the mover Disengaged. The caller resolves hazards and opportunity attacks per entry so the
-   * two interleave square by square. `threatCellsOf` gives an enemy's reach in squares (1 = 5 ft;
-   * a Reach weapon passes 2), defaulting to 1.
+   * the mover Disengaged. The provoke tagging is {@link provokedAlong}; the caller resolves
+   * hazards and opportunity attacks per entry so the two interleave square by square.
+   * `threatCellsOf` gives an enemy's reach in squares (1 = 5 ft; a Reach weapon passes 2).
    */
   move(
     id: string,
@@ -542,39 +588,18 @@ export class GridEncounter {
   ): { from: Coord; to: Coord; entered: Array<{ sq: Coord; provokedBy: string[] }> } {
     const slot = this.mustSlot(id);
     const from = slot.pos;
-    const n = this.footprintOfSlot(slot);
-
-    // Least Chebyshev between an enemy's cells and the mover's n×n footprint at a given anchor.
-    const gapToFootprint = (e: GridSlot, anchor: Coord): number => {
-      let min = Infinity;
-      for (const ec of this.slotCells(e)) {
-        for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
-          const d = Math.max(Math.abs(ec.x - (anchor.x + dx)), Math.abs(ec.y - (anchor.y + dy)));
-          if (d < min) min = d;
-        }
-      }
-      return min;
-    };
-    const threatOf = (e: GridSlot) => Math.max(1, opts?.threatCellsOf?.(e.id) ?? 1);
-    const foes = this.enemiesOf(id).filter((e) => !this.isIncapacitated(e));
+    const steps = this.provokedAlong(id, path, {
+      disengaged: opts?.disengaged,
+      threatCellsOf: opts?.threatCellsOf,
+    });
 
     const entered: Array<{ sq: Coord; provokedBy: string[] }> = [];
     let landed = from;
-    for (let i = 1; i < path.length; i++) {
-      const prev = path[i - 1];
-      const cur = path[i];
-      const provokedBy = opts?.disengaged
-        ? []
-        : foes
-            .filter((e) => {
-              const t = threatOf(e);
-              return gapToFootprint(e, prev) <= t && gapToFootprint(e, cur) > t;
-            })
-            .map((e) => e.id);
-      slot.pos = cur;
-      landed = cur;
-      entered.push({ sq: cur, provokedBy });
-      if (opts?.onEnterSquare?.(cur, provokedBy) === 'stop') break;
+    for (const { sq, provokedBy } of steps) {
+      slot.pos = sq;
+      landed = sq;
+      entered.push({ sq, provokedBy });
+      if (opts?.onEnterSquare?.(sq, provokedBy) === 'stop') break;
     }
 
     return { from, to: landed, entered };

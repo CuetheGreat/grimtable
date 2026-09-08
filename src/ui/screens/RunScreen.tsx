@@ -13,7 +13,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
-import type { CombatChoice, MonsterIntent } from '../../game/combat/CombatSession';
+import type {
+  CombatChoice,
+  MonsterIntent,
+  ReachableSquare,
+} from '../../game/combat/CombatSession';
+import type { Coord } from '../../game/combat/grid';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
 import { roomLabel } from '../../game/dungeon/types';
@@ -676,6 +681,12 @@ function CombatView() {
   // Free-aim reticle: cursor position over the battlemap in content px (border- and scroll-
   // adjusted), or null when the pointer is away / no action is being aimed.
   const [aimPx, setAimPx] = useState<{ x: number; y: number } | null>(null);
+  // The *latched* last reachable square the pointer was over in move-mode. It survives the
+  // pointer moving onto a token or dead space so the route stays drawn while the player reads
+  // an enemy's threat wash.
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // The enemy token the pointer is over — its next-turn strike envelope washes the grid.
+  const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const actorId = combat?.turn?.actorId;
@@ -687,7 +698,18 @@ function CombatView() {
     setMoving(false);
     setZoneHint(EMPTY_ZONE);
     setAimPx(null);
+    setHoverIdx(null);
+    // `hoveredEnemyId` is deliberately NOT reset here — the wash render is gated on the PC turn
+    // (see `hoveredEnemyThreat`), so keeping the id lets a stationary pointer's wash re-appear
+    // against the new turn's threat data without needing a fresh pointer-enter.
   }
+
+  // Drop a hovered enemy that has left the fight (died mid-turn with no pointer-leave event).
+  useEffect(() => {
+    if (hoveredEnemyId && combat && !combat.threats.some((t) => t.id === hoveredEnemyId)) {
+      setHoveredEnemyId(null);
+    }
+  }, [combat, hoveredEnemyId]);
 
   useEffect(() => {
     if (!pending && !moving) return;
@@ -696,6 +718,8 @@ function CombatView() {
         setPending(null);
         setMoving(false);
         setAimPx(null);
+        setHoverIdx(null);
+        setHoveredEnemyId(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -713,9 +737,35 @@ function CombatView() {
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
   const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
-  const reachSet = new Set(
-    moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
+  // Move-mode reachable squares, keyed by flat index; the highlight boundary and the per-square
+  // provoke tint both read from this one map.
+  const reachByIndex = new Map<number, ReachableSquare>(
+    moving && moveChoice
+      ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s])
+      : [],
   );
+
+  // The latched hover route: `hoveredPath` looks the entry up by `hoverIdx` and each entry's
+  // path ends on its own square, so the head cell's flat index is exactly `hoverIdx`.
+  const hp = hoveredPath(reachByIndex, moving ? hoverIdx : null);
+  // Path cells (excluding the actor's own start square) and the subset that provoke.
+  const pathCells = new Set(hp ? hp.path.slice(1).map((c) => c.y * bf.width + c.x) : []);
+  const provokeCells = new Set(
+    hp ? hp.provokeSteps.map((si) => hp.path[si].y * bf.width + hp.path[si].x) : [],
+  );
+  const headIdx = hp ? hoverIdx : null;
+  const headCostFt = headIdx != null ? (reachByIndex.get(headIdx)?.costFt ?? null) : null;
+
+  // Enemy threat wash — only the hovered enemy's squares are ever consulted, read straight from
+  // the per-snapshot DTO field.
+  const isPCTurn = !!combat.turn?.isPC;
+  const hoveredEnemyThreat =
+    hoveredEnemyId && isPCTurn
+      ? combat.threats.find((t) => t.id === hoveredEnemyId)
+      : undefined;
+  const threatSet: ReadonlySet<number> = hoveredEnemyThreat
+    ? new Set(hoveredEnemyThreat.squares)
+    : EMPTY_THREAT;
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
@@ -788,6 +838,7 @@ function CombatView() {
     if (first?.kind === 'move') {
       setMoving(true);
       setPending(null);
+      setHoverIdx(null);
       return;
     }
     // Templated spell / Breath Weapon: enter free-aim mode so the reticle places it, rather
@@ -816,6 +867,7 @@ function CombatView() {
       choice: { kind: 'moveTo', dest: { x, y }, path: [], label: 'Move' },
     } as GameAction);
     setMoving(false);
+    setHoverIdx(null);
   };
 
   return (
@@ -829,9 +881,28 @@ function CombatView() {
                 const p = readLocal(e);
                 if (p) setAimPx(p);
               }
-            : undefined
+            : moving
+              ? (e) => {
+                  const p = readLocal(e);
+                  const cell = p && pxToCell(p.x, p.y, STRIDE, bf.width, bf.height);
+                  if (!cell) return;
+                  const idx = cell.y * bf.width + cell.x;
+                  // Latch: only follow the pointer onto another *reachable* square. Moving onto a
+                  // token or dead space keeps the last route drawn (F2).
+                  if (reachByIndex.has(idx)) setHoverIdx(idx);
+                }
+              : undefined
         }
-        onPointerLeave={aimKind ? () => setAimPx(null) : undefined}
+        onPointerLeave={
+          aimKind
+            ? () => setAimPx(null)
+            : moving
+              ? () => {
+                  setHoverIdx(null);
+                  setHoveredEnemyId(null);
+                }
+              : undefined
+        }
         onClick={
           aimKind
             ? () => {
@@ -859,7 +930,7 @@ function CombatView() {
           const x = i % bf.width;
           const y = Math.floor(i / bf.width);
           const tok = tokenAt.get(i);
-          const isReach = reachSet.has(i);
+          const isReach = reachByIndex.has(i);
           const isWall = wallSet.has(i);
           const inZone = zoneSet.has(i) && !isWall;
           const isTarget =
@@ -898,6 +969,20 @@ function CombatView() {
                   : terrain === 'cover'
                     ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                     : 'var(--slab)'));
+          // Tactical overlay: the per-square safe/provoke tint, the hovered route's per-step
+          // tint, and the hovered enemy's threat wash — resolveCellOverlay composes them so a
+          // cell that is both a provoke step and inside the wash reads as both.
+          const ov = resolveCellOverlay({
+            isWall,
+            reachable: isReach,
+            squareProvokes: reachByIndex.get(i)?.provokes ?? false,
+            onHoveredPath: pathCells.has(i),
+            hoveredStepProvokes: provokeCells.has(i),
+            inThreat: threatSet.has(i),
+          });
+          const ovStyle = overlayStyle(ov);
+          const chipAnchor =
+            i === headIdx && headCostFt != null ? costChipAnchor(x, y, bf.width) : null;
           return (
             <div
               key={i}
@@ -906,20 +991,27 @@ function CombatView() {
               style={{
                 width: CELL,
                 height: CELL,
-                background: bg,
-                outline: isReach
-                  ? '1px solid var(--brass-lit)'
-                  : inZone
-                    ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
-                    : isWall
-                      ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
-                      : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
+                // Fold the overlay hatch into the shorthand so it can't be dropped by a later
+                // key reorder (a bare `backgroundImage` after `background` only survives by
+                // React's insertion order).
+                background: ovStyle.backgroundImage ? `${ovStyle.backgroundImage}, ${bg}` : bg,
+                outline:
+                  ovStyle.outline ??
+                  (isReach
+                    ? '1px solid var(--brass-lit)'
+                    : inZone
+                      ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
+                      : isWall
+                        ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
+                        : '1px solid color-mix(in srgb, var(--line) 40%, transparent)'),
                 outlineOffset: -1,
-                boxShadow: inZone
-                  ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
-                  : isWall
-                    ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
-                    : undefined,
+                boxShadow:
+                  ovStyle.boxShadow ??
+                  (inZone
+                    ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
+                    : isWall
+                      ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
+                      : undefined),
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
                 alignItems: 'center',
@@ -927,6 +1019,25 @@ function CombatView() {
                 position: 'relative',
               }}
             >
+              {chipAnchor && headCostFt != null && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    ...(chipAnchor.vertical === 'below' ? { top: CELL - 2 } : { bottom: CELL - 2 }),
+                    ...(chipAnchor.horizontal === 'right' ? { right: 0 } : { left: 0 }),
+                    zIndex: 5,
+                    padding: '0 3px',
+                    borderRadius: 3,
+                    background: 'color-mix(in srgb, var(--pitch) 82%, transparent)',
+                    color: 'var(--brass-lit)',
+                    font: '600 10px/1.4 var(--ui, system-ui)',
+                    whiteSpace: 'nowrap',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {headCostFt} ft
+                </span>
+              )}
               {terrain && !tok && (
                 <TerrainGlyph
                   kind={terrain}
@@ -962,7 +1073,20 @@ function CombatView() {
                     pointerEvents: 'none',
                   }}
                 >
-                  <span style={{ pointerEvents: 'auto' }}>
+                  <span
+                    style={{ pointerEvents: 'auto' }}
+                    // Track the hovered enemy on every turn; the wash render itself is gated on
+                    // the PC turn, so a pointer parked through a monster turn still has its wash
+                    // restored when initiative comes back.
+                    onPointerEnter={
+                      tok.side === 'monsters' ? () => setHoveredEnemyId(tok.id) : undefined
+                    }
+                    onPointerLeave={
+                      tok.side === 'monsters'
+                        ? () => setHoveredEnemyId((cur) => (cur === tok.id ? null : cur))
+                        : undefined
+                    }
+                  >
                     <Token
                       c={tok}
                       active={tok.id === actorId}
@@ -1222,6 +1346,7 @@ export function groupByAction(
 
 const EMPTY_PREVIEW: string[] = [];
 const EMPTY_ZONE: Array<{ x: number; y: number }> = [];
+const EMPTY_THREAT: ReadonlySet<number> = new Set();
 
 /** Battlemap tile size (px) and on-screen cell-to-cell stride (tile + the 1px grid gap). */
 const CELL = 35;
@@ -1282,6 +1407,99 @@ export function snapToToken(
     }
   }
   return best;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/*  Tactical overlay — pure helpers (exported for unit tests; no React/DOM)                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+/** Move-mode per-cell / per-step classification: no tint, a safe step, or one that draws an OA. */
+export type MoveTint = 'none' | 'safe' | 'provoke';
+
+export interface CellOverlay {
+  /** The move-mode tint: the square's own shortest-path classification, or the hovered route's. */
+  move: MoveTint;
+  /** Inside the hovered enemy's threat wash. Composes with `move` — a cell can be both. */
+  threat: boolean;
+}
+
+/**
+ * Resolve the tactical-overlay treatment for one cell. The base terrain precedence
+ * (wall &gt; hazard &gt; difficult &gt; cover) is the caller's job and unchanged; this only decides
+ * the overlay that composes on top. A cell on the currently-hovered route takes that step's
+ * safe/provoke classification, which wins over the cell's own shortest-path classification. The
+ * threat wash is independent so a square that is both a provoking step and inside an enemy's
+ * reach still reads as both. Walls never take an overlay.
+ */
+export function resolveCellOverlay(input: {
+  isWall: boolean;
+  reachable: boolean;
+  squareProvokes: boolean;
+  onHoveredPath: boolean;
+  hoveredStepProvokes: boolean;
+  inThreat: boolean;
+}): CellOverlay {
+  if (input.isWall) return { move: 'none', threat: false };
+  let move: MoveTint = 'none';
+  if (input.onHoveredPath) move = input.hoveredStepProvokes ? 'provoke' : 'safe';
+  else if (input.reachable) move = input.squareProvokes ? 'provoke' : 'safe';
+  return { move, threat: input.inThreat };
+}
+
+/**
+ * Style fragments for a resolved {@link CellOverlay}, layered over the cell's base `background`.
+ * `provoke` is a hatch (so it stays legible over difficult terrain); `threat` is a red wash;
+ * both together keep both cues visible.
+ */
+export function overlayStyle(o: CellOverlay): {
+  backgroundImage?: string;
+  boxShadow?: string;
+  outline?: string;
+} {
+  let backgroundImage: string | undefined;
+  let boxShadow: string | undefined;
+  let outline: string | undefined;
+  if (o.threat) {
+    boxShadow = 'inset 0 0 0 999px color-mix(in srgb, var(--oxblood) 30%, transparent)';
+  }
+  if (o.move === 'safe') {
+    outline = '1px solid color-mix(in srgb, var(--verd-lit) 70%, transparent)';
+  } else if (o.move === 'provoke') {
+    backgroundImage =
+      'repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--brass) 78%, #000) 3px 5px)';
+    outline = '1px solid color-mix(in srgb, var(--brass) 90%, white)';
+  }
+  return { backgroundImage, boxShadow, outline };
+}
+
+/**
+ * Where the running-cost chip anchors relative to its head cell so it stays on-screen: above by
+ * default, flipped below on the top row; left-aligned by default, right-aligned within two
+ * columns of the right edge (keeps a two-digit "NN ft" label inside the board).
+ */
+export function costChipAnchor(
+  x: number,
+  y: number,
+  width: number,
+): { vertical: 'above' | 'below'; horizontal: 'left' | 'right' } {
+  return {
+    vertical: y === 0 ? 'below' : 'above',
+    horizontal: x >= width - 2 ? 'right' : 'left',
+  };
+}
+
+/**
+ * The route + per-step provoke flags to draw for the cell the pointer is over in move-mode, or
+ * null when the pointer isn't over a reachable square. `reachByIndex` is keyed by `y*width+x`.
+ */
+export function hoveredPath(
+  reachByIndex: Map<number, ReachableSquare>,
+  hoveredIndex: number | null,
+): { path: Coord[]; provokeSteps: number[] } | null {
+  if (hoveredIndex == null) return null;
+  const entry = reachByIndex.get(hoveredIndex);
+  if (!entry) return null;
+  return { path: entry.path, provokeSteps: entry.provokeSteps };
 }
 
 /** Which token ids a choice would affect, so a hover can preview it before it's played. */

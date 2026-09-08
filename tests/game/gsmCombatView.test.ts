@@ -134,8 +134,9 @@ describe('GameStateManager.combatView()', () => {
         const actorId = view.turn.actorId;
         const from = view.tokens.find((t) => t.id === actorId)!;
         // Pick a reachable square that isn't the current one.
-        const dest =
-          move.reachable.find((s) => s.x !== from.x || s.y !== from.y) ?? move.reachable[0];
+        const target =
+          move.reachable.find((s) => s.pos.x !== from.x || s.pos.y !== from.y) ?? move.reachable[0];
+        const dest = target.pos;
         const res = await gsm.execute({
           type: 'combatChoice',
           choice: { kind: 'moveTo', dest, path: [], label: 'Move' },
@@ -190,5 +191,86 @@ describe('GameStateManager.combatView()', () => {
       view = gsm.combatView()!;
     }
     throw new Error('no PC was offered an attack in the opening rounds');
+  });
+
+  test('the move choice surfaces the enriched reachable entries on the DTO (U4)', async () => {
+    const { gsm } = await combatFixture('cv-reach');
+    const { width, height } = gsm.combatView()!.battlefield;
+
+    let view = gsm.combatView()!;
+    let guard = 0;
+    while (view.turn && view.turn.isPC && guard++ < 12) {
+      const move = view.choices.find((c) => c.kind === 'move');
+      if (move && 'reachable' in move && move.reachable.length > 0) {
+        for (const r of move.reachable) {
+          // All five fields, well-typed and on the board.
+          expect(Number.isInteger(r.pos.x) && Number.isInteger(r.pos.y)).toBe(true);
+          expect(r.pos.x).toBeGreaterThanOrEqual(0);
+          expect(r.pos.x).toBeLessThan(width);
+          expect(r.pos.y).toBeGreaterThanOrEqual(0);
+          expect(r.pos.y).toBeLessThan(height);
+          expect(r.costFt).toBeGreaterThan(0);
+          expect(Array.isArray(r.path)).toBe(true);
+          expect(typeof r.provokes).toBe('boolean');
+          expect(Array.isArray(r.provokeSteps)).toBe(true);
+          // path is non-empty and ends at pos; provokeSteps are valid path indices.
+          expect(r.path.length).toBeGreaterThanOrEqual(2);
+          expect(r.path[r.path.length - 1]).toEqual(r.pos);
+          for (const i of r.provokeSteps) {
+            expect(i).toBeGreaterThanOrEqual(1);
+            expect(i).toBeLessThan(r.path.length);
+          }
+          expect(r.provokes).toBe(r.provokeSteps.length > 0);
+        }
+        return;
+      }
+      await gsm.execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End Turn' } });
+      view = gsm.combatView()!;
+    }
+    throw new Error('no PC was offered a Move in the opening rounds');
+  });
+
+  test('the threats field is well-formed and tracks the standing monsters (U7)', async () => {
+    const { gsm } = await combatFixture('cv-threats');
+    const view = gsm.combatView()!;
+    const { width, height } = view.battlefield;
+    const cells = width * height;
+
+    expect(Array.isArray(view.threats)).toBe(true);
+    expect(view.threats.length).toBeGreaterThan(0);
+
+    const standingMon = new Set(
+      view.tokens.filter((t) => t.side === 'monsters' && !t.down).map((t) => t.id),
+    );
+    for (const e of view.threats) {
+      expect(standingMon.has(e.id)).toBe(true);
+      expect(Array.isArray(e.squares)).toBe(true);
+      for (const idx of e.squares) {
+        expect(Number.isInteger(idx)).toBe(true);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        expect(idx).toBeLessThan(cells);
+      }
+    }
+    // At least one standing monster has a non-empty wash (they can all strike something).
+    expect(view.threats.some((e) => e.squares.length > 0)).toBe(true);
+  });
+
+  test('threats updates as the fight advances (U7)', async () => {
+    const { gsm } = await combatFixture('cv-threats-move');
+    const key = (t: { id: string; squares: number[] }) => `${t.id}:${[...t.squares].sort((a, b) => a - b).join(',')}`;
+    const before = gsm.combatView()!.threats.map(key).sort().join('|');
+
+    // Run several turns so monsters move / some drop.
+    for (let i = 0; i < 8 && gsm.snapshot().phase === 'combat'; i++) {
+      const v = gsm.combatView();
+      if (!v?.turn) break;
+      await gsm.execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End Turn' } });
+    }
+    const after = gsm.combatView();
+    if (after) {
+      // Still well-formed; and something changed (positions moved or a monster fell).
+      for (const e of after.threats) expect(Array.isArray(e.squares)).toBe(true);
+      expect(after.threats.map(key).sort().join('|')).not.toBe(before);
+    }
   });
 });

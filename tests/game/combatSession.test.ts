@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch, loadStatBlock, type SrdStatBlock } from '../../src/data/monsterSource';
@@ -10,7 +10,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { blankBattlefield } from '../../src/game/combat/battlefield';
-import { CombatSession } from '../../src/game/combat/CombatSession';
+import { CombatSession, type CombatChoice } from '../../src/game/combat/CombatSession';
 import type { Coord } from '../../src/game/combat/grid';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
 import { Character } from '../../src/engine/character';
@@ -1193,5 +1193,349 @@ describe('CombatSession — movement wiring', () => {
     expect(session.isOver()).toBe(true);
     expect(session.turnState().round).toBeLessThan(60);
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
+describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
+  const moveOf = (session: CombatSession) =>
+    session
+      .choices()
+      .find((c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move');
+
+  /** A one-PC (Bram) encounter on a blank board, so Bram's move choice is deterministic. */
+  async function bramEncounter(
+    seed: string,
+    opts: { bram: Coord; goblin: Coord; difficult?: Coord[] },
+  ) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores(seed, 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    for (const d of opts.difficult ?? []) bf.terrain[d.y * bf.width + d.x] = 'difficult';
+    const enc = new GridEncounter({
+      party: p,
+      monsters: await goblins(1),
+      battlefield: bf,
+      partyStart: { Bram: opts.bram },
+      monsterStart: { 'Goblin 1': opts.goblin },
+    });
+    return new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+  }
+
+  test('costFt counts difficult terrain double (AE1)', async () => {
+    const s = await bramEncounter('u2-cost', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 1, y: 1 },
+      difficult: Array.from({ length: 14 }, (_, y) => [{ x: 12, y }, { x: 13, y }]).flat(),
+    });
+    const mv = moveOf(s)!;
+    const at14 = mv.reachable.find((r) => r.pos.x === 14 && r.pos.y === 7)!;
+    // 10->11 (5) + 12 (10) + 13 (10) + 14 (5) = 30, not 4*5 = 20.
+    expect(at14.costFt).toBe(30);
+  });
+
+  test('costFt on open terrain is 5 ft per Chebyshev step; path ends at pos (R1, R2)', async () => {
+    const s = await bramEncounter('u2-open', { bram: { x: 10, y: 7 }, goblin: { x: 1, y: 1 } });
+    const mv = moveOf(s)!;
+    for (const r of mv.reachable) {
+      const cheb = Math.max(Math.abs(r.pos.x - 10), Math.abs(r.pos.y - 7));
+      expect(r.costFt).toBe(cheb * 5);
+      expect(r.path[0]).toEqual({ x: 10, y: 7 });
+      expect(r.path[r.path.length - 1]).toEqual(r.pos);
+    }
+  });
+
+  test('provokes / provokeSteps flag the step that leaves an adjacent enemy (R3, R4, AE2)', async () => {
+    const s = await bramEncounter('u2-provoke', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 11, y: 7 }, // adjacent to Bram
+    });
+    const mv = moveOf(s)!;
+    const west = mv.reachable.find((r) => r.pos.x === 7 && r.pos.y === 7)!;
+    expect(west.provokes).toBe(true);
+    expect(west.provokeSteps).toContain(1);
+    // A square that stays adjacent to the goblin never leaves the ring.
+    const stay = mv.reachable.find((r) => r.pos.x === 11 && r.pos.y === 8)!;
+    expect(stay.provokes).toBe(false);
+    expect(stay.provokeSteps).toEqual([]);
+  });
+
+  test('after Disengage no reachable square provokes (AE3)', async () => {
+    const s = await bramEncounter('u2-diseng', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 11, y: 7 },
+    });
+    const disengage = s.choices().find((c) => c.kind === 'disengage');
+    expect(disengage).toBeDefined();
+    s.act(disengage!);
+    const mv = moveOf(s)!;
+    expect(mv.reachable.every((r) => r.provokes === false && r.provokeSteps.length === 0)).toBe(true);
+  });
+
+  test('Dash roughly doubles the reachable set and its costs (R7)', async () => {
+    const s = await bramEncounter('u2-dash', { bram: { x: 10, y: 7 }, goblin: { x: 1, y: 1 } });
+    const before = moveOf(s)!.reachable.length;
+    const dash = s.choices().find((c) => c.kind === 'dash');
+    expect(dash).toBeDefined();
+    s.act(dash!);
+    const after = moveOf(s)!;
+    expect(after.reachable.length).toBeGreaterThan(before * 1.5);
+    expect(Math.max(...after.reachable.map((r) => r.costFt))).toBeGreaterThan(30);
+  });
+
+  test('suggest() returns a well-formed choice when no enemy is in melee reach (U3)', async () => {
+    const s = await bramEncounter('u3-advance', {
+      bram: { x: 4, y: 7 },
+      goblin: { x: 18, y: 7 }, // out of melee reach (a Fighter may still shoot)
+    });
+    const choice = s.suggest();
+    // Either advance/step toward the fight, or a ranged attack — both are legal.
+    expect(['moveTo', 'attack', 'move', 'endTurn']).toContain(choice.kind);
+    if (choice.kind === 'moveTo') {
+      expect(choice.path[0]).toEqual({ x: 4, y: 7 });
+      expect(choice.path[choice.path.length - 1]).toEqual(choice.dest);
+    }
+  });
+
+  test('threatEnvelopes: melee ring is the walk-speed reach dilated by threatCellsOf (U5, AE5)', async () => {
+    initializeRNG('u5-melee');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u5-melee', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    // Troll: 30-ft speed, all attacks 5-ft melee, no ranged profile — a clean AE5 case.
+    const trollB = (await loadStatBlock('troll')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(trollB, { instanceLabel: 'Troll 1' })],
+      battlefield: blankBattlefield(),
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Troll 1': { x: 10, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    expect((enc.slot('Troll 1')!.ref as Monster).attackProfiles().some((pr) => pr.ranged)).toBe(false);
+
+    const chebFromFootprint = (id: string, sq: Coord) =>
+      Math.min(...enc.cellsOf(id).map((c) => Math.max(Math.abs(c.x - sq.x), Math.abs(c.y - sq.y))));
+    const reachRadius = (id: string) =>
+      Math.max(
+        ...[...enc.reachableSquares(id, enc.moveBudgetFt(id)).values()].map((r) =>
+          chebFromFootprint(id, r.pos),
+        ),
+      );
+
+    // 5-ft reach: envelope is the walk-speed reach dilated by exactly one square (6 move + 1).
+    expect(s.threatCellsOf('Troll 1')).toBe(1);
+    const tEnv = s.threatEnvelopes().find((e) => e.id === 'Troll 1')!;
+    expect(Math.max(...tEnv.squares.map((sq) => chebFromFootprint('Troll 1', sq)))).toBe(
+      reachRadius('Troll 1') + 1,
+    );
+
+    // A 10-ft (reach-2) profile dilates by two squares. `threatCellsOf` is the single lever —
+    // stub it to prove the dilation follows it. (Monster stat blocks currently classify a
+    // reach-10 attack as ranged, so a real reach-2 monster is not otherwise reachable here.)
+    vi.spyOn(s, 'threatCellsOf').mockReturnValue(2);
+    const tEnv2 = s.threatEnvelopes().find((e) => e.id === 'Troll 1')!;
+    expect(Math.max(...tEnv2.squares.map((sq) => chebFromFootprint('Troll 1', sq)))).toBe(
+      reachRadius('Troll 1') + 2,
+    );
+    vi.restoreAllMocks();
+  });
+
+  test('threatEnvelopes: a ranged-only enemy washes its LoS range footprint, not a move ring (U6, AE6)', async () => {
+    initializeRNG('u6-ranged');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u6-ranged', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    // A wall cell on the straight line between (10,7) and (10,2).
+    bf.wall[5 * bf.width + 10] = true;
+    const giantB = (await loadStatBlock('hill-giant')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(giantB, { instanceLabel: 'Giant 1' })],
+      battlefield: bf,
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Giant 1': { x: 10, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    // The classifier flags the Giant's reach-10 Greatclub as ranged, so this exercises the
+    // ranged-only branch.
+    expect((enc.slot('Giant 1')!.ref as Monster).attackProfiles().some((pr) => !pr.ranged)).toBe(false);
+
+    const env = s.threatEnvelopes().find((e) => e.id === 'Giant 1')!;
+    const has = (x: number, y: number) => env.squares.some((sq) => sq.x === x && sq.y === y);
+    // A square far past any 40-ft (8-square) walk but with a clear line — range, not movement.
+    expect(has(19, 7)).toBe(true);
+    // The square directly behind the wall on the same column is excluded (LoS blocked).
+    expect(has(10, 2)).toBe(false);
+    // The wall cell itself never appears.
+    expect(has(10, 5)).toBe(false);
+  });
+
+  test('threatEnvelopes: a mixed-profile enemy is the union of its melee and ranged reach (U6)', async () => {
+    initializeRNG('u6-mixed');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u6-mixed', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    // Wall cell between the goblin at (10,7) and (10,4), on the straight line.
+    bf.wall[6 * bf.width + 10] = true;
+    const gob = (await loadStatBlock('goblin')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(gob, { instanceLabel: 'Goblin 1' })],
+      battlefield: bf,
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Goblin 1': { x: 10, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const profs = (enc.slot('Goblin 1')!.ref as Monster).attackProfiles();
+    expect(profs.some((pr) => !pr.ranged)).toBe(true); // scimitar
+    expect(profs.some((pr) => pr.ranged)).toBe(true); // shortbow
+
+    const env = s.threatEnvelopes().find((e) => e.id === 'Goblin 1')!;
+    const has = (x: number, y: number) => env.squares.some((sq) => sq.x === x && sq.y === y);
+    // (10,4): LoS from the goblin is blocked by the wall at (10,6), but it is walk-reachable
+    // (path skirts the wall) and inside the melee dilation — so the melee branch keeps it.
+    expect(enc.lineOfSightPos({ x: 10, y: 7 }, { x: 10, y: 4 })).toBe(false);
+    expect(has(10, 4)).toBe(true);
+    // A square well beyond the goblin's 30-ft (6-square) move + 1 reach, with a clear line —
+    // only the ranged (shortbow) branch reaches it.
+    expect(has(19, 7)).toBe(true);
+  });
+
+  test('threatEnvelopes: incapacitated / down / profile-less enemies wash nothing (U5, R13)', async () => {
+    initializeRNG('u5-incap');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u5-incap', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const gob = (await loadStatBlock('goblin')) as SrdStatBlock;
+    const shr = (await loadStatBlock('shrieker')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [
+        new Monster(gob, { instanceLabel: 'Goblin 1' }), // will be Stunned
+        new Monster(gob, { instanceLabel: 'Goblin 2' }), // healthy
+        new Monster(shr, { instanceLabel: 'Shrieker 1' }), // no attack profile
+      ],
+      battlefield: blankBattlefield(),
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: {
+        'Goblin 1': { x: 10, y: 7 },
+        'Goblin 2': { x: 12, y: 7 },
+        'Shrieker 1': { x: 8, y: 3 },
+      },
+    });
+    (enc.slot('Goblin 1')!.ref as Monster).addCondition('Stunned');
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+
+    const env = s.threatEnvelopes();
+    // Stunned goblin: no entry at all — matches intents() skipping it.
+    expect(env.some((e) => e.id === 'Goblin 1')).toBe(false);
+    expect(s.intents().some((i) => i.monsterId === 'Goblin 1')).toBe(false);
+    // Healthy goblin: a populated wash.
+    expect(env.find((e) => e.id === 'Goblin 2')!.squares.length).toBeGreaterThan(0);
+    // Shrieker: an entry with an empty wash (has no strike).
+    expect(env.find((e) => e.id === 'Shrieker 1')!.squares).toEqual([]);
+  });
+
+  test('threatEnvelopes: no wall or off-board square appears; two enemies get two entries (U5)', async () => {
+    initializeRNG('u5-walls');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u5-walls', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    // A wall column right next to one goblin.
+    for (let y = 0; y < bf.height; y++) bf.wall[y * bf.width + 9] = true;
+    const gob = (await loadStatBlock('goblin')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [
+        new Monster(gob, { instanceLabel: 'Goblin 1' }),
+        new Monster(gob, { instanceLabel: 'Goblin 2' }),
+      ],
+      battlefield: bf,
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Goblin 1': { x: 10, y: 7 }, 'Goblin 2': { x: 15, y: 3 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const env = s.threatEnvelopes();
+    expect(env.map((e) => e.id).sort()).toEqual(['Goblin 1', 'Goblin 2']);
+    for (const e of env) {
+      for (const sq of e.squares) {
+        expect(sq.x).toBeGreaterThanOrEqual(0);
+        expect(sq.y).toBeGreaterThanOrEqual(0);
+        expect(sq.x).toBeLessThan(bf.width);
+        expect(sq.y).toBeLessThan(bf.height);
+        expect(bf.wall[sq.y * bf.width + sq.x]).toBeFalsy();
+      }
+    }
+  });
+
+  test('threatEnvelopes: a Large mover dilates from every footprint cell (U5)', async () => {
+    initializeRNG('u5-large');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u5-large', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const ogB = (await loadStatBlock('ogre')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(ogB, { instanceLabel: 'Ogre 1' })],
+      battlefield: blankBattlefield(),
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Ogre 1': { x: 10, y: 7 } },
+    });
+    expect(enc.footprintOf('Ogre 1')).toBe(2);
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const env = s.threatEnvelopes().find((e) => e.id === 'Ogre 1')!;
+    const has = (x: number, y: number) => env.squares.some((sq) => sq.x === x && sq.y === y);
+    // The Ogre stands on (10,7)-(11,8); with reach 1 the strike ring includes squares one out
+    // from the *far* footprint cell (12,y) and (x,9), not just the (10,7) anchor.
+    expect(has(12, 8)).toBe(true);
+    expect(has(11, 9)).toBe(true);
+  });
+
+  test('suggest() still produces a Retreat moveTo for a cornered caster (U3)', async () => {
+    initializeRNG('u3-retreat');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u3-retreat', 0, 0, { name: 'Wizard', saving_throws: [] }).scores,
+    ];
+    const wren = CHOICES.find((c) => c.class === 'Wizard')!;
+    const p = await createParty([wren], scores, srdFinders);
+    const enc = new GridEncounter({
+      party: p,
+      monsters: await goblins(2),
+      battlefield: blankBattlefield(),
+      partyStart: { [wren.name]: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 }, 'Goblin 2': { x: 4, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    // Walk to the caster's turn if a goblin rolled higher initiative.
+    let guard = 0;
+    while (s.turnState().actorId !== wren.name && !s.isOver() && guard++ < 6) s.endTurn();
+    const choice = s.suggest();
+    if (choice.kind === 'moveTo') {
+      expect(choice.label).toBe('Retreat');
+      expect(choice.path.length).toBeGreaterThan(1);
+    } else {
+      // If the caster died to an OA or the goblins closed first, at least it's a legal choice.
+      expect(['attack', 'cast', 'endTurn', 'move']).toContain(choice.kind);
+    }
   });
 });

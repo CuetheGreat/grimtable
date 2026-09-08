@@ -170,6 +170,150 @@ describe('move / opportunity attacks', () => {
     const mv = enc.move('Bram', [{ x: 10, y: 7 }, { x: 11, y: 8 }]);
     expect(mv.entered.flatMap((e) => e.provokedBy)).toEqual([]);
   });
+
+  test('move() still halts on onEnterSquare "stop" and leaves the mover on the last square', async () => {
+    const enc = await makeEnc('oa-stop', {
+      monsterCount: 1,
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 0, y: 0 } },
+    });
+    const seen: string[] = [];
+    const mv = enc.move(
+      'Bram',
+      [
+        { x: 10, y: 7 },
+        { x: 9, y: 7 },
+        { x: 8, y: 7 },
+        { x: 7, y: 7 },
+      ],
+      {
+        onEnterSquare: (sq) => {
+          seen.push(`${sq.x},${sq.y}`);
+          return sq.x === 8 ? 'stop' : undefined;
+        },
+      },
+    );
+    expect(seen).toEqual(['9,7', '8,7']);
+    expect(mv.entered.map((e) => `${e.sq.x},${e.sq.y}`)).toEqual(['9,7', '8,7']);
+    expect(mv.to).toEqual({ x: 8, y: 7 });
+    expect(enc.posOf('Bram')).toEqual({ x: 8, y: 7 });
+  });
+});
+
+describe('provokedAlong (pure provoke helper)', () => {
+  async function ogres(n: number) {
+    const b = (await loadStatBlock('ogre')) as SrdStatBlock;
+    return Array.from({ length: n }, (_, i) => new Monster(b, { instanceLabel: `Ogre ${i + 1}` }));
+  }
+
+  test('marks only the step that leaves an enemy reach; later steps are clean (AE2)', async () => {
+    const enc = await makeEnc('pa-ae2', {
+      monsterCount: 1,
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
+    });
+    const steps = enc.provokedAlong('Bram', [
+      { x: 10, y: 7 },
+      { x: 9, y: 7 },
+      { x: 8, y: 7 },
+      { x: 7, y: 7 },
+    ]);
+    expect(steps.map((s) => s.provokedBy)).toEqual([['Goblin 1'], [], []]);
+    // No position was committed.
+    expect(enc.posOf('Bram')).toEqual({ x: 10, y: 7 });
+  });
+
+  test('a disengaged path never provokes (AE3)', async () => {
+    const enc = await makeEnc('pa-ae3', {
+      monsterCount: 1,
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
+    });
+    const steps = enc.provokedAlong(
+      'Bram',
+      [
+        { x: 10, y: 7 },
+        { x: 8, y: 7 },
+      ],
+      { disengaged: true },
+    );
+    expect(steps.flatMap((s) => s.provokedBy)).toEqual([]);
+  });
+
+  test('honours the threatCellsOf callback for a 10-ft ring, and defaults to a 5-ft ring', async () => {
+    const enc = await makeEnc('pa-reach', {
+      monsterCount: 1,
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 12, y: 7 } }, // two squares away
+    });
+    const path = [
+      { x: 10, y: 7 },
+      { x: 9, y: 7 },
+    ];
+    // With reach 2, Bram starts inside the ring and the step out provokes.
+    expect(
+      enc.provokedAlong('Bram', path, { threatCellsOf: () => 2 })[0].provokedBy,
+    ).toEqual(['Goblin 1']);
+    // With the default reach 1, Bram was never inside the ring — no provoke.
+    expect(enc.provokedAlong('Bram', path)[0].provokedBy).toEqual([]);
+  });
+
+  test('a Large mover provokes when any footprint cell leaves the ring', async () => {
+    // Mover is an Ogre (monsters side); the threatening foe must be on the opposite side, so
+    // Bram stands next to the Ogre's 2×2 footprint and the others are parked far away.
+    const p = await party('pa-large');
+    const big = new GridEncounter({
+      party: p,
+      monsters: await ogres(1),
+      seed: 'pa-large',
+      monsterStart: { 'Ogre 1': { x: 10, y: 7 } },
+      partyStart: { Bram: { x: 12, y: 7 }, Wren: { x: 2, y: 2 }, Piety: { x: 2, y: 3 }, Sable: { x: 2, y: 4 } },
+    });
+    expect(big.footprintOf('Ogre 1')).toBe(2);
+    // The Ogre's (11,7) cell is adjacent to Bram at (12,7); stepping the anchor to (9,7) clears it.
+    const steps = big.provokedAlong('Ogre 1', [
+      { x: 10, y: 7 },
+      { x: 9, y: 7 },
+    ]);
+    expect(steps[0].provokedBy).toEqual(['Bram']);
+  });
+
+  test('an incapacitated enemy never contributes a provoker', async () => {
+    const enc = await makeEnc('pa-incap', {
+      monsterCount: 1,
+      partyStart: { Bram: { x: 10, y: 7 } },
+      monsterStart: { 'Goblin 1': { x: 11, y: 7 } },
+    });
+    (enc.slot('Goblin 1')!.ref as Monster).addCondition('Stunned');
+    const steps = enc.provokedAlong('Bram', [
+      { x: 10, y: 7 },
+      { x: 8, y: 7 },
+    ]);
+    expect(steps.flatMap((s) => s.provokedBy)).toEqual([]);
+  });
+
+  test('parity: provokedAlong equals move().entered for the same path and threatCellsOf', async () => {
+    const mkPath = (from: { x: number; y: number }) => {
+      const out = [from];
+      for (let i = 1; i <= 4; i++) out.push({ x: from.x - i, y: from.y });
+      return out;
+    };
+    for (const reach of [() => 1, (eid: string) => (eid.startsWith('Ogre') ? 2 : 1)]) {
+      const p = await party('parity');
+      const mons = [...(await ogres(1)), ...(await goblins(2))];
+      const enc = new GridEncounter({
+        party: p,
+        monsters: mons,
+        seed: 'parity',
+        partyStart: { Bram: { x: 14, y: 7 }, Wren: { x: 2, y: 2 }, Piety: { x: 2, y: 3 }, Sable: { x: 2, y: 4 } },
+        monsterStart: { 'Ogre 1': { x: 15, y: 7 }, 'Goblin 1': { x: 15, y: 8 }, 'Goblin 2': { x: 0, y: 0 } },
+      });
+      const path = mkPath({ x: 14, y: 7 });
+      const pure = enc.provokedAlong('Bram', path, { threatCellsOf: reach });
+      const mv = enc.move('Bram', path, { threatCellsOf: reach });
+      expect(mv.entered).toEqual(pure);
+    }
+  });
 });
 
 describe('reachable squares', () => {

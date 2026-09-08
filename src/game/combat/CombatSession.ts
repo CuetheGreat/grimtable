@@ -27,16 +27,32 @@ import { resolveDeathSaveTurn } from './deathSaves';
 import {
   chebyshev,
   chebyshevFeet,
+  ckey,
   pathCostFt,
   templateSquares,
   type Coord,
   type Template,
 } from './grid';
-import { entryCostFt } from './battlefield';
+import { entryCostFt, isWallAt } from './battlefield';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
+
+/**
+ * One square the acting PC can move to this turn, enriched for the tactical overlay: the shortest
+ * `path` to it (first entry is the PC's current square), its running `costFt` (difficult terrain
+ * counts double), whether that shortest path `provokes` an opportunity attack, and `provokeSteps`
+ * — the indices into `path` where a provoke happens, so the UI can tint the hovered route
+ * step-by-step. The UI renders from these without calling the combat engine.
+ */
+export interface ReachableSquare {
+  pos: Coord;
+  costFt: number;
+  path: Coord[];
+  provokes: boolean;
+  provokeSteps: number[];
+}
 
 export type CombatChoice =
   | {
@@ -69,8 +85,9 @@ export type CombatChoice =
       zone?: Coord[];
     }
   /** Offered once when the actor still has movement; the UI turns `reachable` into clickable
-   *  squares and dispatches the chosen square back as a `moveTo`. */
-  | { kind: 'move'; label: string; reachable: Coord[]; feetLeft: number }
+   *  squares and dispatches the chosen square back as a `moveTo`. Each entry carries what the
+   *  tactical overlay needs to draw the route before it is committed — see {@link ReachableSquare}. */
+  | { kind: 'move'; label: string; reachable: ReachableSquare[]; feetLeft: number }
   /** The resolved move: walk `path` (its last square is `dest`). Synthesised by the UI or `suggest`. */
   | { kind: 'moveTo'; dest: Coord; path: Coord[]; label: string }
   | { kind: 'dodge'; label: string }
@@ -420,15 +437,129 @@ export class CombatSession {
     }
 
     if (this.turn.feetLeft > 0) {
-      const reachable = [...this.enc.reachableSquares(actorId, this.turn.feetLeft).values()].map(
-        (r) => r.pos,
-      );
+      const disengaged = this.dodgers.has(`disengage:${actorId}`);
+      const threatCellsOf = (eid: string) => this.threatCellsOf(eid);
+      const reachable: ReachableSquare[] = [
+        ...this.enc.reachableSquares(actorId, this.turn.feetLeft).values(),
+      ].map((r) => {
+        // `provokeSteps` holds indices into `path` (path[0] is the start square, so a provoking
+        // step's index is `i + 1`), letting the UI tint the hovered route cell-by-cell directly.
+        const steps = this.enc.provokedAlong(actorId, r.path, { disengaged, threatCellsOf });
+        const provokeSteps = steps
+          .map((s, i) => (s.provokedBy.length > 0 ? i + 1 : -1))
+          .filter((i) => i >= 0);
+        return {
+          pos: r.pos,
+          costFt: r.costFt,
+          path: r.path,
+          provokes: provokeSteps.length > 0,
+          provokeSteps,
+        };
+      });
       if (reachable.length > 0) {
         out.push({ kind: 'move', label: 'Move', reachable, feetLeft: this.turn.feetLeft });
       }
     }
 
     out.push({ kind: 'endTurn', label: 'End turn' });
+    return out;
+  }
+
+  /**
+   * Per standing enemy, every square it could reach and strike next turn at **full walk speed** —
+   * the theoretical danger zone (XCOM's red zone), not the narrower set its current 0-budget AI
+   * would actually reach. The union of two envelopes, whichever the enemy's profiles support:
+   *
+   * - **melee** (`attackProfiles().some(p => !p.ranged)`): the walk-speed reachable set plus the
+   *   current footprint, each dilated by melee reach in squares ({@link threatCellsOf}).
+   * - **ranged** (`attackProfiles().some(p => p.ranged)`): every square within the longest ranged
+   *   `rangeFeet[1]` of the nearest footprint cell with an unobstructed line — no movement ring.
+   *
+   * Walls and off-board squares are excluded. An incapacitated / down enemy and a profile-less
+   * stat block contribute an empty set. `combatView()` flattens each `Coord` to `y * width + x`.
+   */
+  threatEnvelopes(): Array<{ id: string; squares: Coord[] }> {
+    const bf = this.enc.battlefield;
+    const out: Array<{ id: string; squares: Coord[] }> = [];
+
+    for (const mon of this.enc.monsters) {
+      if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+      const id = mon.name;
+      const profiles = mon.attackProfiles();
+      if (profiles.length === 0) {
+        out.push({ id, squares: [] });
+        continue;
+      }
+      const footprint = this.enc.cellsOf(id);
+      if (footprint.length === 0) {
+        // A standing enemy with no cells (unplaced / shoved off-board) has no envelope; guard
+        // before the Math.min(...[]) / Math.max(...[]) in the range-box math below.
+        out.push({ id, squares: [] });
+        continue;
+      }
+      const nearestFootprint = (c: Coord): [Coord, number] => {
+        let best = footprint[0];
+        let bestD = Infinity;
+        for (const fc of footprint) {
+          const d = chebyshev(fc, c);
+          if (d < bestD) {
+            bestD = d;
+            best = fc;
+          }
+        }
+        return [best, bestD];
+      };
+
+      const seen = new Set<string>();
+      const squares: Coord[] = [];
+      const add = (c: Coord) => {
+        // `isWallAt` reads out-of-bounds as a wall, so it also bounds-checks.
+        if (isWallAt(bf, c)) return;
+        const k = ckey(c);
+        if (seen.has(k)) return;
+        seen.add(k);
+        squares.push(c);
+      };
+
+      // Melee: walk-speed reach + footprint, dilated by threatCellsOf.
+      if (profiles.some((p) => !p.ranged)) {
+        const reach = this.threatCellsOf(id);
+        const anchors: Coord[] = [
+          ...footprint,
+          ...[...this.enc.reachableSquares(id, this.enc.moveBudgetFt(id)).values()].map((r) => r.pos),
+        ];
+        for (const a of anchors) {
+          for (let dy = -reach; dy <= reach; dy++) {
+            for (let dx = -reach; dx <= reach; dx++) add({ x: a.x + dx, y: a.y + dy });
+          }
+        }
+      }
+
+      // Ranged: LoS-limited range footprint from the nearest footprint cell, no movement ring.
+      // The scan is bounded to the range box around the footprint — cells outside it always fail
+      // the `d * 5 > maxRangeFt` guard anyway.
+      const ranged = profiles.filter((p) => p.ranged);
+      if (ranged.length > 0) {
+        const maxRangeFt = Math.max(...ranged.map((p) => p.rangeFeet[1]));
+        const r = Math.ceil(maxRangeFt / 5);
+        const fxs = footprint.map((c) => c.x);
+        const fys = footprint.map((c) => c.y);
+        const x0 = Math.max(0, Math.min(...fxs) - r);
+        const x1 = Math.min(bf.width - 1, Math.max(...fxs) + r);
+        const y0 = Math.max(0, Math.min(...fys) - r);
+        const y1 = Math.min(bf.height - 1, Math.max(...fys) + r);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const [fc, d] = nearestFootprint({ x, y });
+            if (d * 5 > maxRangeFt) continue;
+            if (!this.enc.lineOfSightPos(fc, { x, y })) continue;
+            add({ x, y });
+          }
+        }
+      }
+
+      out.push({ id, squares });
+    }
     return out;
   }
 
@@ -1203,8 +1334,9 @@ export class CombatSession {
   }
 
   /** Opportunity-attack reach in squares: 2 for a Reach melee weapon / a 10-ft melee monster
-   *  profile, 1 otherwise. Fed to `GridEncounter.move` so a polearm threatens the 10-ft ring. */
-  private threatCellsOf(id: string): number {
+   *  profile, 1 otherwise. Fed to `GridEncounter.move` / `provokedAlong` so a polearm threatens
+   *  the 10-ft ring, and reused by the threat-envelope build (`threatEnvelopes`). */
+  threatCellsOf(id: string): number {
     const ref = this.enc.slot(id)?.ref;
     if (ref instanceof Character) {
       return resolveWeapons(ref).melee.stats.reach ? 2 : 1;
@@ -1297,11 +1429,10 @@ export class CombatSession {
       const foes = this.enc.enemiesOf(this.turn.actorId);
       const distToNearestFoe = (sq: Coord) => Math.min(...foes.map((e) => chebyshev(sq, e.pos)));
       const safest = [...moveChoice.reachable].sort(
-        (a, b) => distToNearestFoe(b) - distToNearestFoe(a),
+        (a, b) => distToNearestFoe(b.pos) - distToNearestFoe(a.pos),
       )[0];
-      if (safest && distToNearestFoe(safest) > 1) {
-        const path = this.enc.pathBetween(this.turn.actorId, safest) ?? [myPos];
-        return { kind: 'moveTo', dest: safest, path, label: 'Retreat' };
+      if (safest && distToNearestFoe(safest.pos) > 1) {
+        return { kind: 'moveTo', dest: safest.pos, path: safest.path, label: 'Retreat' };
       }
     }
 

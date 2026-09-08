@@ -781,6 +781,10 @@ export class GameStateManager {
     turn: { actorId: string; isPC: boolean; round: number } | null;
     choices: CombatChoice[];
     intents: MonsterIntent[];
+    /** Per standing enemy, the squares it could reach and strike next turn at full walk speed
+     *  (the theoretical danger zone), flattened to `y * width + x`. Rendered by the Phase-2
+     *  threat-wash overlay; see `CombatSession.threatEnvelopes`. */
+    threats: Array<{ id: string; squares: number[] }>;
     /** Every combatant in initiative order (highest first), for the turn-order strip. */
     order: Array<{
       id: string;
@@ -885,6 +889,10 @@ export class GameStateManager {
       turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
       choices: this.combat.choices(),
       intents: this.combat.intents(),
+      threats: this.combat.threatEnvelopes().map((e) => ({
+        id: e.id,
+        squares: e.squares.map((c) => c.y * bf.width + c.x),
+      })),
       order,
       battlefield: {
         width: bf.width,
