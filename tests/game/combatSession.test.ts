@@ -10,7 +10,7 @@ import { resetDiceRng } from '../../src/engine/dice';
 import { Monster } from '../../src/game/combat/Monster';
 import { GridEncounter } from '../../src/game/combat/GridEncounter';
 import { blankBattlefield } from '../../src/game/combat/battlefield';
-import { CombatSession } from '../../src/game/combat/CombatSession';
+import { CombatSession, type CombatChoice } from '../../src/game/combat/CombatSession';
 import type { Coord } from '../../src/game/combat/grid';
 import { loadSpellbook } from '../../src/game/combat/spellbook';
 import { Character } from '../../src/engine/character';
@@ -1193,5 +1193,96 @@ describe('CombatSession — movement wiring', () => {
     expect(session.isOver()).toBe(true);
     expect(session.turnState().round).toBeLessThan(60);
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
+describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
+  const moveOf = (session: CombatSession) =>
+    session
+      .choices()
+      .find((c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move');
+
+  /** A one-PC (Bram) encounter on a blank board, so Bram's move choice is deterministic. */
+  async function bramEncounter(
+    seed: string,
+    opts: { bram: Coord; goblin: Coord; difficult?: Coord[] },
+  ) {
+    initializeRNG(seed);
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores(seed, 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    for (const d of opts.difficult ?? []) bf.terrain[d.y * bf.width + d.x] = 'difficult';
+    const enc = new GridEncounter({
+      party: p,
+      monsters: await goblins(1),
+      battlefield: bf,
+      partyStart: { Bram: opts.bram },
+      monsterStart: { 'Goblin 1': opts.goblin },
+    });
+    return new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+  }
+
+  test('costFt counts difficult terrain double (AE1)', async () => {
+    const s = await bramEncounter('u2-cost', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 1, y: 1 },
+      difficult: Array.from({ length: 14 }, (_, y) => [{ x: 12, y }, { x: 13, y }]).flat(),
+    });
+    const mv = moveOf(s)!;
+    const at14 = mv.reachable.find((r) => r.pos.x === 14 && r.pos.y === 7)!;
+    // 10->11 (5) + 12 (10) + 13 (10) + 14 (5) = 30, not 4*5 = 20.
+    expect(at14.costFt).toBe(30);
+  });
+
+  test('costFt on open terrain is 5 ft per Chebyshev step; path ends at pos (R1, R2)', async () => {
+    const s = await bramEncounter('u2-open', { bram: { x: 10, y: 7 }, goblin: { x: 1, y: 1 } });
+    const mv = moveOf(s)!;
+    for (const r of mv.reachable) {
+      const cheb = Math.max(Math.abs(r.pos.x - 10), Math.abs(r.pos.y - 7));
+      expect(r.costFt).toBe(cheb * 5);
+      expect(r.path[0]).toEqual({ x: 10, y: 7 });
+      expect(r.path[r.path.length - 1]).toEqual(r.pos);
+    }
+  });
+
+  test('provokes / provokeSteps flag the step that leaves an adjacent enemy (R3, R4, AE2)', async () => {
+    const s = await bramEncounter('u2-provoke', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 11, y: 7 }, // adjacent to Bram
+    });
+    const mv = moveOf(s)!;
+    const west = mv.reachable.find((r) => r.pos.x === 7 && r.pos.y === 7)!;
+    expect(west.provokes).toBe(true);
+    expect(west.provokeSteps).toContain(1);
+    // A square that stays adjacent to the goblin never leaves the ring.
+    const stay = mv.reachable.find((r) => r.pos.x === 11 && r.pos.y === 8)!;
+    expect(stay.provokes).toBe(false);
+    expect(stay.provokeSteps).toEqual([]);
+  });
+
+  test('after Disengage no reachable square provokes (AE3)', async () => {
+    const s = await bramEncounter('u2-diseng', {
+      bram: { x: 10, y: 7 },
+      goblin: { x: 11, y: 7 },
+    });
+    const disengage = s.choices().find((c) => c.kind === 'disengage');
+    expect(disengage).toBeDefined();
+    s.act(disengage!);
+    const mv = moveOf(s)!;
+    expect(mv.reachable.every((r) => r.provokes === false && r.provokeSteps.length === 0)).toBe(true);
+  });
+
+  test('Dash roughly doubles the reachable set and its costs (R7)', async () => {
+    const s = await bramEncounter('u2-dash', { bram: { x: 10, y: 7 }, goblin: { x: 1, y: 1 } });
+    const before = moveOf(s)!.reachable.length;
+    const dash = s.choices().find((c) => c.kind === 'dash');
+    expect(dash).toBeDefined();
+    s.act(dash!);
+    const after = moveOf(s)!;
+    expect(after.reachable.length).toBeGreaterThan(before * 1.5);
+    expect(Math.max(...after.reachable.map((r) => r.costFt))).toBeGreaterThan(30);
   });
 });

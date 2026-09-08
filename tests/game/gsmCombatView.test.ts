@@ -134,8 +134,9 @@ describe('GameStateManager.combatView()', () => {
         const actorId = view.turn.actorId;
         const from = view.tokens.find((t) => t.id === actorId)!;
         // Pick a reachable square that isn't the current one.
-        const dest =
-          move.reachable.find((s) => s.x !== from.x || s.y !== from.y) ?? move.reachable[0];
+        const target =
+          move.reachable.find((s) => s.pos.x !== from.x || s.pos.y !== from.y) ?? move.reachable[0];
+        const dest = target.pos;
         const res = await gsm.execute({
           type: 'combatChoice',
           choice: { kind: 'moveTo', dest, path: [], label: 'Move' },

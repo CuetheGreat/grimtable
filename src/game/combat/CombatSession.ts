@@ -38,6 +38,21 @@ import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
 import { featureState } from '../progression/classFeatures';
 
+/**
+ * One square the acting PC can move to this turn, enriched for the tactical overlay: the shortest
+ * `path` to it (first entry is the PC's current square), its running `costFt` (difficult terrain
+ * counts double), whether that shortest path `provokes` an opportunity attack, and `provokeSteps`
+ * — the indices into `path` where a provoke happens, so the UI can tint the hovered route
+ * step-by-step. The UI renders from these without calling the combat engine.
+ */
+export interface ReachableSquare {
+  pos: Coord;
+  costFt: number;
+  path: Coord[];
+  provokes: boolean;
+  provokeSteps: number[];
+}
+
 export type CombatChoice =
   | {
       kind: 'attack';
@@ -69,8 +84,9 @@ export type CombatChoice =
       zone?: Coord[];
     }
   /** Offered once when the actor still has movement; the UI turns `reachable` into clickable
-   *  squares and dispatches the chosen square back as a `moveTo`. */
-  | { kind: 'move'; label: string; reachable: Coord[]; feetLeft: number }
+   *  squares and dispatches the chosen square back as a `moveTo`. Each entry carries what the
+   *  tactical overlay needs to draw the route before it is committed — see {@link ReachableSquare}. */
+  | { kind: 'move'; label: string; reachable: ReachableSquare[]; feetLeft: number }
   /** The resolved move: walk `path` (its last square is `dest`). Synthesised by the UI or `suggest`. */
   | { kind: 'moveTo'; dest: Coord; path: Coord[]; label: string }
   | { kind: 'dodge'; label: string }
@@ -420,9 +436,25 @@ export class CombatSession {
     }
 
     if (this.turn.feetLeft > 0) {
-      const reachable = [...this.enc.reachableSquares(actorId, this.turn.feetLeft).values()].map(
-        (r) => r.pos,
-      );
+      const disengaged = this.dodgers.has(`disengage:${actorId}`);
+      const threatCellsOf = (eid: string) => this.threatCellsOf(eid);
+      const reachable: ReachableSquare[] = [
+        ...this.enc.reachableSquares(actorId, this.turn.feetLeft).values(),
+      ].map((r) => {
+        // `provokeSteps` holds indices into `path` (path[0] is the start square, so a provoking
+        // step's index is `i + 1`), letting the UI tint the hovered route cell-by-cell directly.
+        const steps = this.enc.provokedAlong(actorId, r.path, { disengaged, threatCellsOf });
+        const provokeSteps = steps
+          .map((s, i) => (s.provokedBy.length > 0 ? i + 1 : -1))
+          .filter((i) => i >= 0);
+        return {
+          pos: r.pos,
+          costFt: r.costFt,
+          path: r.path,
+          provokes: provokeSteps.length > 0,
+          provokeSteps,
+        };
+      });
       if (reachable.length > 0) {
         out.push({ kind: 'move', label: 'Move', reachable, feetLeft: this.turn.feetLeft });
       }
@@ -1298,11 +1330,10 @@ export class CombatSession {
       const foes = this.enc.enemiesOf(this.turn.actorId);
       const distToNearestFoe = (sq: Coord) => Math.min(...foes.map((e) => chebyshev(sq, e.pos)));
       const safest = [...moveChoice.reachable].sort(
-        (a, b) => distToNearestFoe(b) - distToNearestFoe(a),
+        (a, b) => distToNearestFoe(b.pos) - distToNearestFoe(a.pos),
       )[0];
-      if (safest && distToNearestFoe(safest) > 1) {
-        const path = this.enc.pathBetween(this.turn.actorId, safest) ?? [myPos];
-        return { kind: 'moveTo', dest: safest, path, label: 'Retreat' };
+      if (safest && distToNearestFoe(safest.pos) > 1) {
+        return { kind: 'moveTo', dest: safest.pos, path: safest.path, label: 'Retreat' };
       }
     }
 

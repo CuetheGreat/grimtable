@@ -714,7 +714,7 @@ function CombatView() {
   const coverSet = new Set(bf.halfCover);
   const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
   const reachSet = new Set(
-    moving && moveChoice ? moveChoice.reachable.map((p) => p.y * bf.width + p.x) : [],
+    moving && moveChoice ? moveChoice.reachable.map((s) => s.pos.y * bf.width + s.pos.x) : [],
   );
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
