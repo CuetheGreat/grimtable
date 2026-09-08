@@ -685,6 +685,8 @@ function CombatView() {
   // survives the pointer moving onto a token / non-reachable space so the route stays drawn
   // while the player reads an enemy's threat wash (U12 / F2).
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // The enemy token the pointer is over — its next-turn strike envelope washes the grid (R9/R10).
+  const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const actorId = combat?.turn?.actorId;
@@ -697,6 +699,7 @@ function CombatView() {
     setZoneHint(EMPTY_ZONE);
     setAimPx(null);
     setHoverIdx(null);
+    setHoveredEnemyId(null);
   }
 
   useEffect(() => {
@@ -747,6 +750,16 @@ function CombatView() {
     return last.y * bf.width + last.x;
   })() : null;
   const headCostFt = headIdx != null ? (reachByIndex.get(headIdx)?.costFt ?? null) : null;
+
+  // --- enemy threat wash (R9/R10/R12) — read straight from the memoised DTO field, no recompute ---
+  const isPCTurn = !!combat.turn?.isPC;
+  const threatByEnemy = new Map<string, Set<number>>(
+    combat.threats.map((t) => [t.id, new Set(t.squares)]),
+  );
+  const threatSet =
+    hoveredEnemyId && isPCTurn
+      ? (threatByEnemy.get(hoveredEnemyId) ?? EMPTY_THREAT)
+      : EMPTY_THREAT;
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
@@ -943,15 +956,16 @@ function CombatView() {
                   : terrain === 'cover'
                     ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                     : 'var(--slab)'));
-          // Tactical overlay: per-reachable-square safe/provoke tint (R3) plus the hovered
-          // route's own per-step tint (R4). Enemy threat wash (R9) lands in U12; false here.
+          // Tactical overlay: per-reachable-square safe/provoke tint (R3), the hovered route's
+          // per-step tint (R4), and the hovered enemy's threat wash (R9). resolveCellOverlay
+          // composes them so an AE7 cell reads as both a provoke step and inside the wash.
           const ov = resolveCellOverlay({
             isWall,
             reachable: isReach,
             squareProvokes: reachByIndex.get(i)?.provokes ?? false,
             onHoveredPath: pathCells.has(i),
             hoveredStepProvokes: provokeCells.has(i),
-            inThreat: false,
+            inThreat: threatSet.has(i),
           });
           const ovStyle = overlayStyle(ov);
           return (
@@ -1046,7 +1060,19 @@ function CombatView() {
                     pointerEvents: 'none',
                   }}
                 >
-                  <span style={{ pointerEvents: 'auto' }}>
+                  <span
+                    style={{ pointerEvents: 'auto' }}
+                    onPointerEnter={
+                      tok.side === 'monsters' && isPCTurn
+                        ? () => setHoveredEnemyId(tok.id)
+                        : undefined
+                    }
+                    onPointerLeave={
+                      tok.side === 'monsters' && isPCTurn
+                        ? () => setHoveredEnemyId((cur) => (cur === tok.id ? null : cur))
+                        : undefined
+                    }
+                  >
                     <Token
                       c={tok}
                       active={tok.id === actorId}
@@ -1306,6 +1332,7 @@ export function groupByAction(
 
 const EMPTY_PREVIEW: string[] = [];
 const EMPTY_ZONE: Array<{ x: number; y: number }> = [];
+const EMPTY_THREAT: ReadonlySet<number> = new Set();
 
 /** Battlemap tile size (px) and on-screen cell-to-cell stride (tile + the 1px grid gap). */
 const CELL = 35;
