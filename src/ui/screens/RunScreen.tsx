@@ -718,9 +718,14 @@ function CombatView() {
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
   const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
-  const reachSet = new Set(
-    moving && moveChoice ? moveChoice.reachable.map((s) => s.pos.y * bf.width + s.pos.x) : [],
+  // Move-mode reachable squares, keyed by flat index. `reachSet` (the R5 boundary) is derived
+  // from it; the per-square provoke tint (R3) reads `.provokes`.
+  const reachByIndex = new Map<number, ReachableSquare>(
+    moving && moveChoice
+      ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s])
+      : [],
   );
+  const reachSet = new Set(reachByIndex.keys());
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
@@ -903,6 +908,17 @@ function CombatView() {
                   : terrain === 'cover'
                     ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                     : 'var(--slab)'));
+          // Tactical overlay: per-reachable-square safe/provoke tint (R3). Hovered-route (R4)
+          // and enemy threat wash (R9) flags land in later units; false here.
+          const ov = resolveCellOverlay({
+            isWall,
+            reachable: isReach,
+            squareProvokes: reachByIndex.get(i)?.provokes ?? false,
+            onHoveredPath: false,
+            hoveredStepProvokes: false,
+            inThreat: false,
+          });
+          const ovStyle = overlayStyle(ov);
           return (
             <div
               key={i}
@@ -912,19 +928,24 @@ function CombatView() {
                 width: CELL,
                 height: CELL,
                 background: bg,
-                outline: isReach
-                  ? '1px solid var(--brass-lit)'
-                  : inZone
-                    ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
-                    : isWall
-                      ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
-                      : '1px solid color-mix(in srgb, var(--line) 40%, transparent)',
+                backgroundImage: ovStyle.backgroundImage,
+                outline:
+                  ovStyle.outline ??
+                  (isReach
+                    ? '1px solid var(--brass-lit)'
+                    : inZone
+                      ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
+                      : isWall
+                        ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
+                        : '1px solid color-mix(in srgb, var(--line) 40%, transparent)'),
                 outlineOffset: -1,
-                boxShadow: inZone
-                  ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
-                  : isWall
-                    ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
-                    : undefined,
+                boxShadow:
+                  ovStyle.boxShadow ??
+                  (inZone
+                    ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
+                    : isWall
+                      ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
+                      : undefined),
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
                 alignItems: 'center',
