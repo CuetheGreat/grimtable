@@ -3,6 +3,7 @@ import {
   resolveCellOverlay,
   overlayStyle,
   hoveredPath,
+  costChipAnchor,
 } from '../../src/ui/screens/RunScreen';
 import type { ReachableSquare } from '../../src/game/combat/CombatSession';
 
@@ -129,5 +130,25 @@ describe('hoveredPath', () => {
 
   test('a hovered index that is not a reachable square returns null', () => {
     expect(hoveredPath(reach, idx(0, 0))).toBeNull();
+  });
+});
+
+describe('costChipAnchor', () => {
+  test('a mid-board head cell anchors above-left', () => {
+    expect(costChipAnchor(8, 6, 20)).toEqual({ vertical: 'above', horizontal: 'left' });
+  });
+
+  test('a top-row head cell flips the chip below', () => {
+    expect(costChipAnchor(8, 0, 20)).toEqual({ vertical: 'below', horizontal: 'left' });
+  });
+
+  test('a head cell within two columns of the right edge right-aligns the chip', () => {
+    expect(costChipAnchor(19, 5, 20).horizontal).toBe('right');
+    expect(costChipAnchor(18, 5, 20).horizontal).toBe('right');
+    expect(costChipAnchor(17, 5, 20).horizontal).toBe('left');
+  });
+
+  test('the top-right corner flips both axes', () => {
+    expect(costChipAnchor(19, 0, 20)).toEqual({ vertical: 'below', horizontal: 'right' });
   });
 });

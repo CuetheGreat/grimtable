@@ -681,6 +681,10 @@ function CombatView() {
   // Free-aim reticle: cursor position over the battlemap in content px (border- and scroll-
   // adjusted), or null when the pointer is away / no action is being aimed.
   const [aimPx, setAimPx] = useState<{ x: number; y: number } | null>(null);
+  // Move-mode tactical overlay: the *latched* last reachable square the pointer was over. It
+  // survives the pointer moving onto a token / non-reachable space so the route stays drawn
+  // while the player reads an enemy's threat wash (U12 / F2).
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const actorId = combat?.turn?.actorId;
@@ -692,6 +696,7 @@ function CombatView() {
     setMoving(false);
     setZoneHint(EMPTY_ZONE);
     setAimPx(null);
+    setHoverIdx(null);
   }
 
   useEffect(() => {
@@ -701,6 +706,7 @@ function CombatView() {
         setPending(null);
         setMoving(false);
         setAimPx(null);
+        setHoverIdx(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -726,6 +732,21 @@ function CombatView() {
       : [],
   );
   const reachSet = new Set(reachByIndex.keys());
+
+  // --- move-mode hovered route (R1/R2/R4) — derived from the latched hover index ---
+  const hp = hoveredPath(reachByIndex, moving ? hoverIdx : null);
+  // Path cells (excluding the actor's own start square) and the subset that provoke.
+  const pathCells = new Set(
+    hp ? hp.path.slice(1).map((c) => c.y * bf.width + c.x) : [],
+  );
+  const provokeCells = new Set(
+    hp ? hp.provokeSteps.map((si) => hp.path[si].y * bf.width + hp.path[si].x) : [],
+  );
+  const headIdx = hp ? (() => {
+    const last = hp.path[hp.path.length - 1];
+    return last.y * bf.width + last.x;
+  })() : null;
+  const headCostFt = headIdx != null ? (reachByIndex.get(headIdx)?.costFt ?? null) : null;
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
@@ -798,6 +819,7 @@ function CombatView() {
     if (first?.kind === 'move') {
       setMoving(true);
       setPending(null);
+      setHoverIdx(null);
       return;
     }
     // Templated spell / Breath Weapon: enter free-aim mode so the reticle places it, rather
@@ -826,6 +848,7 @@ function CombatView() {
       choice: { kind: 'moveTo', dest: { x, y }, path: [], label: 'Move' },
     } as GameAction);
     setMoving(false);
+    setHoverIdx(null);
   };
 
   return (
@@ -839,9 +862,21 @@ function CombatView() {
                 const p = readLocal(e);
                 if (p) setAimPx(p);
               }
-            : undefined
+            : moving
+              ? (e) => {
+                  const p = readLocal(e);
+                  const cell = p && pxToCell(p.x, p.y, STRIDE, bf.width, bf.height);
+                  if (!cell) return;
+                  const idx = cell.y * bf.width + cell.x;
+                  // Latch: only follow the pointer onto another *reachable* square. Moving onto a
+                  // token or dead space keeps the last route drawn (F2).
+                  if (reachSet.has(idx)) setHoverIdx(idx);
+                }
+              : undefined
         }
-        onPointerLeave={aimKind ? () => setAimPx(null) : undefined}
+        onPointerLeave={
+          aimKind ? () => setAimPx(null) : moving ? () => setHoverIdx(null) : undefined
+        }
         onClick={
           aimKind
             ? () => {
@@ -908,14 +943,14 @@ function CombatView() {
                   : terrain === 'cover'
                     ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
                     : 'var(--slab)'));
-          // Tactical overlay: per-reachable-square safe/provoke tint (R3). Hovered-route (R4)
-          // and enemy threat wash (R9) flags land in later units; false here.
+          // Tactical overlay: per-reachable-square safe/provoke tint (R3) plus the hovered
+          // route's own per-step tint (R4). Enemy threat wash (R9) lands in U12; false here.
           const ov = resolveCellOverlay({
             isWall,
             reachable: isReach,
             squareProvokes: reachByIndex.get(i)?.provokes ?? false,
-            onHoveredPath: false,
-            hoveredStepProvokes: false,
+            onHoveredPath: pathCells.has(i),
+            hoveredStepProvokes: provokeCells.has(i),
             inThreat: false,
           });
           const ovStyle = overlayStyle(ov);
@@ -953,6 +988,29 @@ function CombatView() {
                 position: 'relative',
               }}
             >
+              {i === headIdx && headCostFt != null && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    ...(costChipAnchor(x, y, bf.width).vertical === 'below'
+                      ? { top: CELL - 2 }
+                      : { bottom: CELL - 2 }),
+                    ...(costChipAnchor(x, y, bf.width).horizontal === 'right'
+                      ? { right: 0 }
+                      : { left: 0 }),
+                    zIndex: 5,
+                    padding: '0 3px',
+                    borderRadius: 3,
+                    background: 'color-mix(in srgb, var(--pitch) 82%, transparent)',
+                    color: 'var(--brass-lit)',
+                    font: '600 10px/1.4 var(--ui, system-ui)',
+                    whiteSpace: 'nowrap',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {headCostFt} ft
+                </span>
+              )}
               {terrain && !tok && (
                 <TerrainGlyph
                   kind={terrain}
@@ -1375,6 +1433,22 @@ export function overlayStyle(o: CellOverlay): {
     backgroundImage: layers.length ? layers.join(',') : undefined,
     boxShadow,
     outline,
+  };
+}
+
+/**
+ * Where the running-cost chip anchors relative to its head cell so it stays on-screen: above by
+ * default, flipped below on the top row; left-aligned by default, right-aligned within two
+ * columns of the right edge (keeps a two-digit "NN ft" label inside the board).
+ */
+export function costChipAnchor(
+  x: number,
+  y: number,
+  width: number,
+): { vertical: 'above' | 'below'; horizontal: 'left' | 'right' } {
+  return {
+    vertical: y === 0 ? 'below' : 'above',
+    horizontal: x >= width - 2 ? 'right' : 'left',
   };
 }
 
