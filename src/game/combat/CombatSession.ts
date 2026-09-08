@@ -1203,8 +1203,9 @@ export class CombatSession {
   }
 
   /** Opportunity-attack reach in squares: 2 for a Reach melee weapon / a 10-ft melee monster
-   *  profile, 1 otherwise. Fed to `GridEncounter.move` so a polearm threatens the 10-ft ring. */
-  private threatCellsOf(id: string): number {
+   *  profile, 1 otherwise. Fed to `GridEncounter.move` / `provokedAlong` so a polearm threatens
+   *  the 10-ft ring, and reused by the threat-envelope build (`threatEnvelopes`). */
+  threatCellsOf(id: string): number {
     const ref = this.enc.slot(id)?.ref;
     if (ref instanceof Character) {
       return resolveWeapons(ref).melee.stats.reach ? 2 : 1;
