@@ -699,8 +699,17 @@ function CombatView() {
     setZoneHint(EMPTY_ZONE);
     setAimPx(null);
     setHoverIdx(null);
-    setHoveredEnemyId(null);
+    // `hoveredEnemyId` is deliberately NOT reset here — the wash render is gated on the PC turn
+    // (see `hoveredEnemyThreat`), so keeping the id lets a stationary pointer's wash re-appear
+    // against the new turn's threat data without needing a fresh pointer-enter.
   }
+
+  // Drop a hovered enemy that has left the fight (died mid-turn with no pointer-leave event).
+  useEffect(() => {
+    if (hoveredEnemyId && combat && !combat.threats.some((t) => t.id === hoveredEnemyId)) {
+      setHoveredEnemyId(null);
+    }
+  }, [combat, hoveredEnemyId]);
 
   useEffect(() => {
     if (!pending && !moving) return;
@@ -1066,13 +1075,14 @@ function CombatView() {
                 >
                   <span
                     style={{ pointerEvents: 'auto' }}
+                    // Track the hovered enemy on every turn; the wash render itself is gated on
+                    // the PC turn, so a pointer parked through a monster turn still has its wash
+                    // restored when initiative comes back.
                     onPointerEnter={
-                      tok.side === 'monsters' && isPCTurn
-                        ? () => setHoveredEnemyId(tok.id)
-                        : undefined
+                      tok.side === 'monsters' ? () => setHoveredEnemyId(tok.id) : undefined
                     }
                     onPointerLeave={
-                      tok.side === 'monsters' && isPCTurn
+                      tok.side === 'monsters'
                         ? () => setHoveredEnemyId((cur) => (cur === tok.id ? null : cur))
                         : undefined
                     }
