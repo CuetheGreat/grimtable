@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideation: Map access in the run screen (m-key modal)</title>
+<style>
+  :root {
+    --bg:#f7f5f1; --surface:#fff; --surface-2:#f0ede6; --ink:#23201b; --muted:#6b6459;
+    --line:#d9d3c7; --accent:#7b3f2f; --accent-soft:#f2e4de; --ok:#3f6a3f; --ok-soft:#e6efe1;
+    --warn:#8a6d1f; --warn-soft:#f3ecd6; --cut:#7a4b4b; --cut-soft:#efe2e0;
+    --sans:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#1a1713; --surface:#221e19; --surface-2:#2a251f; --ink:#ece5d8; --muted:#a59d8d;
+      --line:#3a342b; --accent:#d08b6c; --accent-soft:#3a2a22; --ok:#8fb37f; --ok-soft:#29321f;
+      --warn:#cfae5f; --warn-soft:#342c17; --cut:#c78f8f; --cut-soft:#352624;
+    }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
+    font-size:17px; line-height:1.6; }
+  .wrap { max-width:60rem; margin:0 auto; padding:3rem 1.5rem 6rem; }
+  h1 { font-size:1.9rem; line-height:1.2; margin:0 0 .4rem; }
+  h2 { font-family:var(--ui); font-size:.82rem; letter-spacing:.09em; text-transform:uppercase;
+    color:var(--muted); margin:2.6rem 0 .8rem; }
+  h3 { font-size:1.15rem; margin:1.6rem 0 .3rem; }
+  p, li { color:var(--ink); }
+  .sub { color:var(--muted); font-family:var(--ui); font-size:.9rem; margin:0 0 2rem; }
+  code { font-family:var(--mono); font-size:.86em; background:var(--surface-2);
+    padding:.08em .35em; border-radius:3px; }
+  table { border-collapse:collapse; width:100%; margin:.6rem 0 1.4rem; font-size:.94rem; }
+  th, td { text-align:left; vertical-align:top; padding:.55rem .7rem; border-bottom:1px solid var(--line); }
+  th { font-family:var(--ui); font-size:.72rem; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--muted); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:8px;
+    padding:1.1rem 1.3rem; margin:.9rem 0; }
+  .card.top { border-color:var(--accent); }
+  .rank { font-family:var(--ui); font-size:.75rem; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--accent); font-weight:700; }
+  .pill { display:inline-block; font-family:var(--ui); font-size:.7rem; letter-spacing:.04em;
+    text-transform:uppercase; padding:.12em .5em; border-radius:100px; margin-right:.3rem; }
+  .pill.ok { background:var(--ok-soft); color:var(--ok); }
+  .pill.warn { background:var(--warn-soft); color:var(--warn); }
+  .pill.cut { background:var(--cut-soft); color:var(--cut); }
+  .basis { font-size:.9rem; color:var(--muted); margin:.4rem 0 0; }
+  .cut-row td { color:var(--muted); }
+  ul { padding-left:1.2rem; }
+  .foot { margin-top:3rem; padding-top:1.2rem; border-top:1px solid var(--line);
+    font-family:var(--ui); font-size:.85rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Map access in the run screen</h1>
+<p class="sub">ce-ideate · light run · 2026-09-07 · repo-grounded (grimtable) · seed idea: "move the map into a modal that toggles on/off with <code>m</code>"</p>
+
+<h2>Problem frame</h2>
+<p>
+  The dungeon descent map (<code>MapView</code> + <code>MapLegend</code>) occupies a full third
+  of the run screen &mdash; a fixed right <code>&lt;aside&gt;</code> in the 3-column grid
+  (<code>src/ui/screens/RunScreen.tsx</code> ~L138&ndash;249). During combat that column competes
+  with the battlemap, party panel, and action tray for horizontal space, and it is the least
+  time-critical of the four. On <code>narrow</code> layouts the grid collapses to one scrolling
+  column (<code>useIsNarrow</code>), which pushes the map far below the fold &mdash; effectively
+  unreachable mid-fight without scrolling away from the board.
+</p>
+<p>
+  The seed idea &mdash; an <code>m</code>-key modal &mdash; reclaims that column and gives the map
+  a large, focused view on demand. This run ranks that against nearby alternatives so the
+  brainstorm starts from the strongest shape.
+</p>
+
+<h2>Grounding context</h2>
+<ul>
+  <li><b>Layout:</b> 3-column CSS grid in <code>RunScreen</code>; Party (left), phase content /
+    <code>CombatView</code> (center), Descent map (right). Collapses to a single scrolling column
+    under <code>gt-screen--scroll</code> when <code>useIsNarrow()</code> is true.</li>
+  <li><b>Map:</b> <code>MapView()</code> (~L2774) renders an SVG floor&times;room graph sized to
+    <code>map.floors.length &times; MAP_ROW</code>; <code>MapLegend()</code> (~L2936) is a static key.
+    It already scales to its container width.</li>
+  <li><b>No modal infra:</b> the codebase has no <code>Dialog</code> / portal / focus-trap
+    component. The only keyboard handling is a local <code>window.addEventListener('keydown')</code>
+    for <code>Escape</code> inside <code>CombatView</code> (~L692&ndash;703). No central keybind
+    registry.</li>
+  <li><b>Hooks available:</b> <code>useMediaQuery</code> / <code>useIsNarrow</code>
+    (<code>src/ui/hooks/useMediaQuery.ts</code>).</li>
+  <li><b>Topic axes:</b> trigger &amp; toggle mechanics · screen-space reclaim · peripheral
+    awareness (glanceability) · narrow / touch parity · keyboard-UX conventions.</li>
+</ul>
+
+<h2>Ranked survivors</h2>
+
+<div class="card top">
+  <div class="rank">#1 &mdash; recommended</div>
+  <h3>M-key map modal (portal overlay); right column removed from the grid</h3>
+  <p>
+    Press <code>m</code> to open a large centered overlay holding <code>MapView</code> +
+    <code>MapLegend</code> at a bigger scale; <code>m</code> again or <code>Escape</code> closes.
+    With the modal as the only map surface, the right <code>&lt;aside&gt;</code> is dropped and the
+    grid becomes two columns &mdash; party + center content get the reclaimed width. Identical
+    behaviour wide and narrow, which also fixes the mobile-burial problem for free.
+  </p>
+  <p>
+    <span class="pill ok">confidence high</span>
+    <span class="pill warn">complexity M</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> the space cost and the narrow-scroll burial are both visible in
+    <code>RunScreen</code> today; <code>MapView</code> already renders responsively so it drops into
+    a wider container unchanged. <b>external:</b> keyboard-toggled map/overlay is the genre norm
+    (the "M for map" convention across roguelikes and CRPGs; a big focused map beats a cramped
+    always-on rail). <b>needs:</b> a small dialog primitive (portal + focus trap + scroll lock),
+    <code>m</code> suppressed while a text input is focused, and a visible affordance so the
+    shortcut is discoverable.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#2</div>
+  <h3>Compact minimap always on; <code>m</code> expands it to the full modal</h3>
+  <p>
+    Shrink the always-on map to a glanceable minimap &mdash; current floor plus immediate
+    neighbours only &mdash; and let <code>m</code> (or a click) expand to the full descent graph in
+    the same overlay as #1. Keeps peripheral "where am I on the descent" awareness while still
+    reclaiming most of the column.
+  </p>
+  <p>
+    <span class="pill ok">confidence med-high</span>
+    <span class="pill warn">complexity M+</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> best balance of the "reclaim space" and "keep awareness" axes. <b>needs:</b>
+    <code>MapView</code> gains a compact render mode (viewport-limited row range), plus everything
+    #1 needs. Slightly more surface to build and test than #1; the minimap's value drops on very
+    tall floor counts.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#3</div>
+  <h3>Collapsible right rail: <code>m</code> toggles spine &harr; full</h3>
+  <p>
+    Leave the map in the grid but let the column collapse to a thin vertical "Descent" spine;
+    <code>m</code> or a click toggles it back to full width. Lowest risk &mdash; no portal, no
+    focus trap, the map stays in normal document flow.
+  </p>
+  <p>
+    <span class="pill ok">confidence high</span>
+    <span class="pill ok">complexity S</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> smallest change that reclaims space on wide layouts. <b>weakness:</b> does
+    nothing for the narrow layout &mdash; collapsed or not, the map is still buried in the single
+    scrolling column &mdash; so it only half-solves the stated problem.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#4</div>
+  <h3>Responsive split: collapsible rail on wide, <code>m</code> bottom-sheet on narrow</h3>
+  <p>
+    Wide layouts get #3's collapsible rail; narrow layouts get an <code>m</code>- (or FAB-)
+    triggered bottom sheet. Targets the two pain points with the interaction pattern each layout
+    expects.
+  </p>
+  <p>
+    <span class="pill warn">confidence med</span>
+    <span class="pill warn">complexity M+</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> most "native-feeling" per breakpoint. <b>weakness:</b> two interaction models
+    to build, document, and test; the seed idea's appeal was one consistent behaviour everywhere,
+    which this trades away.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#5</div>
+  <h3>Center-column map takeover on <code>m</code> during combat</h3>
+  <p>
+    Instead of a floating overlay, <code>m</code> swaps the center column's <code>CombatView</code>
+    for the map (and back). Reuses the existing layout slot &mdash; no portal at all &mdash; and
+    the reclaimed right column still applies.
+  </p>
+  <p>
+    <span class="pill warn">confidence med</span>
+    <span class="pill ok">complexity S</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> cheapest true space-reclaim; turn-based combat means briefly hiding the board to
+    check the map is tolerable. <b>weakness:</b> loses the "big map floating over the game" feel;
+    hiding the active board mid-turn may read as jarring even if it is safe.
+  </p>
+</div>
+
+<h2>Rejected</h2>
+<table>
+  <thead><tr><th>Idea</th><th>Why cut</th></tr></thead>
+  <tbody>
+    <tr class="cut-row">
+      <td>Global keybind registry + help overlay, map modal as first client</td>
+      <td>Real value, but it is infrastructure well beyond "surface the map." Belongs in its own
+        track; the map modal should not wait on it. Noted as an adjacent follow-up.</td>
+    </tr>
+    <tr class="cut-row">
+      <td><code>m</code> cycles the always-on map through compact / normal / tall</td>
+      <td>Doesn't reclaim the column or fix narrow burial &mdash; just resizes in place. Weak on
+        every axis the problem frame names.</td>
+    </tr>
+    <tr class="cut-row">
+      <td>Tab the right column (Descent / Legend / Log tabs), <code>m</code> focuses Descent</td>
+      <td>Still costs the whole column on wide; still buried on narrow. Organizes the rail without
+        solving the space problem. Folds into #3.</td>
+    </tr>
+    <tr class="cut-row">
+      <td>Hover-to-peek a large map, <code>m</code> to pin</td>
+      <td>Poor discoverability, no touch story, and a twitchy hover interaction sits badly against
+        grimtable's deliberate, grim tone.</td>
+    </tr>
+    <tr class="cut-row">
+      <td>Edge slide-over drawer as a distinct candidate</td>
+      <td>A softer visual variant of #1, not a different idea &mdash; kept as a styling option
+        inside the #1 brainstorm rather than its own line.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Recommended next step</h2>
+<p>
+  Brainstorm <b>#1 &mdash; the <code>m</code>-key map modal with the right column removed</b>. It
+  is the shape the seed idea was reaching for, solves both the wide-layout space cost and the
+  narrow-layout burial with one consistent behaviour, and its open questions are well-bounded
+  (dialog primitive scope, shortcut discoverability, input-focus suppression, whether the map is
+  ever shown inline again). Carry #2's minimap as the main alternative to weigh during that
+  brainstorm.
+</p>
+
+<div class="foot">
+  ce-ideate light run &mdash; grounding was orchestrator-side against
+  <code>src/ui/screens/RunScreen.tsx</code>, <code>src/ui/hooks/useMediaQuery.ts</code>, and the
+  run-screen layout; no sub-agent fleet dispatched. Next: <code>/ce-brainstorm</code> on survivor #1.
+</div>
+
+</div>
+</body>
+</html>
