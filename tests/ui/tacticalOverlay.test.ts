@@ -93,6 +93,19 @@ describe('overlayStyle', () => {
     expect(st.backgroundImage).toMatch(/repeating-linear-gradient/); // provoke
     expect(st.boxShadow).toMatch(/oxblood/); // threat wash
   });
+
+  test('F2: a safe route step inside a threat wash keeps the route outline and the wash', () => {
+    const o = resolveCellOverlay({
+      ...OFF,
+      onHoveredPath: true,
+      hoveredStepProvokes: false,
+      inThreat: true,
+    });
+    expect(o).toEqual({ move: 'safe', threat: true });
+    const st = overlayStyle(o);
+    expect(st.outline).toBeTruthy(); // move route still readable
+    expect(st.boxShadow).toMatch(/oxblood/); // over the wash
+  });
 });
 
 describe('hoveredPath', () => {
