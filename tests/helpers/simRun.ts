@@ -79,7 +79,7 @@ export const CHOICES: PartyMemberChoice[] = [
   },
 ];
 
-async function makeParty(seed: string): Promise<Party> {
+export async function makeParty(seed: string): Promise<Party> {
   const scores = CHOICES.map((c, i) =>
     rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );

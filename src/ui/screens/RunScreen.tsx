@@ -41,6 +41,8 @@ import {
 } from '../art/TerrainGlyph';
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
+import { KeybindProvider, useOverlayRef } from '../keybinds/KeybindProvider';
+import { MapPanel, MapButton } from '../keybinds/MapPanel';
 import {
   isMuted,
   setMuted,
@@ -60,6 +62,8 @@ export function RunScreen() {
   const narrow = useIsNarrow();
   const floorRef = useRef<number | null>(null);
   const [floorWipe, setFloorWipe] = useState(0);
+  // Focus returns to this masthead button when the map overlay closes (AE4).
+  const mapBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -101,6 +105,7 @@ export function RunScreen() {
         : roomLabel(room.kind);
 
   return (
+    <KeybindProvider>
     <div className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`} style={S.screenPos}>
       <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
       {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--brass)" />}
@@ -137,6 +142,8 @@ export function RunScreen() {
           <DreadMeter value={dread} />
           <span style={S.metaSep}>·</span>
           <SoundToggle />
+          <span style={S.metaSep}>·</span>
+          <MapButton openerRef={mapBtnRef} />
         </span>
       </header>
 
@@ -240,19 +247,14 @@ export function RunScreen() {
             </div>
           )}
         </main>
-
-        <aside
-          className={narrow ? undefined : 'gt-scroll'}
-          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
-        >
-          <h3 className="gt-eyebrow" style={S.h3}>
-            <span className="gt-lozenge" /> Descent
-          </h3>
-          <MapView />
-          <MapLegend />
-        </aside>
       </div>
+
+      <MapPanel openerRef={mapBtnRef}>
+        <MapView />
+        <MapLegend />
+      </MapPanel>
     </div>
+    </KeybindProvider>
   );
 }
 
@@ -673,6 +675,9 @@ function InitiativeStrip({
 
 function CombatView() {
   const { combat, execute, aoePreview, breathPreview } = useGame();
+  // A panel open in the keybind registry owns `Escape`; this ref is read live in `onKey` so the
+  // same keypress never also cancels a pending move/aim (KTD3). Stable — not an effect dep.
+  const overlayRef = useOverlayRef();
   const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
@@ -714,6 +719,7 @@ function CombatView() {
   useEffect(() => {
     if (!pending && !moving) return;
     const onKey = (e: KeyboardEvent) => {
+      if (overlayRef.current) return; // a keybind-registry panel owns Escape (KTD3)
       if (e.key === 'Escape') {
         setPending(null);
         setMoving(false);
@@ -724,6 +730,8 @@ function CombatView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // `overlayRef` is a stable ref read live inside `onKey` — deliberately not a dep (KTD3).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, moving]);
 
   if (!combat) return null;
@@ -3428,7 +3436,9 @@ const S: Record<string, React.CSSProperties> = {
     flex: 1,
     minHeight: 0,
     display: 'grid',
-    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr) minmax(210px, 260px)',
+    // Two tracks: party rail + main content. The map's old third track moved into the m-key
+    // overlay (see MapPanel); the freed width goes to the battlemap / room views.
+    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr)',
     gap: 'clamp(1rem, 2.5vw, 2rem)',
     paddingBlock: 'var(--space-lg)',
     alignItems: 'stretch',
