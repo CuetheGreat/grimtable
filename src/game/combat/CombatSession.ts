@@ -32,7 +32,7 @@ import {
   type Coord,
   type Template,
 } from './grid';
-import { entryCostFt } from './battlefield';
+import { entryCostFt, isWallAt } from './battlefield';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
@@ -461,6 +461,51 @@ export class CombatSession {
     }
 
     out.push({ kind: 'endTurn', label: 'End turn' });
+    return out;
+  }
+
+  /**
+   * Per standing enemy, every square it could reach and strike next turn at **full walk speed** —
+   * the theoretical danger zone (XCOM's red zone), not the narrower set its current 0-budget AI
+   * would actually reach. Melee only: the union of the enemy's walk-speed reachable set and its
+   * current footprint, each dilated by its melee reach in squares ({@link threatCellsOf}), minus
+   * walls and off-board. Ranged / mixed profiles are layered on in U6. An incapacitated / down
+   * enemy and a profile-less stat block contribute an empty set. `combatView()` flattens each
+   * `Coord` to `y * width + x`.
+   */
+  threatEnvelopes(): Array<{ id: string; squares: Coord[] }> {
+    const bf = this.enc.battlefield;
+    const inBounds = (c: Coord) => c.x >= 0 && c.y >= 0 && c.x < bf.width && c.y < bf.height;
+    const out: Array<{ id: string; squares: Coord[] }> = [];
+
+    for (const mon of this.enc.monsters) {
+      if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+      const id = mon.name;
+      if (mon.attackProfiles().length === 0) {
+        out.push({ id, squares: [] });
+        continue;
+      }
+      const reach = this.threatCellsOf(id);
+      const anchors: Coord[] = [
+        ...this.enc.cellsOf(id),
+        ...[...this.enc.reachableSquares(id, this.enc.moveBudgetFt(id)).values()].map((r) => r.pos),
+      ];
+      const seen = new Set<string>();
+      const squares: Coord[] = [];
+      for (const a of anchors) {
+        for (let dy = -reach; dy <= reach; dy++) {
+          for (let dx = -reach; dx <= reach; dx++) {
+            const c = { x: a.x + dx, y: a.y + dy };
+            if (!inBounds(c) || isWallAt(bf, c)) continue;
+            const k = `${c.x},${c.y}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            squares.push(c);
+          }
+        }
+      }
+      out.push({ id, squares });
+    }
     return out;
   }
 
