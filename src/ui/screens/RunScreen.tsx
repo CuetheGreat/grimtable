@@ -247,17 +247,6 @@ export function RunScreen() {
             </div>
           )}
         </main>
-
-        <aside
-          className={narrow ? undefined : 'gt-scroll'}
-          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
-        >
-          <h3 className="gt-eyebrow" style={S.h3}>
-            <span className="gt-lozenge" /> Descent
-          </h3>
-          <MapView />
-          <MapLegend />
-        </aside>
       </div>
 
       <MapPanel openerRef={mapBtnRef}>
@@ -3447,7 +3436,9 @@ const S: Record<string, React.CSSProperties> = {
     flex: 1,
     minHeight: 0,
     display: 'grid',
-    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr) minmax(210px, 260px)',
+    // Two tracks: party rail + main content. The map's old third track moved into the m-key
+    // overlay (see MapPanel); the freed width goes to the battlemap / room views.
+    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr)',
     gap: 'clamp(1rem, 2.5vw, 2rem)',
     paddingBlock: 'var(--space-lg)',
     alignItems: 'stretch',
