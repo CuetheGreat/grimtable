@@ -41,7 +41,7 @@ import {
 } from '../art/TerrainGlyph';
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
-import { KeybindProvider, useOverlayRef } from '../keybinds/KeybindProvider';
+import { KeybindProvider, useKeybind } from '../keybinds/KeybindProvider';
 import { MapPanel, MapButton } from '../keybinds/MapPanel';
 import {
   isMuted,
@@ -675,9 +675,6 @@ function InitiativeStrip({
 
 function CombatView() {
   const { combat, execute, aoePreview, breathPreview } = useGame();
-  // A panel open in the keybind registry owns `Escape`; this ref is read live in `onKey` so the
-  // same keypress never also cancels a pending move/aim (KTD3). Stable — not an effect dep.
-  const overlayRef = useOverlayRef();
   const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
@@ -716,23 +713,22 @@ function CombatView() {
     }
   }, [combat, hoveredEnemyId]);
 
-  useEffect(() => {
-    if (!pending && !moving) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (overlayRef.current) return; // a keybind-registry panel owns Escape (KTD3)
-      if (e.key === 'Escape') {
-        setPending(null);
-        setMoving(false);
-        setAimPx(null);
-        setHoverIdx(null);
-        setHoveredEnemyId(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-    // `overlayRef` is a stable ref read live inside `onKey` — deliberately not a dep (KTD3).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, moving]);
+  // Escape cancels a half-picked action or move-mode. Registered through the keybind registry
+  // (KTD3) — the provider owns the only run-screen keydown listener and only dispatches here
+  // when no overlay is open, so a panel-closing Escape never also cancels an aim. A no-op when
+  // there is nothing to cancel.
+  useKeybind({
+    key: 'Escape',
+    label: 'Cancel',
+    action: () => {
+      if (!pending && !moving) return;
+      setPending(null);
+      setMoving(false);
+      setAimPx(null);
+      setHoverIdx(null);
+      setHoveredEnemyId(null);
+    },
+  });
 
   if (!combat) return null;
   const intentByMonster = new Map(combat.intents.map((i) => [i.monsterId, i]));

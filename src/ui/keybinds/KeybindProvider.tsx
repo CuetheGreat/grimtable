@@ -1,14 +1,17 @@
 /**
- * Run-screen keybinding registry. The provider owns exactly one `window` keydown listener and a
- * map of bindings that mounted components add through {@link useKeybind}. Letter shortcuts are
- * suppressed while a text field is focused (R2) and while a Ctrl/Meta/Alt chord is held.
+ * Run-screen keybinding registry. The provider owns the **only** run-screen `window` keydown
+ * listener (R1) and a map of bindings that mounted components add through {@link useKeybind}.
+ * Letter shortcuts are suppressed while a text field is focused (R2) and while a Ctrl/Meta/Alt
+ * chord is held.
  *
- * The provider also holds a single current-overlay slot (KTD4). `Escape` is resolved *first*:
- * if a panel is open, its `onClose` runs and the key is consumed. `CombatView`'s own `Escape`
- * `window` listener is a sibling on the same target and still fires — `stopPropagation()` does
- * not stop it — so the mechanism that keeps a consumed `Escape` from *also* cancelling a pending
- * move/aim is a single guard: `CombatView` reads {@link useOverlayRef}`().current` live in its
- * handler and bails while a panel is open (KTD3).
+ * The provider also holds a single current-overlay slot (KTD4). `Escape` is resolved by
+ * precedence (KTD3): if a panel is open, its `onClose` runs and the key is consumed; otherwise
+ * `Escape` is dispatched to a registered `Escape` binding (e.g. `CombatView`'s move/aim cancel),
+ * bypassing the typing-suppression / modifier checks. Because the cancel handler is now a
+ * registry binding rather than a sibling `window` listener, the provider's overlay check alone
+ * guarantees a panel-closing `Escape` never also cancels an aim — no second listener, no guard
+ * ref needed on the consumer side. ({@link useOverlayRef} is still exported for any *other*
+ * foreign `window` handler that needs to bail while a panel is open.)
  *
  * Pattern mirrors {@link module:ui/context/GameContext} (provider + `useX` + "must be used
  * within" throw) and {@link module:ui/hooks/useMediaQuery} (the add/remove-listener effect).
@@ -136,14 +139,19 @@ export function KeybindProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        // Precedence: an open panel closes and consumes the key. Checked before typing-
+        // Precedence (KTD3): an open panel closes and consumes the key. Checked before typing-
         // suppression so a text field focused *inside* the panel can't swallow the close.
         const entry = overlayRef.current;
         if (entry) {
           entry.onClose();
           e.preventDefault();
+          return;
         }
-        return; // Escape never falls through to a letter binding
+        // No panel open — hand Escape to a registered `Escape` handler (e.g. CombatView's
+        // move/aim cancel). Escape is not a shortcut: it fires even from a focused field and
+        // ignores modifier state, so it skips the checks below.
+        bindingsRef.current.get('escape')?.actionRef.current();
+        return;
       }
       if (isTextEntry(document.activeElement)) return; // R2 — let the field type
       if (e.ctrlKey || e.metaKey || e.altKey) return; // a modifier chord is not a shortcut

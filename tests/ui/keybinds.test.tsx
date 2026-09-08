@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { render, cleanup, act } from '@testing-library/react';
 import {
   KeybindProvider,
@@ -229,20 +229,12 @@ function OverlayControls({ apiRef }: { apiRef: { current: ReturnType<typeof useO
 }
 
 /**
- * Mirrors `CombatView`'s own `Escape` cancel handler: a sibling `window` keydown listener that
- * bails while a registry panel is open (KTD3 guard). `onCancel` stands in for "cleared the
- * pending move / aim".
+ * How `CombatView` now cancels a pending move/aim: an `Escape` binding on the registry. The
+ * provider dispatches to it only when no panel is open (KTD3), so no sibling `window` listener
+ * and no guard ref are needed on this side. `onCancel` stands in for "cleared the aim".
  */
-function FakeCombatEscape({ onCancel }: { onCancel: () => void }) {
-  const overlayRef = useOverlayRef();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (overlayRef.current) return; // a panel owns Escape
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [overlayRef, onCancel]);
+function EscapeCancel({ onCancel }: { onCancel: () => void }) {
+  useKeybind({ key: 'Escape', label: 'Cancel', action: onCancel });
   return null;
 }
 
@@ -312,7 +304,57 @@ describe('overlay slot — Escape precedence (R3 / AE1)', () => {
   });
 });
 
-describe('overlay ref — live guard for CombatView (F2 / KTD3)', () => {
+describe('Escape as a registry binding — CombatView cancel (KTD3 / F2 / R1)', () => {
+  test('an open panel consumes Escape; a closed slot dispatches it to the Escape binding', () => {
+    const api = { current: null as ReturnType<typeof useOverlay> | null };
+    const onCancel = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <KeybindProvider>
+        <OverlayControls apiRef={api} />
+        <EscapeCancel onCancel={onCancel} />
+      </KeybindProvider>,
+    );
+
+    // No panel: Escape runs the cancel binding.
+    press('Escape');
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Panel open: the panel closes and the cancel binding does NOT fire — even though the aim
+    // ("EscapeCancel") was already registered before the panel opened (F2).
+    act(() => api.current!.setOverlay({ id: 'map', onClose }));
+    press('Escape');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCancel).toHaveBeenCalledTimes(1); // unchanged
+
+    // Panel closed again: Escape resumes reaching the cancel binding.
+    act(() => api.current!.clearOverlay());
+    press('Escape');
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  test('Escape reaches its binding even while a text field is focused (unlike a letter shortcut)', () => {
+    const onCancel = vi.fn();
+    render(
+      <KeybindProvider>
+        <input data-testid="field" />
+        <EscapeCancel onCancel={onCancel} />
+        <Bind bind={{ key: 'm', label: 'Map', action: () => {} }} />
+      </KeybindProvider>,
+    );
+    document.querySelector<HTMLInputElement>('[data-testid="field"]')!.focus();
+    press('Escape');
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('Escape with no binding registered and no panel open is a harmless no-op', () => {
+    render(<KeybindProvider>{null}</KeybindProvider>);
+    expect(() => press('Escape')).not.toThrow();
+  });
+});
+
+describe('useOverlayRef — live slot mirror for a foreign window handler', () => {
   test('overlayRef.current tracks the slot synchronously', () => {
     const api = { current: null as ReturnType<typeof useOverlay> | null };
     let refSeen: { readonly current: OverlayEntry | null } | null = null;
@@ -331,33 +373,5 @@ describe('overlay ref — live guard for CombatView (F2 / KTD3)', () => {
     expect(refSeen!.current?.id).toBe('map');
     act(() => api.current!.clearOverlay());
     expect(refSeen!.current).toBeNull();
-  });
-
-  test("an open panel's Escape does not reach CombatView's cancel — even when aim started first", () => {
-    const api = { current: null as ReturnType<typeof useOverlay> | null };
-    const onCancel = vi.fn();
-
-    // "aim active" — FakeCombatEscape is mounted from the start, like CombatView's effect once
-    // `pending`/`moving` is set.
-    render(
-      <KeybindProvider>
-        <OverlayControls apiRef={api} />
-        <FakeCombatEscape onCancel={onCancel} />
-      </KeybindProvider>,
-    );
-
-    // No panel yet: Escape cancels the aim (existing behaviour preserved).
-    press('Escape');
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    // Aim started BEFORE the panel opened; the guard reads the ref live, so it still sees the
-    // open panel and bails — the cancel handler never ran a second time.
-    act(() => api.current!.setOverlay({ id: 'map', onClose: () => api.current!.clearOverlay() }));
-    press('Escape'); // closes the panel via the registry branch
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    // Panel closed again — Escape resumes cancelling the aim.
-    press('Escape');
-    expect(onCancel).toHaveBeenCalledTimes(2);
   });
 });
