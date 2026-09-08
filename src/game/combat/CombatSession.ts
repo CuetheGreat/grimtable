@@ -467,11 +467,15 @@ export class CombatSession {
   /**
    * Per standing enemy, every square it could reach and strike next turn at **full walk speed** —
    * the theoretical danger zone (XCOM's red zone), not the narrower set its current 0-budget AI
-   * would actually reach. Melee only: the union of the enemy's walk-speed reachable set and its
-   * current footprint, each dilated by its melee reach in squares ({@link threatCellsOf}), minus
-   * walls and off-board. Ranged / mixed profiles are layered on in U6. An incapacitated / down
-   * enemy and a profile-less stat block contribute an empty set. `combatView()` flattens each
-   * `Coord` to `y * width + x`.
+   * would actually reach. The union of two envelopes, whichever the enemy's profiles support:
+   *
+   * - **melee** (`attackProfiles().some(p => !p.ranged)`): the walk-speed reachable set plus the
+   *   current footprint, each dilated by melee reach in squares ({@link threatCellsOf}).
+   * - **ranged** (`attackProfiles().some(p => p.ranged)`): every square within the longest ranged
+   *   `rangeFeet[1]` of the nearest footprint cell with an unobstructed line — no movement ring.
+   *
+   * Walls and off-board squares are excluded. An incapacitated / down enemy and a profile-less
+   * stat block contribute an empty set. `combatView()` flattens each `Coord` to `y * width + x`.
    */
   threatEnvelopes(): Array<{ id: string; squares: Coord[] }> {
     const bf = this.enc.battlefield;
@@ -481,29 +485,63 @@ export class CombatSession {
     for (const mon of this.enc.monsters) {
       if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
       const id = mon.name;
-      if (mon.attackProfiles().length === 0) {
+      const profiles = mon.attackProfiles();
+      if (profiles.length === 0) {
         out.push({ id, squares: [] });
         continue;
       }
-      const reach = this.threatCellsOf(id);
-      const anchors: Coord[] = [
-        ...this.enc.cellsOf(id),
-        ...[...this.enc.reachableSquares(id, this.enc.moveBudgetFt(id)).values()].map((r) => r.pos),
-      ];
+      const footprint = this.enc.cellsOf(id);
+      const nearestFootprint = (x: number, y: number): [Coord, number] => {
+        let best = footprint[0];
+        let bestD = Infinity;
+        for (const fc of footprint) {
+          const d = Math.max(Math.abs(fc.x - x), Math.abs(fc.y - y));
+          if (d < bestD) {
+            bestD = d;
+            best = fc;
+          }
+        }
+        return [best, bestD];
+      };
+
       const seen = new Set<string>();
       const squares: Coord[] = [];
-      for (const a of anchors) {
-        for (let dy = -reach; dy <= reach; dy++) {
-          for (let dx = -reach; dx <= reach; dx++) {
-            const c = { x: a.x + dx, y: a.y + dy };
-            if (!inBounds(c) || isWallAt(bf, c)) continue;
-            const k = `${c.x},${c.y}`;
-            if (seen.has(k)) continue;
-            seen.add(k);
-            squares.push(c);
+      const add = (c: Coord) => {
+        if (!inBounds(c) || isWallAt(bf, c)) return;
+        const k = `${c.x},${c.y}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        squares.push(c);
+      };
+
+      // Melee: walk-speed reach + footprint, dilated by threatCellsOf.
+      if (profiles.some((p) => !p.ranged)) {
+        const reach = this.threatCellsOf(id);
+        const anchors: Coord[] = [
+          ...footprint,
+          ...[...this.enc.reachableSquares(id, this.enc.moveBudgetFt(id)).values()].map((r) => r.pos),
+        ];
+        for (const a of anchors) {
+          for (let dy = -reach; dy <= reach; dy++) {
+            for (let dx = -reach; dx <= reach; dx++) add({ x: a.x + dx, y: a.y + dy });
           }
         }
       }
+
+      // Ranged: LoS-limited range footprint from the nearest footprint cell, no movement ring.
+      const ranged = profiles.filter((p) => p.ranged);
+      if (ranged.length > 0) {
+        const maxRangeFt = Math.max(...ranged.map((p) => p.rangeFeet[1]));
+        for (let y = 0; y < bf.height; y++) {
+          for (let x = 0; x < bf.width; x++) {
+            const [fc, d] = nearestFootprint(x, y);
+            if (d * 5 > maxRangeFt) continue;
+            if (!this.enc.lineOfSightPos(fc, { x, y })) continue;
+            add({ x, y });
+          }
+        }
+      }
+
       out.push({ id, squares });
     }
     return out;

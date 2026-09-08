@@ -1307,15 +1307,17 @@ describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
       rollAndAssignAbilityScores('u5-melee', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
     ];
     const p = await createParty([CHOICES[0]], scores, srdFinders);
-    const gob = (await loadStatBlock('goblin')) as SrdStatBlock;
+    // Troll: 30-ft speed, all attacks 5-ft melee, no ranged profile — a clean AE5 case.
+    const trollB = (await loadStatBlock('troll')) as SrdStatBlock;
     const enc = new GridEncounter({
       party: p,
-      monsters: [new Monster(gob, { instanceLabel: 'Goblin 1' })],
+      monsters: [new Monster(trollB, { instanceLabel: 'Troll 1' })],
       battlefield: blankBattlefield(),
       partyStart: { Bram: { x: 1, y: 1 } },
-      monsterStart: { 'Goblin 1': { x: 10, y: 7 } },
+      monsterStart: { 'Troll 1': { x: 10, y: 7 } },
     });
     const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    expect((enc.slot('Troll 1')!.ref as Monster).attackProfiles().some((pr) => pr.ranged)).toBe(false);
 
     const chebFromFootprint = (id: string, sq: Coord) =>
       Math.min(...enc.cellsOf(id).map((c) => Math.max(Math.abs(c.x - sq.x), Math.abs(c.y - sq.y))));
@@ -1326,22 +1328,89 @@ describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
         ),
       );
 
-    // 5-ft reach: envelope is the walk-speed reach dilated by exactly one square.
-    expect(s.threatCellsOf('Goblin 1')).toBe(1);
-    const gEnv = s.threatEnvelopes().find((e) => e.id === 'Goblin 1')!;
-    expect(Math.max(...gEnv.squares.map((sq) => chebFromFootprint('Goblin 1', sq)))).toBe(
-      reachRadius('Goblin 1') + 1,
+    // 5-ft reach: envelope is the walk-speed reach dilated by exactly one square (6 move + 1).
+    expect(s.threatCellsOf('Troll 1')).toBe(1);
+    const tEnv = s.threatEnvelopes().find((e) => e.id === 'Troll 1')!;
+    expect(Math.max(...tEnv.squares.map((sq) => chebFromFootprint('Troll 1', sq)))).toBe(
+      reachRadius('Troll 1') + 1,
     );
 
     // A 10-ft (reach-2) profile dilates by two squares. `threatCellsOf` is the single lever —
     // stub it to prove the dilation follows it. (Monster stat blocks currently classify a
     // reach-10 attack as ranged, so a real reach-2 monster is not otherwise reachable here.)
     vi.spyOn(s, 'threatCellsOf').mockReturnValue(2);
-    const gEnv2 = s.threatEnvelopes().find((e) => e.id === 'Goblin 1')!;
-    expect(Math.max(...gEnv2.squares.map((sq) => chebFromFootprint('Goblin 1', sq)))).toBe(
-      reachRadius('Goblin 1') + 2,
+    const tEnv2 = s.threatEnvelopes().find((e) => e.id === 'Troll 1')!;
+    expect(Math.max(...tEnv2.squares.map((sq) => chebFromFootprint('Troll 1', sq)))).toBe(
+      reachRadius('Troll 1') + 2,
     );
     vi.restoreAllMocks();
+  });
+
+  test('threatEnvelopes: a ranged-only enemy washes its LoS range footprint, not a move ring (U6, AE6)', async () => {
+    initializeRNG('u6-ranged');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u6-ranged', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    // A wall cell on the straight line between (10,7) and (10,2).
+    bf.wall[5 * bf.width + 10] = true;
+    const giantB = (await loadStatBlock('hill-giant')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(giantB, { instanceLabel: 'Giant 1' })],
+      battlefield: bf,
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Giant 1': { x: 10, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    // The classifier flags the Giant's reach-10 Greatclub as ranged, so this exercises the
+    // ranged-only branch.
+    expect((enc.slot('Giant 1')!.ref as Monster).attackProfiles().some((pr) => !pr.ranged)).toBe(false);
+
+    const env = s.threatEnvelopes().find((e) => e.id === 'Giant 1')!;
+    const has = (x: number, y: number) => env.squares.some((sq) => sq.x === x && sq.y === y);
+    // A square far past any 40-ft (8-square) walk but with a clear line — range, not movement.
+    expect(has(19, 7)).toBe(true);
+    // The square directly behind the wall on the same column is excluded (LoS blocked).
+    expect(has(10, 2)).toBe(false);
+    // The wall cell itself never appears.
+    expect(has(10, 5)).toBe(false);
+  });
+
+  test('threatEnvelopes: a mixed-profile enemy is the union of its melee and ranged reach (U6)', async () => {
+    initializeRNG('u6-mixed');
+    wireDiceToSeededRng();
+    const scores = [
+      rollAndAssignAbilityScores('u6-mixed', 0, 0, { name: 'Fighter', saving_throws: [] }).scores,
+    ];
+    const p = await createParty([CHOICES[0]], scores, srdFinders);
+    const bf = blankBattlefield();
+    // Wall cell between the goblin at (10,7) and (10,4), on the straight line.
+    bf.wall[6 * bf.width + 10] = true;
+    const gob = (await loadStatBlock('goblin')) as SrdStatBlock;
+    const enc = new GridEncounter({
+      party: p,
+      monsters: [new Monster(gob, { instanceLabel: 'Goblin 1' })],
+      battlefield: bf,
+      partyStart: { Bram: { x: 1, y: 1 } },
+      monsterStart: { 'Goblin 1': { x: 10, y: 7 } },
+    });
+    const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
+    const profs = (enc.slot('Goblin 1')!.ref as Monster).attackProfiles();
+    expect(profs.some((pr) => !pr.ranged)).toBe(true); // scimitar
+    expect(profs.some((pr) => pr.ranged)).toBe(true); // shortbow
+
+    const env = s.threatEnvelopes().find((e) => e.id === 'Goblin 1')!;
+    const has = (x: number, y: number) => env.squares.some((sq) => sq.x === x && sq.y === y);
+    // (10,4): LoS from the goblin is blocked by the wall at (10,6), but it is walk-reachable
+    // (path skirts the wall) and inside the melee dilation — so the melee branch keeps it.
+    expect(enc.lineOfSightPos({ x: 10, y: 7 }, { x: 10, y: 4 })).toBe(false);
+    expect(has(10, 4)).toBe(true);
+    // A square well beyond the goblin's 30-ft (6-square) move + 1 reach, with a clear line —
+    // only the ranged (shortbow) branch reaches it.
+    expect(has(19, 7)).toBe(true);
   });
 
   test('threatEnvelopes: incapacitated / down / profile-less enemies wash nothing (U5, R13)', async () => {
