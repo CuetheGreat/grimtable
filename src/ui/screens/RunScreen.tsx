@@ -710,6 +710,7 @@ function CombatView() {
         setMoving(false);
         setAimPx(null);
         setHoverIdx(null);
+        setHoveredEnemyId(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -884,7 +885,14 @@ function CombatView() {
               : undefined
         }
         onPointerLeave={
-          aimKind ? () => setAimPx(null) : moving ? () => setHoverIdx(null) : undefined
+          aimKind
+            ? () => setAimPx(null)
+            : moving
+              ? () => {
+                  setHoverIdx(null);
+                  setHoveredEnemyId(null);
+                }
+              : undefined
         }
         onClick={
           aimKind
@@ -974,8 +982,10 @@ function CombatView() {
               style={{
                 width: CELL,
                 height: CELL,
-                background: bg,
-                backgroundImage: ovStyle.backgroundImage,
+                // Fold the overlay hatch into the shorthand so it can't be dropped by a later
+                // key reorder (a bare `backgroundImage` after `background` only survives by
+                // React's insertion order).
+                background: ovStyle.backgroundImage ? `${ovStyle.backgroundImage}, ${bg}` : bg,
                 outline:
                   ovStyle.outline ??
                   (isReach

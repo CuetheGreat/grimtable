@@ -491,6 +491,12 @@ export class CombatSession {
         continue;
       }
       const footprint = this.enc.cellsOf(id);
+      if (footprint.length === 0) {
+        // A standing enemy with no cells (unplaced / shoved off-board) has no envelope; guard
+        // before the Math.min(...[]) / Math.max(...[]) in the range-box math below.
+        out.push({ id, squares: [] });
+        continue;
+      }
       const nearestFootprint = (c: Coord): [Coord, number] => {
         let best = footprint[0];
         let bestD = Infinity;
