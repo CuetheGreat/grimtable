@@ -13,7 +13,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
-import type { CombatChoice, MonsterIntent } from '../../game/combat/CombatSession';
+import type {
+  CombatChoice,
+  MonsterIntent,
+  ReachableSquare,
+} from '../../game/combat/CombatSession';
+import type { Coord } from '../../game/combat/grid';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
 import { roomLabel } from '../../game/dungeon/types';
@@ -1282,6 +1287,88 @@ export function snapToToken(
     }
   }
   return best;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/*  Tactical overlay — pure helpers (exported for unit tests; no React/DOM)                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+/** Move-mode per-cell / per-step classification: no tint, a safe step, or one that draws an OA. */
+export type MoveTint = 'none' | 'safe' | 'provoke';
+
+export interface CellOverlay {
+  /** The move-mode tint (R3 per reachable square, or R4 for a cell on the hovered route). */
+  move: MoveTint;
+  /** Inside the hovered enemy's threat wash (R9). Composes with `move` — an AE7 cell has both. */
+  threat: boolean;
+}
+
+/**
+ * Resolve the tactical-overlay treatment for one cell. The base terrain precedence
+ * (wall &gt; hazard &gt; difficult &gt; cover) is the caller's job and unchanged; this only decides
+ * the overlay that composes on top. A cell on the currently-hovered route takes that step's
+ * safe/provoke classification (R4), which wins over the cell's own shortest-path classification
+ * (R3). The threat wash is independent so a square that is both a provoking step and inside an
+ * enemy's reach still reads as both (R11 / AE7). Walls never take an overlay.
+ */
+export function resolveCellOverlay(input: {
+  isWall: boolean;
+  reachable: boolean;
+  squareProvokes: boolean;
+  onHoveredPath: boolean;
+  hoveredStepProvokes: boolean;
+  inThreat: boolean;
+}): CellOverlay {
+  if (input.isWall) return { move: 'none', threat: false };
+  let move: MoveTint = 'none';
+  if (input.onHoveredPath) move = input.hoveredStepProvokes ? 'provoke' : 'safe';
+  else if (input.reachable) move = input.squareProvokes ? 'provoke' : 'safe';
+  return { move, threat: input.inThreat };
+}
+
+/**
+ * Style fragments for a resolved {@link CellOverlay}, layered over the cell's base `background`.
+ * `provoke` is a hatch (so it stays legible over difficult terrain); `threat` is a red wash;
+ * both together keep both cues visible.
+ */
+export function overlayStyle(o: CellOverlay): {
+  backgroundImage?: string;
+  boxShadow?: string;
+  outline?: string;
+} {
+  const layers: string[] = [];
+  let boxShadow: string | undefined;
+  let outline: string | undefined;
+  if (o.threat) {
+    boxShadow = 'inset 0 0 0 999px color-mix(in srgb, var(--oxblood) 30%, transparent)';
+  }
+  if (o.move === 'safe') {
+    outline = '1px solid color-mix(in srgb, var(--verd-lit) 70%, transparent)';
+  } else if (o.move === 'provoke') {
+    layers.push(
+      'repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--brass) 78%, #000) 3px 5px)',
+    );
+    outline = '1px solid color-mix(in srgb, var(--brass) 90%, white)';
+  }
+  return {
+    backgroundImage: layers.length ? layers.join(',') : undefined,
+    boxShadow,
+    outline,
+  };
+}
+
+/**
+ * The route + per-step provoke flags to draw for the cell the pointer is over in move-mode, or
+ * null when the pointer isn't over a reachable square. `reachByIndex` is keyed by `y*width+x`.
+ */
+export function hoveredPath(
+  reachByIndex: Map<number, ReachableSquare>,
+  hoveredIndex: number | null,
+): { path: Coord[]; provokeSteps: number[] } | null {
+  if (hoveredIndex == null) return null;
+  const entry = reachByIndex.get(hoveredIndex);
+  if (!entry) return null;
+  return { path: entry.path, provokeSteps: entry.provokeSteps };
 }
 
 /** Which token ids a choice would affect, so a hover can preview it before it's played. */
