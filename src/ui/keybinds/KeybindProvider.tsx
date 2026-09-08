@@ -1,9 +1,14 @@
 /**
  * Run-screen keybinding registry. The provider owns exactly one `window` keydown listener and a
  * map of bindings that mounted components add through {@link useKeybind}. Letter shortcuts are
- * suppressed while a text field is focused (R2) and while a Ctrl/Meta/Alt chord is held. `Escape`
- * precedence — an open overlay closing before anything else sees the key — lands in a later unit
- * together with the current-overlay slot; this unit deliberately leaves `Escape` alone.
+ * suppressed while a text field is focused (R2) and while a Ctrl/Meta/Alt chord is held.
+ *
+ * The provider also holds a single current-overlay slot (KTD4). `Escape` is resolved *first*:
+ * if a panel is open, its `onClose` runs and the key is consumed. `CombatView`'s own `Escape`
+ * `window` listener is a sibling on the same target and still fires — `stopPropagation()` does
+ * not stop it — so the mechanism that keeps a consumed `Escape` from *also* cancelling a pending
+ * move/aim is a single guard: `CombatView` reads {@link useOverlayRef}`().current` live in its
+ * handler and bails while a panel is open (KTD3).
  *
  * Pattern mirrors {@link module:ui/context/GameContext} (provider + `useX` + "must be used
  * within" throw) and {@link module:ui/hooks/useMediaQuery} (the add/remove-listener effect).
@@ -48,11 +53,28 @@ export interface BindingView {
   action: () => void;
 }
 
+/** The one panel that currently owns the screen. `id` identifies it (KTD4 one-at-a-time);
+ *  `onClose` is what the registry's `Escape` branch and the masthead toggle call. */
+export interface OverlayEntry {
+  id: string;
+  onClose: () => void;
+}
+
 interface KeybindContextValue {
   /** Add a binding; returns its unregister. Last registration for a key wins. */
   register: (b: RegisteredBinding) => () => void;
   /** Live snapshot keyed by lowercase key — for label/key reads and routing the masthead click. */
   bindings: Map<string, BindingView>;
+  /** The open panel, or null. Render-time state — drives `aria-pressed`, pressed styling. */
+  openOverlay: OverlayEntry | null;
+  /** Claim the slot for a panel. A second call overwrites (KTD4 — one at a time). */
+  setOverlay: (entry: OverlayEntry) => void;
+  /** Release the slot. Pass the caller's `id` so a panel unmounting *after* a newer one opened
+   *  does not clear the newer panel's claim. */
+  clearOverlay: (id?: string) => void;
+  /** Live mirror of `openOverlay` for reading inside a foreign `window` handler without a
+   *  re-render or a deps entry (KTD3). Truthy ⇒ a panel is open. */
+  overlayRef: { readonly current: OverlayEntry | null };
 }
 
 const KeybindContext = createContext<KeybindContextValue | null>(null);
@@ -92,10 +114,37 @@ export function KeybindProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Current-overlay slot (KTD4). `overlayRef` mirrors the state and is written *synchronously*
+  // in these callbacks so a live `.current` read in a foreign handler is never stale (KTD3).
+  const [openOverlay, setOpenOverlay] = useState<OverlayEntry | null>(null);
+  const overlayRef = useRef<OverlayEntry | null>(null);
+
+  const applyOverlay = useCallback((next: OverlayEntry | null, guardId?: string) => {
+    setOpenOverlay((cur) => {
+      // A panel unmounting after a newer one took the slot must not clear the newer claim.
+      if (guardId !== undefined && cur !== null && cur.id !== guardId) return cur;
+      overlayRef.current = next;
+      return next;
+    });
+  }, []);
+  const setOverlay = useCallback(
+    (entry: OverlayEntry) => applyOverlay(entry),
+    [applyOverlay],
+  );
+  const clearOverlay = useCallback((id?: string) => applyOverlay(null, id), [applyOverlay]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // Escape precedence is added with the overlay slot in a later unit.
-      if (e.key === 'Escape') return;
+      if (e.key === 'Escape') {
+        // Precedence: an open panel closes and consumes the key. Checked before typing-
+        // suppression so a text field focused *inside* the panel can't swallow the close.
+        const entry = overlayRef.current;
+        if (entry) {
+          entry.onClose();
+          e.preventDefault();
+        }
+        return; // Escape never falls through to a letter binding
+      }
       if (isTextEntry(document.activeElement)) return; // R2 — let the field type
       if (e.ctrlKey || e.metaKey || e.altKey) return; // a modifier chord is not a shortcut
       const binding = bindingsRef.current.get(e.key.toLowerCase());
@@ -107,8 +156,8 @@ export function KeybindProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<KeybindContextValue>(
-    () => ({ register, bindings: bindingViews }),
-    [register, bindingViews],
+    () => ({ register, bindings: bindingViews, openOverlay, setOverlay, clearOverlay, overlayRef }),
+    [register, bindingViews, openOverlay, setOverlay, clearOverlay],
   );
 
   return <KeybindContext.Provider value={value}>{children}</KeybindContext.Provider>;
@@ -143,4 +192,22 @@ export function useKeybind({ key, action, label }: Keybind): void {
 /** Read the registered bindings (keyed by lowercase key) — label/key reads, masthead routing. */
 export function useKeybinds(): Map<string, BindingView> {
   return useKeybindContext().bindings;
+}
+
+/** The current-overlay slot API — `OverlayPanel` claims/releases it; the masthead reads it. */
+export function useOverlay(): Pick<
+  KeybindContextValue,
+  'openOverlay' | 'setOverlay' | 'clearOverlay'
+> {
+  const { openOverlay, setOverlay, clearOverlay } = useKeybindContext();
+  return { openOverlay, setOverlay, clearOverlay };
+}
+
+/**
+ * The live current-overlay ref. Read `.current` inside a foreign `window` keydown handler (e.g.
+ * `CombatView`'s `Escape` cancel) and bail while it is set — a panel owns `Escape` then (KTD3).
+ * Stable across renders; never put it in a dependency array.
+ */
+export function useOverlayRef(): { readonly current: OverlayEntry | null } {
+  return useKeybindContext().overlayRef;
 }
