@@ -2,9 +2,9 @@ import { describe, test, expect, afterEach } from 'vitest';
 import { Character, type AbilityScores } from '../../src/engine/character';
 import { Party } from '../../src/game/party/Party';
 import { resolveSoloCheck, taggedGearFor } from '../../src/game/rooms/skillCheck';
-import { resetDiceRng } from '../../src/engine/dice';
+import { enableSeededDice, disableSeededDice } from '../helpers/seededDice';
 
-afterEach(() => resetDiceRng());
+afterEach(disableSeededDice);
 
 const SCORES: AbilityScores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
 
@@ -33,7 +33,8 @@ describe('taggedGearFor', () => {
 
 describe('tagged gear reaches resolveSoloCheck', () => {
   test('a flat checkTagBonus raises the rolled total when the obstacle carries the tag', () => {
-    // resolveSoloCheck seeds its own dice, so same seed → same face; the delta is purely the bonus.
+    // enableSeededDice restarts the stream at position 0 on every call, so both resolves draw
+    // the identical d20 face — the total delta is purely the gear bonus.
     const bare = new Party({ members: [pc('A').toJSON()] });
     const geared = new Party({ members: [pc('A').toJSON()] });
     geared.members[0].addItem({
@@ -43,8 +44,10 @@ describe('tagged gear reaches resolveSoloCheck', () => {
       checkTags: ['might'],
       checkTagBonus: 3,
     });
-    const a = resolveSoloCheck(bare, { ability: 'str', tier: 'easy', tags: ['might'] }, 's', 5);
-    const b = resolveSoloCheck(geared, { ability: 'str', tier: 'easy', tags: ['might'] }, 's', 5);
+    enableSeededDice('s');
+    const a = resolveSoloCheck(bare, { ability: 'str', tier: 'easy', tags: ['might'] }, 5);
+    enableSeededDice('s');
+    const b = resolveSoloCheck(geared, { ability: 'str', tier: 'easy', tags: ['might'] }, 5);
     expect(b.roll.total - a.roll.total).toBe(3);
   });
 
@@ -57,8 +60,10 @@ describe('tagged gear reaches resolveSoloCheck', () => {
       abilityCheckBonus: 1,
     });
     const bare = new Party({ members: [pc('A').toJSON()] });
-    const a = resolveSoloCheck(bare, { ability: 'wis', tier: 'easy' }, 's2', 5);
-    const b = resolveSoloCheck(geared, { ability: 'wis', tier: 'easy' }, 's2', 5);
+    enableSeededDice('s2');
+    const a = resolveSoloCheck(bare, { ability: 'wis', tier: 'easy' }, 5);
+    enableSeededDice('s2');
+    const b = resolveSoloCheck(geared, { ability: 'wis', tier: 'easy' }, 5);
     expect(b.roll.total - a.roll.total).toBe(1);
   });
 });

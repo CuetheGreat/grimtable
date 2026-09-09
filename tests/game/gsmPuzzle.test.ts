@@ -108,7 +108,7 @@ describe('GameStateManager — puzzle rooms', () => {
   });
 
   test('a nerfed party misses the solve: gold up, PCs battered, and a zero result yields no loot/XP', async () => {
-    const { gsm, party, targetId } = await puzzleFixture('pz-zero', 'pressure-floor', undefined, true);
+    const { gsm, party, targetId } = await puzzleFixture('pz-zero-2', 'pressure-floor', undefined, true);
     await gsm.execute({ type: 'move', roomId: targetId });
     const goldBefore = gsm.snapshot().gold;
     const bagBefore = party.members.reduce((n, m) => n + m.inventory.length, 0);
@@ -152,7 +152,7 @@ describe('GameStateManager — puzzle rooms', () => {
   });
 
   test('a held Vault Key clears the penalty and is consumed on a full solve', async () => {
-    const { gsm, party, targetId } = await puzzleFixture('pz-vault-key', 'vault', 20);
+    const { gsm, party, targetId } = await puzzleFixture('pz-vault-key-12', 'vault', 20);
     party.members[0].addItem({ name: 'Vault Key' });
     await gsm.execute({ type: 'move', roomId: targetId });
     expect(gsm.snapshot().puzzle!.hasKey).toBe(true);

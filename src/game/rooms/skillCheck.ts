@@ -5,19 +5,17 @@
  * already models (conditions, exhaustion, Halfling Luck, Heroic Inspiration, trait save
  * advantage) still applies.
  *
- * Determinism: each resolver takes a `seed` string, wraps the synchronous roll block in
- * `withSeededDice` (a temporary `setDiceRng` swap restored in `finally`), and is therefore
- * reproducible from the seed alone — independent of the run's global RNG, which it never
- * disturbs. `rollAbilityCheck` is synchronous and no combat is ever in flight during a room
- * interaction, so the swap window never straddles an `await`.
+ * Determinism: every roll goes through the shared engine dice source (`src/engine/dice.ts`),
+ * exactly like combat — non-deterministic in normal play, seeded only when a test opts in via
+ * `tests/helpers/seededDice.ts`. Consecutive checks are therefore statistically independent (no
+ * per-check generator drawing a first value off near-identical seed strings).
  *
  * @module game/rooms/skillCheck
  */
 
-import { getDiceRng, setDiceRng, type D20RollResult } from '../../engine/dice';
+import { type D20RollResult } from '../../engine/dice';
 import type { Ability, Character } from '../../engine/character';
 import { SKILL_NAMES } from '../../engine/srd2024parse';
-import { Seed } from '../rng/seed';
 import type { Party } from '../party/Party';
 
 export type Tier = 'trivial' | 'easy' | 'medium' | 'hard' | 'brutal';
@@ -119,17 +117,6 @@ export function dcFor(tier: Tier, partyLevel: number): number {
   }
 }
 
-/** Run `fn` with the engine dice source swapped to `seed`, then restore the prior source. */
-export function withSeededDice<T>(seed: Seed, fn: () => T): T {
-  const prev = getDiceRng();
-  setDiceRng(() => seed.nextFloat());
-  try {
-    return fn();
-  } finally {
-    setDiceRng(prev);
-  }
-}
-
 function abilityOf(spec: CheckSpec | Obstacle): Ability {
   if (spec.ability) return spec.ability;
   if (spec.skill && SKILL_ABILITY[spec.skill]) return SKILL_ABILITY[spec.skill];
@@ -226,7 +213,6 @@ function toView(
 export function resolveSoloCheck(
   party: Party,
   spec: CheckSpec,
-  seed: string,
   partyLevel: number,
 ): CheckResultView {
   const ability = abilityOf(spec);
@@ -241,9 +227,7 @@ export function resolveSoloCheck(
   })[0];
 
   const prof = isProficient(pc, spec.skill);
-  const result = withSeededDice(new Seed(`${seed}:solo`), () =>
-    pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof)),
-  );
+  const result = pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof));
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
 }
 
@@ -257,7 +241,6 @@ export function resolveAssignedCheck(
   party: Party,
   spec: CheckSpec,
   pcName: string,
-  seed: string,
   partyLevel: number,
 ): CheckResultView {
   const ability = abilityOf(spec);
@@ -265,9 +248,7 @@ export function resolveAssignedCheck(
   const pc = party.members.find((m) => m.name === pcName) ?? null;
   if (!pc || pc.hp <= 0 || pc.isDead()) return toView(pc, ability, spec.skill, false, dc, null);
   const prof = isProficient(pc, spec.skill);
-  const result = withSeededDice(new Seed(`${seed}:assigned`), () =>
-    pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof)),
-  );
+  const result = pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof));
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
 }
 
@@ -301,7 +282,6 @@ export function isSkillProficient(m: Character, skill?: string): boolean {
 export function resolvePartyCheck(
   party: Party,
   spec: CheckSpec,
-  seed: string,
   partyLevel: number,
 ): PartyCheckResult {
   const ability = abilityOf(spec);
@@ -309,11 +289,9 @@ export function resolvePartyCheck(
   const pool = living(party);
   const need = Math.ceil(pool.length / 2);
 
-  const perMember = pool.map((m, i) => {
+  const perMember = pool.map((m) => {
     const prof = isProficient(m, spec.skill);
-    const result = withSeededDice(new Seed(`${seed}:pc${i}`), () =>
-      m.rollAbilityCheck(ability, dc, rollOptsFor(m, spec, prof)),
-    );
+    const result = m.rollAbilityCheck(ability, dc, rollOptsFor(m, spec, prof));
     return toView(m, ability, spec.skill, prof, dc, result.roll);
   });
 
@@ -334,7 +312,6 @@ export function resolveSkillChallenge(
     failuresAllowed: number;
     partyLevel: number;
   },
-  seed: string,
 ): ChallengeResult {
   const { obstacles, successesNeeded, failuresAllowed, partyLevel } = opts;
   let successes = 0;
@@ -354,7 +331,6 @@ export function resolveSkillChallenge(
         dcDelta: ob.dcDelta,
         tags: ob.tags,
       },
-      `${seed}:ob${j}`,
       partyLevel,
     );
     steps.push(step);

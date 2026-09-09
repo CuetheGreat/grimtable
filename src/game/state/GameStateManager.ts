@@ -1784,7 +1784,6 @@ export class GameStateManager {
         tags: ob.tags,
       },
       pcName,
-      `${t.seed}:ob${t.cursor}`,
       this.partyLevel(),
     );
     t.steps.push(step);
@@ -2107,7 +2106,6 @@ export class GameStateManager {
       this.party,
       { ability: ob.ability, skill: ob.skill, tier: ob.tier, thematic, dcDelta: ob.dcDelta },
       pcName,
-      `${this.seed}:${this.currentRoomId}:puzzle:ob${p.cursor}`,
       this.partyLevel(),
     );
     p.steps.push(step);
@@ -2384,7 +2382,6 @@ export class GameStateManager {
       const r = resolveSoloCheck(
         this.party,
         spec,
-        `${this.seed}:${gid}:${method}`,
         this.partyLevel(),
       );
       if (r.success) {
@@ -2549,7 +2546,6 @@ export class GameStateManager {
     const r = resolveSoloCheck(
       this.party,
       spec,
-      `${this.seed}:${this.currentRoomId}:captive:${method}`,
       this.partyLevel(),
     );
     if (!r.success) {
@@ -2669,7 +2665,6 @@ export class GameStateManager {
       const r = resolveSoloCheck(
         this.party,
         { skill: 'Perception', ability: 'wis', tier: 'medium', tags: ['perception'] },
-        `${this.seed}:${this.currentRoomId}:trap`,
         this.partyLevel(),
       );
       notes.push(
@@ -2715,7 +2710,6 @@ export class GameStateManager {
       this.party,
       { ability: ob.ability, skill: ob.skill, tier: ob.tier },
       pcName,
-      `${this.seed}:${this.currentRoomId}:collapse:${c.cursor}`,
       this.partyLevel(),
     );
     c.cursor += 1;

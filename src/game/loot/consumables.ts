@@ -3,9 +3,9 @@
  * (`MagicItem.consumable`) is spent in one action for an immediate effect: a rolled heal, a
  * cure, an antitoxin, or (handled by the puzzle path, not here) a bypass token.
  *
- * `applyConsumable` rolls through the engine dice source, so a caller that needs determinism
- * wraps it in `withSeededDice`. Nothing here serializes — the party bag round-trips via
- * `Character.toJSON`.
+ * `applyConsumable` rolls through the shared engine dice source — non-deterministic in normal
+ * play, seeded only when a test opts in (`tests/helpers/seededDice.ts`). Nothing here
+ * serializes — the party bag round-trips via `Character.toJSON`.
  *
  * @module game/loot/consumables
  */

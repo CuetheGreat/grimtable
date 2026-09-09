@@ -5,6 +5,7 @@ import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
 import { resetRNG } from '../../src/game/rng/seed';
 import { resetDiceRng } from '../../src/engine/dice';
+import { enableSeededDice } from '../helpers/seededDice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import {
@@ -179,8 +180,12 @@ describe('resolveEventOption', () => {
     expect(notes[0]).toMatch(/can't/i);
   });
 
-  test('deterministic for a fixed seed', async () => {
+  test('deterministic for a fixed seed (effects seeded; dice via the opt-in)', async () => {
+    // `resolveEventOption` seeds its *effects* off the seed string; its skill-check dice now
+    // come from the shared engine source, so reproduce that too.
+    enableSeededDice('fix');
     const a = resolveEventOption(await makeParty(), eventById('mimic-chest')!, 0, 'fix', 5);
+    enableSeededDice('fix');
     const b = resolveEventOption(await makeParty(), eventById('mimic-chest')!, 0, 'fix', 5);
     expect(a).toEqual(b);
   });

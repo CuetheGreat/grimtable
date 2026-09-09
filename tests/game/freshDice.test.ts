@@ -10,6 +10,8 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { generateDungeon } from '../../src/game/dungeon/generator';
 import { SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
+import { resolveSoloCheck } from '../../src/game/rooms/skillCheck';
+import { Party } from '../../src/game/party/Party';
 
 /**
  * Seeded world, fresh dice (U2). Driving `GameStateManager` directly — the way `simRun.ts`
@@ -42,7 +44,7 @@ const ABILITIES = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
 /** Build a party + slice dungeon whose first room after the entrance is a combat room. Nothing
  *  here touches engine dice — ability scores roll off their own sub-seed, the dungeon off the
  *  run seed — so this is identical every call for a given seed regardless of dice wiring. */
-async function buildRun(seed: string) {
+async function buildRun(seed: string, firstRoomKind: 'combat' | 'treasure' = 'combat') {
   const scores = CHOICES.map((c, i) =>
     rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
@@ -55,7 +57,7 @@ async function buildRun(seed: string) {
   }
   const map = generateDungeon(seed, SLICE_DUNGEON);
   const targetId = map.rooms[map.entranceId].exits[0];
-  map.rooms[targetId].kind = 'combat' as never;
+  map.rooms[targetId].kind = firstRoomKind as never;
   const gsm = new GameStateManager(party, map, seed);
   return { gsm, party, map, targetId };
 }
@@ -130,6 +132,70 @@ describe('the seeded-dice opt-in still reproduces a run end to end (AE5 pre-chec
     enableSeededDice('seeded-repro');
     const b = await fightFirstRoom('seeded-repro');
     expect(a).toBe(b);
+  });
+});
+
+describe('consecutive skill checks are statistically independent (AE4 / R11)', () => {
+  const soloParty = async () => {
+    const scores = CHOICES.map((c, i) =>
+      rollAndAssignAbilityScores('ae4', i, 0, { name: c.class, saving_throws: [] }).scores,
+    );
+    const p = await createParty(CHOICES, scores, srdFinders);
+    for (const m of p.members) for (const k of ABILITIES) m.abilityScores[k] = 14; // ~coin-flip vs a hard DC
+    return p;
+  };
+  const maxStreak = (bits: boolean[]) => {
+    let best = 0;
+    let run = 0;
+    let prev: boolean | null = null;
+    for (const b of bits) {
+      run = b === prev ? run + 1 : 1;
+      prev = b;
+      if (run > best) best = run;
+    }
+    return best;
+  };
+
+  test('deterministic guard: a re-introduced per-check seed would blow past this streak bound', async () => {
+    const party = await soloParty();
+    enableSeededDice('ae4-indep');
+    const passes = Array.from(
+      { length: 1000 },
+      () => resolveSoloCheck(party, { ability: 'str', tier: 'hard' }, 1).success,
+    );
+    expect(passes.some(Boolean) && passes.some((p) => !p)).toBe(true);
+    expect(maxStreak(passes)).toBeLessThanOrEqual(18);
+  });
+
+  test('distribution sanity under Math.random: no runaway streaks', async () => {
+    disableSeededDice();
+    const party = await soloParty();
+    const passes = Array.from(
+      { length: 2000 },
+      () => resolveSoloCheck(party, { ability: 'str', tier: 'hard' }, 1).success,
+    );
+    expect(passes.some(Boolean)).toBe(true);
+    expect(passes.some((p) => !p)).toBe(true);
+    // Honest union bound at p≈0.5: ~2000·2^-29 ≈ 4e-6 per run.
+    expect(maxStreak(passes)).toBeLessThanOrEqual(30);
+  });
+});
+
+describe("a room's loot is keyed on (seed, roomId), not stream position (AE6 / R5)", () => {
+  test('re-entering a reloaded pre-treasure save yields the identical haul', async () => {
+    disableSeededDice();
+    const { gsm, targetId } = await buildRun('loot-ae6', 'treasure');
+    const save = JSON.parse(JSON.stringify(gsm.serialize()));
+
+    const haul = async () => {
+      const g = GameStateManager.restore(JSON.parse(JSON.stringify(save)));
+      await g.execute({ type: 'move', roomId: targetId });
+      return {
+        gold: g.snapshot().gold,
+        items: (g.party as Party).members.flatMap((m) => m.inventory.map((it) => it.name)).sort(),
+      };
+    };
+    expect(await haul()).toEqual(await haul());
   });
 });
 
