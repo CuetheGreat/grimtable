@@ -13,8 +13,7 @@ import { srdFsFetch } from './srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
-import { initializeRNG, wireDiceToSeededRng, resetRNG } from '../../src/game/rng/seed';
-import { resetDiceRng } from '../../src/engine/dice';
+import { enableSeededDice } from './seededDice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { generateDungeon } from '../../src/game/dungeon/generator';
@@ -132,10 +131,7 @@ export interface RunResult {
  */
 export async function playFullRun(seed: string, opts: { trace?: boolean } = {}): Promise<RunResult> {
   const trace = opts.trace ?? false;
-  resetRNG();
-  resetDiceRng();
-  initializeRNG(seed);
-  wireDiceToSeededRng();
+  enableSeededDice(seed); // the sim opts into deterministic dice — see tests/helpers/seededDice.ts
 
   const party = await makeParty(seed);
   const map = generateDungeon(seed, DEFAULT_DUNGEON);
