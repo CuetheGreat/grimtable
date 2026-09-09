@@ -63,7 +63,7 @@ async function buildRun(seed: string, firstRoomKind: 'combat' | 'treasure' = 'co
 }
 
 /** A compact, order-free signal for "how did this fight go": final party HP, phase, XP. */
-function outcomeSignal(gsm: GameStateManager, party: { members: { hp: number }[] }): string {
+function outcomeSignal(gsm: GameStateManager, party: Party): string {
   const snap = gsm.snapshot();
   return JSON.stringify({
     hp: party.members.map((m) => Math.max(0, Math.round(m.hp))),
@@ -192,7 +192,7 @@ describe("a room's loot is keyed on (seed, roomId), not stream position (AE6 / R
       await g.execute({ type: 'move', roomId: targetId });
       return {
         gold: g.snapshot().gold,
-        items: (g.party as Party).members.flatMap((m) => m.inventory.map((it) => it.name)).sort(),
+        items: g.party.members.flatMap((m) => m.inventory.map((it) => it.name)).sort(),
       };
     };
     expect(await haul()).toEqual(await haul());
@@ -220,7 +220,7 @@ describe('a save/reload re-randomises the pending fight (AE3 / R9)', () => {
         ),
       );
       await g.execute({ type: 'resolveCombat' });
-      outcomes.add(outcomeSignal(g, g.party as unknown as { members: { hp: number }[] }));
+      outcomes.add(outcomeSignal(g, g.party));
     }
     expect(rosters.size).toBe(1); // the encounter (monsters, HP) is seeded — unchanged by reload
     expect(outcomes.size).toBeGreaterThan(1); // the dice from that point are fresh
