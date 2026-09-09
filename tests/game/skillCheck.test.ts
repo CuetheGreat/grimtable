@@ -1,10 +1,9 @@
-import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
-import { resetRNG } from '../../src/game/rng/seed';
-import { getDiceRng, resetDiceRng } from '../../src/engine/dice';
+import { enableSeededDice, disableSeededDice } from '../helpers/seededDice';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { createParty, type PartyMemberChoice } from '../../src/game/progression/createParty';
 import { SKILL_NAMES } from '../../src/engine/srd2024parse';
@@ -27,10 +26,11 @@ afterAll(() => {
   __setSrdFetch(null);
   __setMonsterFetch(null);
 });
-beforeEach(() => {
-  resetRNG();
-  resetDiceRng();
-});
+// Skill-check dice now come from the shared engine source: Math.random by default, seeded only
+// when a test opts in. Reset before every test and after (so a test that opts in can't leak
+// its seeded stream into the next one).
+beforeEach(disableSeededDice);
+afterEach(disableSeededDice);
 
 const CHOICES: PartyMemberChoice[] = [
   {
@@ -116,34 +116,39 @@ describe('SKILL_ABILITY', () => {
 });
 
 describe('resolveSoloCheck', () => {
-  test('deterministic for a fixed (party, spec, seed, level) and restores the dice source', async () => {
-    const before = getDiceRng();
-    const a = resolveSoloCheck(await makeParty(), { skill: 'Arcana', tier: 'medium' }, 'r1', 5);
-    const b = resolveSoloCheck(await makeParty(), { skill: 'Arcana', tier: 'medium' }, 'r1', 5);
+  test('reproducible under the seeded-dice opt-in', async () => {
+    enableSeededDice('r1');
+    const a = resolveSoloCheck(await makeParty(), { skill: 'Arcana', tier: 'medium' }, 5);
+    enableSeededDice('r1');
+    const b = resolveSoloCheck(await makeParty(), { skill: 'Arcana', tier: 'medium' }, 5);
     expect(a).toEqual(b);
-    expect(getDiceRng()).toBe(before); // no lingering swap
   });
 
-  test('different seeds diverge', async () => {
+  test('the seeded stream depends on the seed', async () => {
+    const roll8 = (seed: string) => {
+      enableSeededDice(seed);
+      return Array.from(
+        { length: 8 },
+        () => resolveSoloCheck(party, { ability: 'str', tier: 'medium' }, 5).roll.total,
+      );
+    };
     const party = await makeParty();
-    const a = resolveSoloCheck(party, { ability: 'str', tier: 'medium' }, 'seedA', 5);
-    const b = resolveSoloCheck(party, { ability: 'str', tier: 'medium' }, 'seedB', 5);
-    expect(a.roll.total).not.toBe(b.roll.total);
+    expect(roll8('seedA')).not.toEqual(roll8('seedB'));
   });
 
   test('dcDelta shifts the DC and never drops it below 5', async () => {
     const party = await makeParty();
-    const base = resolveSoloCheck(party, { ability: 'wis', tier: 'medium' }, 'dd', 8);
-    const eased = resolveSoloCheck(party, { ability: 'wis', tier: 'medium', dcDelta: -2 }, 'dd', 8);
+    const base = resolveSoloCheck(party, { ability: 'wis', tier: 'medium' }, 8);
+    const eased = resolveSoloCheck(party, { ability: 'wis', tier: 'medium', dcDelta: -2 }, 8);
     expect(eased.dc).toBe(base.dc - 2);
-    const floored = resolveSoloCheck(party, { ability: 'wis', tier: 'trivial', dcDelta: -50 }, 'dd', 1);
+    const floored = resolveSoloCheck(party, { ability: 'wis', tier: 'trivial', dcDelta: -50 }, 1);
     expect(floored.dc).toBe(5);
   });
 
   test('picks the strongest living PC for the ability and honours proficiency', async () => {
     const party = await makeParty();
     // Arcana -> int; the Wizard should be chosen and flagged proficient.
-    const res = resolveSoloCheck(party, { skill: 'Arcana', tier: 'easy' }, 'pick', 5);
+    const res = resolveSoloCheck(party, { skill: 'Arcana', tier: 'easy' }, 5);
     expect(res.who).toBe('Wren');
     expect(res.proficient).toBe(true);
     expect(res.ability).toBe('int');
@@ -152,7 +157,7 @@ describe('resolveSoloCheck', () => {
   test('never picks a downed PC', async () => {
     const party = await makeParty();
     party.members.forEach((m) => (m.hp = 0)); // whole party down
-    const res = resolveSoloCheck(party, { ability: 'str', tier: 'easy' }, 'down', 5);
+    const res = resolveSoloCheck(party, { ability: 'str', tier: 'easy' }, 5);
     expect(res.who).toBe('—');
     expect(res.success).toBe(false);
   });
@@ -162,28 +167,30 @@ describe('resolveAssignedCheck', () => {
   test('rolls for the named PC even when another is the better fit', async () => {
     const party = await makeParty();
     // Arcana -> int: the Wizard is the natural pick; force the Fighter instead.
-    const res = resolveAssignedCheck(party, { skill: 'Arcana', tier: 'easy' }, 'Bram', 'asg', 5);
+    const res = resolveAssignedCheck(party, { skill: 'Arcana', tier: 'easy' }, 'Bram', 5);
     expect(res.who).toBe('Bram');
     expect(res.ability).toBe('int');
   });
 
-  test('is deterministic per seed', async () => {
-    const a = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 's', 5);
-    const b = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 's', 5);
+  test('reproducible under the seeded-dice opt-in', async () => {
+    enableSeededDice('s');
+    const a = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 5);
+    enableSeededDice('s');
+    const b = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'medium' }, 'Bram', 5);
     expect(a.roll.total).toBe(b.roll.total);
   });
 
   test('a downed named PC yields a synthetic auto-fail (no roll)', async () => {
     const party = await makeParty();
     party.member('Bram')!.hp = 0;
-    const res = resolveAssignedCheck(party, { ability: 'str', tier: 'easy' }, 'Bram', 'x', 5);
+    const res = resolveAssignedCheck(party, { ability: 'str', tier: 'easy' }, 'Bram', 5);
     expect(res.who).toBe('Bram');
     expect(res.success).toBe(false);
     expect(res.roll.total).toBe(0);
   });
 
   test('an unknown name yields a placeholder auto-fail', async () => {
-    const res = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'easy' }, 'Nobody', 'x', 5);
+    const res = resolveAssignedCheck(await makeParty(), { ability: 'str', tier: 'easy' }, 'Nobody', 5);
     expect(res.who).toBe('—');
     expect(res.success).toBe(false);
   });
@@ -192,7 +199,7 @@ describe('resolveAssignedCheck', () => {
 describe('resolvePartyCheck', () => {
   test('success iff at least half the living PCs pass', async () => {
     const party = await makeParty();
-    const res = resolvePartyCheck(party, { ability: 'dex', tier: 'easy' }, 'party', 3);
+    const res = resolvePartyCheck(party, { ability: 'dex', tier: 'easy' }, 3);
     expect(res.perMember).toHaveLength(4);
     expect(res.passes + res.fails).toBe(4);
     expect(res.success).toBe(res.passes >= Math.ceil(4 / 2));
@@ -202,7 +209,7 @@ describe('resolvePartyCheck', () => {
     const party = await makeParty();
     party.members[0].hp = 0;
     party.members[1].hp = 0;
-    const res = resolvePartyCheck(party, { ability: 'wis', tier: 'easy' }, 'party2', 3);
+    const res = resolvePartyCheck(party, { ability: 'wis', tier: 'easy' }, 3);
     expect(res.perMember).toHaveLength(2);
     expect(res.success).toBe(res.passes >= 1);
   });
@@ -210,40 +217,33 @@ describe('resolvePartyCheck', () => {
 
 describe('resolveSkillChallenge', () => {
   test('stops at successesNeeded (full) — trivial DC, capable party', async () => {
-    const party = await makeParty();
-    const res = resolveSkillChallenge(
-      party,
-      {
-        obstacles: Array.from({ length: 6 }, () => ({ ability: 'con' as const, tier: 'trivial' as Tier })),
-        successesNeeded: 3,
-        failuresAllowed: 3,
-        partyLevel: 3,
-      },
-      'chal-full',
-    );
-    // trivial (DC 8) with +CON should essentially always clear 3 before 3 fails.
+    // Trivial (DC 8) with +CON clears 3 before 3 fails with overwhelming margin, but pin the
+    // dice so the assertion is a guard, not a coin flip.
+    enableSeededDice('chal-full');
+    const res = resolveSkillChallenge(await makeParty(), {
+      obstacles: Array.from({ length: 6 }, () => ({ ability: 'con' as const, tier: 'trivial' as Tier })),
+      successesNeeded: 3,
+      failuresAllowed: 3,
+      partyLevel: 3,
+    });
     expect(res.outcome).toBe('full');
     expect(res.successes).toBe(3);
     expect(res.steps.length).toBeLessThanOrEqual(6);
   });
 
   test('stops at failures > failuresAllowed (zero/partial) — impossible DC', async () => {
-    const party = await makeParty();
-    const res = resolveSkillChallenge(
-      party,
-      {
-        obstacles: Array.from({ length: 8 }, () => ({ ability: 'str' as const, tier: 'brutal' as Tier })),
-        successesNeeded: 4,
-        failuresAllowed: 3,
-        partyLevel: 1,
-      },
-      'chal-zero',
-    );
+    enableSeededDice('chal-zero');
+    const res = resolveSkillChallenge(await makeParty(), {
+      obstacles: Array.from({ length: 8 }, () => ({ ability: 'str' as const, tier: 'brutal' as Tier })),
+      successesNeeded: 4,
+      failuresAllowed: 3,
+      partyLevel: 1,
+    });
     expect(['zero', 'partial']).toContain(res.outcome);
     expect(res.failures).toBe(4);
   });
 
-  test('deterministic for a fixed seed', async () => {
+  test('reproducible under the seeded-dice opt-in', async () => {
     const opts = {
       obstacles: [
         { skill: 'Arcana', tier: 'medium' as Tier },
@@ -254,8 +254,10 @@ describe('resolveSkillChallenge', () => {
       failuresAllowed: 3,
       partyLevel: 5,
     };
-    const a = resolveSkillChallenge(await makeParty(), opts, 'chal-det');
-    const b = resolveSkillChallenge(await makeParty(), opts, 'chal-det');
+    enableSeededDice('chal-det');
+    const a = resolveSkillChallenge(await makeParty(), opts);
+    enableSeededDice('chal-det');
+    const b = resolveSkillChallenge(await makeParty(), opts);
     expect(a).toEqual(b);
   });
 });

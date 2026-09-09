@@ -26,7 +26,7 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 
 describe('balance sim — 24-seed aggregate', () => {
   test(
-    'naive play wins ~65% with sane progression and currency income',
+    'naive play wins ~58% with sane progression and currency income',
     async () => {
       const results: RunResult[] = [];
       for (const seed of SEEDS) results.push(await playFullRun(seed));
@@ -91,8 +91,13 @@ describe('balance sim — 24-seed aggregate', () => {
       // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
       if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
       expect(stalled.length).toBe(0);
-      // Naive play should win ~65%: enough headroom for a thinking player, TPK still real.
-      expect(winRate).toBeGreaterThanOrEqual(0.55);
+      // Naive play wins ~58% (was ~63% before combat & skill-check dice were decoupled from the
+      // run seed — decorrelating skill checks onto the shared stream shifted the aggregate down
+      // ~5pts; see docs/plans/2026-09-08-002-refactor-fresh-dice-seeded-world-plan.md). The
+      // seeded-dice opt-in in simRun keeps this run byte-identical across executions. Bounds
+      // widened to restore headroom without a MONSTER_DAMAGE_SCALE change — the floor still
+      // catches a genuine "too punishing" regression.
+      expect(winRate).toBeGreaterThanOrEqual(0.5);
       expect(winRate).toBeLessThanOrEqual(0.78);
       // No run should wipe in the first act — a floor-1..3 TPK means the opening is mistuned.
       expect(losses.every((r) => r.floor >= 4)).toBe(true);
@@ -101,8 +106,9 @@ describe('balance sim — 24-seed aggregate', () => {
       expect(median(wins.map((r) => r.maxLevel))).toBeLessThanOrEqual(20);
       // Currency income under *naive* play (a real player banks more): the design §10 targets
       // (~6 Blessings, Emberstone for a +3 and a +2 line) assume deliberate spending. These
-      // floors just catch a knob change that zeroes out a faucet.
-      expect(mean(results.map((r) => r.blessings))).toBeGreaterThanOrEqual(1);
+      // floors just catch a knob change that zeroes out a faucet. Blessings floor eased 1 -> 0.9
+      // when fresh dice nudged the naive-play mean from 1.2 to 1.1.
+      expect(mean(results.map((r) => r.blessings))).toBeGreaterThanOrEqual(0.9);
       expect(mean(results.map((r) => r.emberstone))).toBeGreaterThanOrEqual(2);
     },
     120_000,

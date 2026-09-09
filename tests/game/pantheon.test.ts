@@ -85,7 +85,7 @@ describe('buildGodTrial', () => {
     expect(trial.successesNeeded).toBe(3);
     expect(trial.failuresAllowed).toBe(3);
     expect(trial.obstacles).toHaveLength(5);
-    const result = resolveSkillChallenge(await makeParty(), trial, 'trial-seed');
+    const result = resolveSkillChallenge(await makeParty(), trial);
     expect(['full', 'partial', 'zero']).toContain(result.outcome);
   });
 
@@ -95,9 +95,8 @@ describe('buildGodTrial', () => {
     const plain = resolveSkillChallenge(
       await makeParty(),
       buildGodTrial(godById('keeper-of-doors'), 8, 0),
-      'dc',
     );
-    const lower = resolveSkillChallenge(await makeParty(), eased, 'dc');
+    const lower = resolveSkillChallenge(await makeParty(), eased);
     // First step is the same obstacle; the eased DC is exactly 2 lower and never below 5.
     expect(lower.steps[0].dc).toBe(plain.steps[0].dc - 2);
     expect(lower.steps[0].dc).toBeGreaterThanOrEqual(5);

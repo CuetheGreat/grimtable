@@ -97,8 +97,14 @@ export function resetRNG(): void {
 
 /**
  * Routes the engine's dice (src/engine/dice.ts) through the global seeded RNG, so every attack,
- * save, damage, and ability-score roll shares one reproducible stream. Falls back to Math.random
- * whenever the global RNG is not initialized. Call once after initializeRNG() at run start.
+ * save, damage, and initiative roll shares one reproducible stream. Falls back to Math.random
+ * whenever the global RNG is not initialized.
+ *
+ * This is a **test / sim opt-in**, not a run-start call — normal play leaves engine dice on the
+ * Math.random default so rolls are non-deterministic. Tests reach it via
+ * `tests/helpers/seededDice.ts` `enableSeededDice()`; the 24-seed balance sim relies on it for
+ * reproducibility. (Ability scores do not go through here — they roll off their own sub-seed in
+ * `game/progression/rollScores.ts`.)
  */
 export function wireDiceToSeededRng(): void {
   setDiceRng(() => (isRNGInitialized() ? getRNG().nextFloat() : Math.random()));

@@ -869,7 +869,6 @@ export function resolveEventOption(
         thematic: opt.check.thematic,
         tags: opt.check.tags,
       },
-      `${seed}:opt${index}`,
       partyLevel,
     );
     notes.push(

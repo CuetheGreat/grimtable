@@ -146,8 +146,9 @@ describe('GameStateManager — god rooms', () => {
   });
 
   test('R5 — angering a god applies a removable curse', async () => {
-    // Seed pinned offline: an all-1s party botches this trial with >=2 natural-1s.
-    const { gsm, party, targetId } = await roomFixture('god-anger-45', 'god', undefined, true);
+    // Seed pinned offline: an all-1s party botches this trial with >=2 natural-1s off the shared
+    // dice stream.
+    const { gsm, party, targetId } = await roomFixture('god-anger-48', 'god', undefined, true);
     await gsm.execute({ type: 'move', roomId: targetId });
     await resolveGod(gsm);
     const snap = gsm.snapshot();
