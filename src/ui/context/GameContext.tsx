@@ -22,7 +22,7 @@ import type { DungeonMap } from '../../game/dungeon/types';
 import { generateDungeon } from '../../game/dungeon/generator';
 import { DEFAULT_DUNGEON, SLICE_DUNGEON } from '../../game/dungeon/config';
 import { TUNING } from '../../game/config/tuning';
-import { initializeRNG, wireDiceToSeededRng } from '../../game/rng/seed';
+import { initializeRNG } from '../../game/rng/seed';
 import {
   saveRun,
   loadRun,
@@ -89,8 +89,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const startRun = useCallback(
     (p: Party, seed: string, length: 'full' | 'slice' = 'full') => {
+      // Seed the global RNG for the reproducible world systems (dungeon graph, encounters, loot,
+      // ability scores, battlefield). Dice are deliberately NOT wired to it — combat and
+      // skill-check rolls stay on the engine's Math.random default so a reload re-randomises and
+      // a shared seed reproduces the world, not the playthrough. Tests opt in via enableSeededDice.
       initializeRNG(seed);
-      wireDiceToSeededRng();
       const current = loadMeta();
       const { extraShortRests } = applyBoons(p, current);
       const dungeon = generateDungeon(seed, length === 'slice' ? SLICE_DUNGEON : DEFAULT_DUNGEON);
@@ -113,8 +116,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       if (error) setNotes([`⚠ ${error}`]);
       return false;
     }
+    // Re-seed the global RNG for the reproducible world systems (see startRun). Dice are not
+    // wired — a reload re-randomises upcoming combat / skill-check rolls, which is intended.
     initializeRNG(gsm.seed);
-    wireDiceToSeededRng();
     // Retrofit species traits / origin feats onto saves made before those systems existed.
     await enrichPartyTraits(gsm.party, srdFinders);
     mount(gsm);
