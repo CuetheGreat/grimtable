@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideation: A real reactions system</title>
+<style>
+  :root {
+    --bg:#f7f5f1; --surface:#fff; --surface-2:#f0ede6; --ink:#23201b; --muted:#6b6459;
+    --line:#d9d3c7; --accent:#7b3f2f; --accent-soft:#f2e4de; --ok:#3f6a3f; --ok-soft:#e6efe1;
+    --warn:#8a6d1f; --warn-soft:#f3ecd6; --cut:#7a4b4b; --cut-soft:#efe2e0;
+    --sans:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#1a1713; --surface:#221e19; --surface-2:#2a251f; --ink:#ece5d8; --muted:#a59d8d;
+      --line:#3a342b; --accent:#d08b6c; --accent-soft:#3a2a22; --ok:#8fb37f; --ok-soft:#29321f;
+      --warn:#cfae5f; --warn-soft:#342c17; --cut:#c78f8f; --cut-soft:#352624;
+    }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
+    font-size:17px; line-height:1.6; }
+  .wrap { max-width:62rem; margin:0 auto; padding:3rem 1.5rem 6rem; }
+  h1 { font-size:1.9rem; line-height:1.2; margin:0 0 .4rem; }
+  h2 { font-family:var(--ui); font-size:.82rem; letter-spacing:.09em; text-transform:uppercase;
+    color:var(--muted); margin:2.6rem 0 .8rem; }
+  h3 { font-size:1.15rem; margin:1.6rem 0 .3rem; }
+  p, li { color:var(--ink); }
+  .sub { color:var(--muted); font-family:var(--ui); font-size:.9rem; margin:0 0 2rem; }
+  code { font-family:var(--mono); font-size:.86em; background:var(--surface-2);
+    padding:.08em .35em; border-radius:3px; }
+  table { border-collapse:collapse; width:100%; margin:.6rem 0 1.4rem; font-size:.94rem; }
+  th, td { text-align:left; vertical-align:top; padding:.55rem .7rem; border-bottom:1px solid var(--line); }
+  th { font-family:var(--ui); font-size:.72rem; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--muted); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:8px;
+    padding:1.1rem 1.3rem; margin:.9rem 0; }
+  .card.top { border-color:var(--accent); }
+  .rank { font-family:var(--ui); font-size:.75rem; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--accent); font-weight:700; }
+  .pill { display:inline-block; font-family:var(--ui); font-size:.7rem; letter-spacing:.04em;
+    text-transform:uppercase; padding:.12em .5em; border-radius:100px; margin-right:.3rem; }
+  .pill.ok { background:var(--ok-soft); color:var(--ok); }
+  .pill.warn { background:var(--warn-soft); color:var(--warn); }
+  .pill.cut { background:var(--cut-soft); color:var(--cut); }
+  .basis { font-size:.9rem; color:var(--muted); margin:.4rem 0 0; }
+  .cut-row td { color:var(--muted); }
+  ul { padding-left:1.2rem; }
+  .foot { margin-top:3rem; padding-top:1.2rem; border-top:1px solid var(--line);
+    font-family:var(--ui); font-size:.85rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>A real reactions system</h1>
+<p class="sub">ce-ideate · light run · 2026-09-09 · repo-grounded (grimtable) · seed idea: "a first-class reaction window in the combat turn loop — budget, triggers, resolver, player prompting, up to and including Counterspell"</p>
+
+<h2>Problem frame</h2>
+<p>
+  <code>CombatSession</code> turns are act-once. A creature spends its action and movement on its
+  turn; <code>endTurn()</code> → <code>advanceThroughNonPlayers()</code> rolls straight into the
+  next combatant. There is <b>no reaction step</b>. The single exception is the opportunity
+  attack, and it is a hardcoded synchronous interjection: <code>resolveOpportunity()</code>
+  (<code>CombatSession.ts</code> ~L1285) is invoked mid-move from <code>walkMove</code>'s
+  per-square <code>onEnterSquare</code> callback and directly calls
+  <code>resolveMonsterAttack</code> / <code>resolvePcAttack</code>. Nothing tracks a reaction
+  budget, so a monster can opportunity-attack <em>every</em> mover, <em>every</em> round — not
+  5e-legal, and the same un-budgeted shape is why nothing else can hang off a trigger.
+</p>
+<p>
+  Five coverage docs defer real features on exactly this gap:
+  <code>deferredMechanics.md §3</code> (Goliath Giant Ancestry reaction boons),
+  <code>spellCoverage.md</code> (Shield, Counterspell, Absorb Elements),
+  <code>classFeatureCoverage.md</code> (Fighting Style: Protection, Cutting Words),
+  <code>deferredBlessings.md</code> (lightning retaliation), and
+  <code>featureCoverage.md</code>. This run ranks the architectural shapes for closing it so the
+  brainstorm starts from the strongest one.
+</p>
+
+<h2>Grounding context</h2>
+<ul>
+  <li><b>Turn loop:</b> <code>CombatSession</code> (1607 lines). <code>beginTurn(actorId)</code>
+    (~L1040) builds fresh <code>TurnState</code> per turn; <code>advanceOne()</code> (~L1071) →
+    <code>beginTurn</code> + round bookkeeping; <code>advanceThroughNonPlayers()</code> (~L1115)
+    auto-runs monster turns + downed-PC death saves until a conscious PC must decide.
+    <code>choices()</code> / <code>act(choice)</code> (~L273 / ~L769) are the only points a PC
+    decision is threaded into an otherwise synchronous loop.</li>
+  <li><b>Opportunity attacks today:</b> <code>walkMove</code> (~L1190) walks the path square by
+    square; <code>onEnterSquare(sq, provokers)</code> resolves that square's hazard then calls
+    <code>resolveOpportunity(moverId, provokers)</code> (~L1285). The <code>disengage</code>
+    dodger set is the only gate. No per-creature reaction accounting.</li>
+  <li><b>Resolvers are free functions:</b> <code>resolvePcAttack</code> /
+    <code>resolveMonsterAttack</code> (<code>resolveAttack.ts</code>, 551 lines) and
+    <code>resolveSpell</code> (<code>resolveSpell.ts</code>, 386 lines) take a threaded
+    <code>log</code> + opts and resolve atomically: roll → AC compare →
+    <code>takeDamage</code> → <code>concentrationCheckOnDamage</code>. No session handle. Divine
+    Smite already demonstrates the "expend a resource only on a confirmed hit, inside the
+    resolver" pattern (<code>resolveAttack.ts</code> ~L301).</li>
+  <li><b>Spell casts:</b> <code>resolveSpell</code> (~L139) checks slot level, calls
+    <code>caster.expendSlot(slotLevel)</code> (~L208), then rolls saves / attack and applies
+    per target. A Counterspell window has to open <em>before</em> that <code>expendSlot</code>
+    or between it and application.</li>
+  <li><b>Auto-player:</b> <code>suggest()</code> (~L1366) is the PC decision policy for
+    <code>runToEnd()</code> (~L1544) and the interactive "suggest" button;
+    <code>runMonsterTurn()</code> (~L1136) is the monster policy. Both drive
+    <code>tests/playthrough.sim.test.ts</code> — 24 full runs, naive win rate ~58%, guard band
+    <code>[0.50, 0.78]</code> (memory: <code>balance-sim-harness</code>).</li>
+  <li><b>Dice:</b> combat &amp; skill rolls are <code>Math.random</code> in play; tests opt in
+    with <code>enableSeededDice()</code> (memory: <code>fresh-dice-seeded-world</code>). A new
+    <code>tests/game/reactions.test.ts</code> must call it.</li>
+  <li><b>Feature data:</b> <code>FeatureState</code> (<code>classFeatures.ts</code> ~L17) is the
+    per-character mechanical-flags struct; <code>fightingStyle</code> is a narrowed union that
+    deliberately omits <code>'protection'</code> as a compile-time reminder it is unwired.
+    Monster stat blocks already parse a <code>reactions?: SrdAction[]</code> field
+    (<code>monsterSource.ts</code> ~L70) that nothing reads.</li>
+  <li><b>Events:</b> <code>CombatEvent</code> (<code>events.ts</code>) is a structured union the
+    UI and tests read; adding a <code>reaction</code> variant is the natural surface.</li>
+  <li><b>Topic axes:</b> reaction budget &amp; storage · trigger-window placement · player
+    prompting vs auto-resolution · Counterspell / spell-cast window · auto-player &amp; monster
+    reaction policy (balance-sim integrity).</li>
+</ul>
+
+<h2>Ranked survivors</h2>
+
+<div class="card top">
+  <div class="rank">#1 — recommended</div>
+  <h3>Hook bundle threaded into the resolvers + a pending-reaction choice queue on the session</h3>
+  <p>
+    A <code>ReactionHooks</code> callback bundle is passed into <code>resolvePcAttack</code> /
+    <code>resolveMonsterAttack</code> / <code>resolveSpell</code> on the same channel
+    <code>log</code> already rides — <code>onAttackDeclared</code>, <code>onAttackHit</code>
+    (pre-damage, honours <code>{acBonus}</code> re-compare and <code>{negateHit}</code>),
+    <code>onDamagePending</code> (returns an adjusted amount), <code>onDamageTaken</code>,
+    <code>onSpellDeclared</code> (returns <code>{counter:true}</code>). The session owns a
+    <code>ReactionResolver</code> that, on each trigger, enumerates eligible reactors, spends
+    the budget, applies the outcome, and pushes a <code>{kind:'reaction'}</code> event. When a
+    <em>PC</em> has a live choice (Shield slot level, cast-or-not), the resolver parks a
+    <code>pendingReaction</code> on the session and the existing <code>choices()</code> /
+    <code>act()</code> gate surfaces it — the same mechanism that already pauses the loop for a
+    PC turn. <code>runToEnd</code> / <code>suggest</code> answer it via policy; the UI answers
+    with a prompt.
+  </p>
+  <p>
+    <span class="pill ok">confidence high</span>
+    <span class="pill warn">complexity M–L</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> matches how the codebase already threads cross-cutting concerns
+    (<code>log</code>, <code>dodgeMod</code>, Smite's in-resolver slot spend) — no resolver
+    rewrite, each hook is a no-op when the bundle is absent so non-combat callers and tests are
+    unaffected. <b>direct:</b> the <code>pendingReaction</code> + <code>choices()</code> reuse
+    means the async-ish decision point costs no new loop plumbing — <code>runToEnd</code> stays
+    synchronous. <b>external:</b> "emit a typed trigger, let listeners mutate the in-flight
+    resolution" is the standard trigger/effect shape (Slay the Spire's <code>onAttacked</code>
+    hooks, tabletop VTT reaction stacks). <b>needs:</b> care that <code>onAttackHit</code>'s
+    AC re-compare can't loop (one Shield per defender per attack); a decision on retaliation
+    auras (blessing lightning) that shouldn't consume a creature's one reaction.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#2</div>
+  <h3>Fully auto-policy — generalise the opportunity-attack interjection, never prompt</h3>
+  <p>
+    Keep the exact shape of <code>resolveOpportunity</code> but route it (and every new
+    reaction) through a budget-checked <code>ReactionResolver</code> whose <code>decide()</code>
+    is always a heuristic — PCs and monsters alike. Shield fires when the incoming hit would
+    down the PC and a slot is cheap; Counterspell fires on a damaging/control enemy spell if a
+    caster has a slot; etc. No UI prompt, no <code>pendingReaction</code>.
+  </p>
+  <p>
+    <span class="pill ok">confidence high</span>
+    <span class="pill warn">complexity S–M</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> smallest change, keeps <code>runToEnd</code> and the sim working with zero
+    loop or UI work; the OA precedent is already fully automatic. <b>cut against:</b> Shield,
+    Counterspell and Uncanny Dodge are <em>decisions with a resource cost the player wants to
+    own</em> — auto-firing them (or auto-withholding) reads as the game playing itself. Fine as
+    an interim and as the monster path; weak as the final PC experience. Recommended as the
+    <em>fallback half</em> of #1, not the whole system.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#3</div>
+  <h3>Phase-split resolvers — the session drives an attack in explicit stages</h3>
+  <p>
+    Break <code>resolvePcAttack</code> / <code>resolveMonsterAttack</code> into
+    <code>rollAttack()</code> → (session checks reactions) → <code>applyHit()</code> → (session
+    checks reactions) → <code>applyDamage()</code>. The session, not a callback, owns the
+    interleave, so reaction logic never lives inside the resolver.
+  </p>
+  <p>
+    <span class="pill warn">confidence med</span>
+    <span class="pill cut">complexity L</span>
+  </p>
+  <p class="basis">
+    <b>direct:</b> cleanest separation in theory — reactions are wholly a session concern.
+    <b>cut against:</b> <code>resolveAttack.ts</code> is 551 lines of tightly-wound
+    roll/crit/rider/smite/concentration logic with many callers
+    (<code>resolveOpportunity</code>, <code>runMonsterTurn</code>, Flurry, breath weapon,
+    tests). Splitting it is a large, risky refactor whose payoff over #1's callbacks is mostly
+    aesthetic. Defer unless #1's hooks prove too tangled in practice.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rank">#4</div>
+  <h3>Interactive-only — every PC reaction pauses combat with a real async decision point</h3>
+  <p>
+    Thread a genuine suspend/resume through <code>act()</code> / <code>runToEnd</code> so any
+    trigger that offers a PC a reaction stops the world and waits for an answer, with no policy
+    fallback.
+  </p>
+  <p>
+    <span class="pill warn">confidence low–med</span>
+    <span class="pill cut">complexity L</span>
+  </p>
+  <p class="basis">
+    <b>cut against:</b> <code>runToEnd</code> and the balance sim <em>require</em> a
+    non-interactive path; a policy fallback is non-negotiable, which makes this a strictly
+    heavier #1. The only thing it adds is "never auto-decide for the player," which #1 can opt
+    into per-reaction anyway (e.g. always prompt Counterspell, auto-fire Protection).
+  </p>
+</div>
+
+<h2>Per-axis recommendation</h2>
+<table>
+  <tr><th>Axis</th><th>Recommendation</th><th>Why</th></tr>
+  <tr>
+    <td><b>Budget &amp; storage</b></td>
+    <td>A <code>Set&lt;string&gt;</code> <code>reactionSpent</code> on <code>CombatSession</code>;
+      clear the actor's entry in <code>beginTurn()</code>. Applies to monsters too.</td>
+    <td>Reactions fire off-turn, so <code>TurnState</code> (rebuilt per turn, keyed to the
+      acting creature) is the wrong home. The session already owns <code>dodgers</code>,
+      <code>stabilized</code>, <code>deathSaveRound</code> as combat-scoped sets — this is the
+      same shape. "Regain your reaction at the start of your turn" maps exactly to a
+      <code>beginTurn</code> clear.</td>
+  </tr>
+  <tr>
+    <td><b>Trigger placement</b></td>
+    <td>Callback bundle into the free-function resolvers (#1), no-op when absent.</td>
+    <td>Least invasive, matches existing threading, keeps every non-session caller and test
+      working untouched.</td>
+  </tr>
+  <tr>
+    <td><b>Player prompting</b></td>
+    <td>Hybrid: <code>pendingReaction</code> surfaced through <code>choices()</code>/<code>act()</code>
+      for the UI; <code>suggest()</code> policy for <code>runToEnd</code>. Per-reaction flag for
+      "always auto" (Protection, retaliation) vs "always ask" (Counterspell, Shield).</td>
+    <td>Keeps the sim's non-interactive path intact while giving the player ownership of the
+      resource-spending reactions. Reuses the one decision-gate the loop already has.</td>
+  </tr>
+  <tr>
+    <td><b>Counterspell window</b></td>
+    <td><code>onSpellDeclared</code> at the top of <code>resolveSpell</code>, <em>after</em>
+      <code>expendSlot</code> (caster still pays, per 5e) and before target resolution; a
+      <code>{counter:true}</code> return logs the counter and returns
+      <code>{cast:false, reason:'countered'}</code>. v1: no counter-the-counterspell chain.</td>
+    <td>Single, well-defined choke point; reuses the existing early-return contract
+      (<code>{cast:false, reason}</code>) the resolver already has for slot failures.</td>
+  </tr>
+  <tr>
+    <td><b>Auto-player / monster policy</b></td>
+    <td>Conservative heuristics; re-baseline the sim in the same commit. Monsters: OA on
+      leave-reach only, now budget-gated. PCs: Shield/Uncanny Dodge on a would-down hit,
+      Counterspell on damaging/control enemy spells, Hellish Rebuke when bloodied, else decline.</td>
+    <td>PC reactions push win rate up, budget-gated monster OAs push it slightly down; the net
+      must land inside <code>[0.50, 0.78]</code>. A conservative policy keeps the shift small
+      and legible in the re-baseline diff (cf. commit <code>13725ac</code>).</td>
+  </tr>
+</table>
+
+<h2>Rejected / deferred</h2>
+<table>
+  <tr><th>Idea</th><th>Disposition</th></tr>
+  <tr class="cut-row"><td>Monster stat-block <code>reactions</code> (Parry, etc.) driven off parsed <code>SrdAction</code> data</td><td><b>Deferred</b> — data exists but wiring generic reaction actions is its own scope; v1 monsters only get the budget-gated OA.</td></tr>
+  <tr class="cut-row"><td>Readied actions ("I ready an attack for when X moves")</td><td><b>Deferred</b> — a separate action-economy feature; not blocked on the same window.</td></tr>
+  <tr class="cut-row"><td>Cutting Words on saves / ability checks</td><td><b>Partial</b> — v1 wires the attack-roll use only (fits <code>onAttackHit</code>); the save/check use needs a hook in <code>targetSave</code> and skill-check resolution.</td></tr>
+  <tr class="cut-row"><td>Counterspell vs Counterspell chains; Shield vs magic missile interaction nuances</td><td><b>Deferred</b> — v1 resolves one reaction per trigger, no stack.</td></tr>
+  <tr class="cut-row"><td>A dedicated <code>Dialog</code>/overlay primitive for the reaction prompt</td><td><b>Out of scope here</b> — UI concern; the engine just exposes <code>reactionChoices()</code>. Reuse whatever the run screen's action tray already does.</td></tr>
+</table>
+
+<h2>Open questions for the brainstorm</h2>
+<ul>
+  <li>Retaliation auras (blessing lightning, and arguably Hellish Rebuke's "when you take
+    damage" framing) — do they consume the creature's one reaction, or are aura effects exempt?
+    Leaning: creature reactions (Rebuke, Storm's Thunder) cost the budget; item/blessing auras
+    do not.</li>
+  <li>Which reactions are "always auto" vs "always prompt" by default, and is that
+    player-configurable later?</li>
+  <li>Does the interactive UI get the prompt in this PR, or does v1 ship engine + policy and the
+    UI prompt follows? (Plan currently assumes the prompt ships.)</li>
+  <li>Absorb Elements without a downstream "next melee attack +Xd6" tracker — model as pure
+    damage reduction for v1?</li>
+  <li>Expected magnitude of the sim re-baseline — a few points, or is a policy that's too eager
+    with Shield going to blow the band?</li>
+</ul>
+
+<h2>Recommended path into the brainstorm</h2>
+<p>
+  Take <b>#1 (hook bundle + pending-reaction queue)</b> with the per-axis picks above. It is the
+  only shape that satisfies both hard constraints — the non-interactive sim path and player
+  ownership of resource reactions — without a resolver rewrite. The brainstorm should lock the
+  reaction list, the auto/prompt split, the retaliation-aura budget question, and the
+  re-baseline expectation.
+</p>
+
+<div class="foot">
+  ce-ideate · repo-grounded · grimtable · 2026-09-09 · next: <code>ce-brainstorm</code> →
+  <code>docs/brainstorms/2026-09-09-reactions-system-requirements.md</code>
+</div>
+
+</div>
+</body>
+</html>
