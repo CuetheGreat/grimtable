@@ -17,10 +17,10 @@ import type { Character } from '../../engine/character';
 export interface FeatureState {
   /** Attacks beyond the first when taking the Attack action. */
   extraAttacks: number;
-  /** Chosen Fighting Style id, or undefined. Narrowed to the four mechanically-implemented
-   *  styles -- Two-Weapon Fighting and Protection are deferred (see classFeatureCoverage.md);
-   *  an unimplemented pick is now a compile error rather than a silent no-op. */
-  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon';
+  /** Chosen Fighting Style id, or undefined. Narrowed to the mechanically-implemented styles
+   *  -- Two-Weapon Fighting is still deferred (see classFeatureCoverage.md); an unimplemented
+   *  pick is a compile error rather than a silent no-op. */
+  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon' | 'protection';
   /** Lowest natural d20 that is a critical hit (20 normally, 19 for a Champion, 18 at L15). */
   critRange: number;
   /** Rogue Sneak Attack: this many d6, once per turn, on advantage or an ally adjacent. */
@@ -35,6 +35,14 @@ export interface FeatureState {
   divineSmite: boolean;
   /** Bard Bardic Inspiration die (e.g. "d6"). */
   bardicDie?: string;
+  /** Fighting Style: Protection — reaction to impose disadvantage on an attack against a
+   *  nearby ally while wielding a shield. */
+  protection: boolean;
+  /** Rogue Uncanny Dodge (level 5) — reaction to halve one instance of attack damage. */
+  uncannyDodge: boolean;
+  /** College of Lore bard Cutting Words — the Bardic Inspiration die spent as a reaction to
+   *  subtract from an attacker's roll. Undefined for non-Lore bards. */
+  cuttingWords?: string;
 }
 
 const DEFAULTS: FeatureState = {
@@ -44,6 +52,8 @@ const DEFAULTS: FeatureState = {
   rageDamage: 0,
   stunningStrike: false,
   divineSmite: false,
+  protection: false,
+  uncannyDodge: false,
 };
 
 /** Extra Attack progression by class. */
@@ -117,6 +127,7 @@ export function applyClassFeatures(character: Character): void {
 
   if (cls === 'Rogue') {
     fs.sneakAttackDice = Math.ceil(level / 2);
+    fs.uncannyDodge = level >= 5;
   }
   if (cls === 'Barbarian') {
     fs.rageDamage = rageDamageFor(level);
@@ -143,6 +154,10 @@ export function applyClassFeatures(character: Character): void {
   if (sub === 'Champion') {
     fs.critRange = championCritRange(level);
   }
+  // College of Lore — Cutting Words (level 3): the Bardic Inspiration die spent as a reaction.
+  if (sub === 'College of Lore') {
+    fs.cuttingWords = fs.bardicDie;
+  }
 
   // A default Fighting Style for the martial classes if none was chosen. SRD 2024: Fighter
   // gets it at level 1, Paladin and Ranger at level 2.
@@ -150,6 +165,7 @@ export function applyClassFeatures(character: Character): void {
   if (!fs.fightingStyle && ['Fighter', 'Paladin', 'Ranger'].includes(cls) && level >= fsMinLevel) {
     fs.fightingStyle = cls === 'Ranger' ? 'archery' : 'defense';
   }
+  fs.protection = fs.fightingStyle === 'protection';
 
   character.featureState = fs as unknown as Record<string, unknown>;
 

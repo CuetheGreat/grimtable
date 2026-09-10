@@ -135,4 +135,22 @@ describe('applySpeciesTraits', () => {
     expect(might?.max).toBe(g.proficiencyBonus);
     expect(might?.recharge).toBe('longRest');
   });
+
+  test('the two on-damage reaction boons are now offerable; Cloud’s Jaunt is not', async () => {
+    const { GIANT_BOONS } = await import('../../src/game/progression/speciesTraits');
+    expect(Object.keys(GIANT_BOONS)).toEqual(
+      expect.arrayContaining([
+        "Fire's Burn",
+        "Frost's Chill",
+        "Hill's Tumble",
+        "Stone's Endurance",
+        "Storm's Thunder",
+      ]),
+    );
+    expect(Object.keys(GIANT_BOONS)).not.toContain("Cloud's Jaunt");
+
+    const g = await buildOne({ species: 'Goliath', speciesLineage: "Stone's Endurance" });
+    expect(g.traits.some((t) => t.name === "Giant Ancestry: Stone's Endurance")).toBe(true);
+    expect(g.getResource("Giant's Might")?.recharge).toBe('longRest');
+  });
 });

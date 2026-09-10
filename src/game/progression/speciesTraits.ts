@@ -55,16 +55,23 @@ export const GNOMISH_LINEAGES: Record<string, { cantrips: string[] }> = {
 };
 
 /**
- * Goliath Giant Ancestry — the three on-a-hit rider boons (the reaction / teleport boons need a
- * reaction window, so the picker only offers these). `kind` is what `resolvePcAttack` reads.
+ * Goliath Giant Ancestry boons. The three on-a-hit rider boons (`fire`/`frost`/`hill`) are read
+ * by `resolvePcAttack`; the two on-damage reaction boons (`stone-endurance` / `storm-thunder`)
+ * are read by the reaction resolver now that a reaction window exists. Cloud's Jaunt (a teleport
+ * effect) is still deferred — it needs a mover-mutation ReactionOutcome shape.
  */
-export const GIANT_BOONS: Record<string, 'fire' | 'frost' | 'hill'> = {
+export const GIANT_BOONS: Record<
+  string,
+  'fire' | 'frost' | 'hill' | 'stone-endurance' | 'storm-thunder'
+> = {
   "Fire's Burn": 'fire',
   "Frost's Chill": 'frost',
   "Hill's Tumble": 'hill',
+  "Stone's Endurance": 'stone-endurance',
+  "Storm's Thunder": 'storm-thunder',
 };
 
-/** A species has a Giant Ancestry pick -> the rider-boon names, else null. */
+/** A species has a Giant Ancestry pick -> the boon names, else null. */
 export function giantAncestryOptions(species: Pick<Open5eSpecies, 'traits'>): string[] | null {
   return species.traits.some((t) => t.name === 'Giant Ancestry') ? Object.keys(GIANT_BOONS) : null;
 }

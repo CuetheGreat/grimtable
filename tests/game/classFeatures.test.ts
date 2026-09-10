@@ -106,6 +106,32 @@ describe('applyClassFeatures', () => {
     expect(f.effectiveAC()).toBe(15);
   });
 
+  test('Rogue Uncanny Dodge flag turns on at level 5', () => {
+    expect(featureState(bare('Rogue', 4)).uncannyDodge).toBe(false);
+    expect(featureState(bare('Rogue', 5)).uncannyDodge).toBe(true);
+    expect(featureState(bare('Fighter', 5)).uncannyDodge).toBe(false);
+  });
+
+  test('College of Lore bard carries Cutting Words = its Bardic Inspiration die', () => {
+    // Subclass auto-assigns at level 3.
+    expect(featureState(bare('Bard', 2)).cuttingWords).toBeUndefined();
+    expect(featureState(bare('Bard', 3)).cuttingWords).toBe('d6');
+    expect(featureState(bare('Bard', 10)).cuttingWords).toBe('d10');
+  });
+
+  test('Fighting Style: Protection sets the flag and adds no Defense trait', () => {
+    const f = bare('Fighter', 1);
+    (f as unknown as { featureState: Record<string, unknown> }).featureState.fightingStyle =
+      'protection';
+    applyClassFeatures(f);
+    expect(featureState(f).fightingStyle).toBe('protection');
+    expect(featureState(f).protection).toBe(true);
+    expect(f.traits.some((t) => t.name === 'Fighting Style: Defense')).toBe(false);
+    // Re-applying preserves the pick.
+    applyClassFeatures(f);
+    expect(featureState(f).protection).toBe(true);
+  });
+
   test('feature state survives a level-up round-trip', async () => {
     const choices: PartyMemberChoice[] = [
       {

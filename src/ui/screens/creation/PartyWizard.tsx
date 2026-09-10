@@ -98,7 +98,7 @@ interface DraftPC {
   /** Versatile → Skilled: three skill picks. */
   versatileSkillChoices: string[];
   /** Fighter/Paladin/Ranger Fighting Style. '' = unset (falls back to the class's default). */
-  fightingStyle: '' | 'defense' | 'dueling' | 'archery' | 'great-weapon';
+  fightingStyle: '' | 'defense' | 'dueling' | 'archery' | 'great-weapon' | 'protection';
 }
 
 /** Everything derived from a PC's chosen class + background + species records. */
@@ -1148,7 +1148,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       <Select
                         label="Fighting Style (optional)"
                         value={draft.fightingStyle}
-                        options={['', 'defense', 'dueling', 'archery', 'great-weapon']}
+                        options={['', 'defense', 'dueling', 'archery', 'great-weapon', 'protection']}
                         onChange={(v) =>
                           patch(active, { fightingStyle: v as DraftPC['fightingStyle'] })
                         }

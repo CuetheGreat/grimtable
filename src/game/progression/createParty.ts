@@ -53,7 +53,7 @@ export interface PartyMemberChoice {
   versatileSkillChoices?: string[];
   /** Fighter/Paladin/Ranger Fighting Style. Unset falls back to applyClassFeatures's hardcoded
    *  default ('defense' for Fighter/Paladin, 'archery' for Ranger). */
-  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon';
+  fightingStyle?: 'defense' | 'dueling' | 'archery' | 'great-weapon' | 'protection';
   /** Subclass name. SRD 2024 has one per class, so this is normally left unset and
    *  `applyClassFeatures` auto-assigns it at level 3; set it only to override. */
   subclass?: string;
