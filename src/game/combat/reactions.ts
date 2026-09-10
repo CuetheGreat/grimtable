@@ -23,13 +23,22 @@ import { GIANT_BOONS } from '../progression/speciesTraits';
 
 // --- Policy knobs (U8 formalises these) --------------------------------------------------------
 
-/** Conservative thresholds for the policy-only `decide` heuristics. U10 tunes against the sim. */
+/**
+ * The single knob for every policy-only `decide` heuristic. U10 tunes these against the balance
+ * sim; nothing else in the reaction kinds hardcodes a threshold.
+ */
 export const REACTION_POLICY = {
   /** Fire a damage-reducer / Shield when the hit would leave the target at or below this
    *  fraction of max HP (or drop it). */
   wouldDownFraction: 0.35,
   /** Also fire a damage-reducer for a single hit at or above this fraction of max HP. */
   bigHitFraction: 0.25,
+  /** Shield: only cast when the caster is already at or below this fraction of max HP. */
+  shieldWhenBelowFraction: 0.35,
+  /** Hellish Rebuke: only cast when at or below this fraction of max HP ("bloodied"). */
+  rebukeWhenBelowFraction: 0.5,
+  /** Cutting Words: spend a die when the hit beats AC by at most this much (a die might flip it). */
+  cuttingWordsMaxMargin: 6,
 };
 
 /** The `giantBoon` kind on a Goliath's `Giant Ancestry: <name>` trait, or undefined. */
@@ -369,7 +378,7 @@ const CUTTING_WORDS: ReactionKind = {
   decide(ctx) {
     // Worth a die when the hit is solid (beats AC by a few) — it might turn it into a miss.
     const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'attack-hit' }>;
-    return t.total - t.targetAC <= 6;
+    return t.total - t.targetAC <= REACTION_POLICY.cuttingWordsMaxMargin;
   },
   apply(ctx) {
     const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
@@ -455,7 +464,7 @@ const SHIELD_SPELL: ReactionKind = {
     const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'attack-hit' }>;
     if (t.total - t.targetAC > 4) return false; // +5 can't turn this into a miss
     const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
-    return me.hp <= me.maxHP * REACTION_POLICY.wouldDownFraction;
+    return me.hp <= me.maxHP * REACTION_POLICY.shieldWhenBelowFraction;
   },
   apply(ctx) {
     const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
@@ -479,7 +488,7 @@ const HELLISH_REBUKE: ReactionKind = {
   },
   decide(ctx) {
     const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
-    return me.hp <= me.maxHP * 0.5; // when bloodied
+    return me.hp <= me.maxHP * REACTION_POLICY.rebukeWhenBelowFraction;
   },
   apply(ctx) {
     const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;

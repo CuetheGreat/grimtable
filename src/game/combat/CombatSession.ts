@@ -1035,6 +1035,9 @@ export class CombatSession {
 
   /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
   endTurn(): void {
+    // Safety net: drain any reaction retaliation the turn's attacks left unresolved so it never
+    // rides into the next turn (each attack site drains already; this catches a missed path).
+    this.runRetaliations();
     // Clear both keys: `dodge` stores the bare id, `disengage` stores `disengage:<id>`.
     // Missing the second one leaves a PC permanently un-provokable after one Disengage.
     this.dodgers.delete(this.turn.actorId);

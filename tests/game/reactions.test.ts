@@ -20,6 +20,7 @@ import {
   makeReactionHooks,
   registerReaction,
   registerBuiltinReactions,
+  REACTION_POLICY,
   __resetReactions,
   type ReactionKind,
   type ReactionTrigger,
@@ -487,5 +488,80 @@ describe('spell and blessing reactions', () => {
       },
     ]);
     expect(spent.has('Bram')).toBe(true); // unchanged — aura reactions don't spend the budget
+  });
+});
+
+// --- Policy & runToEnd (U8) ---------------------------------------------------------------------
+
+describe('reaction policy and the auto-player', () => {
+  const shieldCtx = (enc: GridEncounter) => {
+    const wren = enc.slot('Wren')!.ref as Character;
+    wren.spellsPrepared = [...wren.spellsPrepared, 'shield'];
+    wren.spellSlots = [0, 4, 0];
+    const hooks = makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+    return { wren, hooks };
+  };
+  const marginalHit = (wren: Character): Extract<ReactionTrigger, { kind: 'attack-hit' }> => ({
+    kind: 'attack-hit',
+    attackerId: 'Goblin 1',
+    defenderId: 'Wren',
+    natural: 12,
+    total: wren.effectiveAC() + 2,
+    targetAC: wren.effectiveAC(),
+  });
+
+  test('REACTION_POLICY.shieldWhenBelowFraction is the single knob for Shield-cast policy', async () => {
+    const base = REACTION_POLICY.shieldWhenBelowFraction;
+    try {
+      // Knob at 0 ⇒ never cast even at 1 HP.
+      REACTION_POLICY.shieldWhenBelowFraction = 0;
+      const a = await scenario({ seed: 'k0', monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }], partyAt: { Wren: { x: 4, y: 5 } } });
+      const { wren: wa, hooks: ha } = shieldCtx(a.enc);
+      wa.hp = 1;
+      expect(ha.onAttackHit(marginalHit(wa))).toEqual([]);
+
+      // Knob at 1 ⇒ always cast on a marginal hit.
+      REACTION_POLICY.shieldWhenBelowFraction = 1;
+      const b = await scenario({ seed: 'k1', monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }], partyAt: { Wren: { x: 4, y: 5 } } });
+      const { wren: wb, hooks: hb } = shieldCtx(b.enc);
+      wb.hp = wb.maxHP;
+      expect(hb.onAttackHit(marginalHit(wb))).toEqual([{ kind: 'acBonus', amount: 5 }]);
+    } finally {
+      REACTION_POLICY.shieldWhenBelowFraction = base;
+    }
+  });
+
+  test('a monster is never eligible for a PC-only reaction', async () => {
+    const { enc } = await scenario({
+      seed: 'mono',
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Bram: { x: 4, y: 5 } },
+    });
+    const resolver = new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() });
+    // Every non-OA registered kind, offered a trigger where the goblin is the "reactor" —
+    // none should fire (all check `instanceof Character`).
+    resolver.resolve({ kind: 'damage-pending', sourceId: 'Bram', targetId: 'Goblin 1', amount: 30, damageType: 'fire' });
+    resolver.resolve({ kind: 'damage-taken', sourceId: 'Bram', targetId: 'Goblin 1', amount: 30, damageType: 'fire' });
+    resolver.resolve({ kind: 'attack-hit', attackerId: 'Bram', defenderId: 'Goblin 1', natural: 15, total: 20, targetAC: 15 });
+    const monReactions = enc.slot('Goblin 1') && resolver.drainRetaliations();
+    expect(monReactions).toEqual([]);
+  });
+
+  test('Covers F5. runToEnd resolves a fight with reactions active and never stalls', async () => {
+    const { session } = await scenario({
+      seed: 'f5',
+      level: 5,
+      combat: { reactionAuras: ['lightning-retaliation'] },
+      monsters: [
+        { slug: 'goblin', label: 'Goblin 1' },
+        { slug: 'goblin', label: 'Goblin 2' },
+        { slug: 'goblin', label: 'Goblin 3' },
+      ],
+    });
+    const reached = session.runToEnd(6000);
+    expect(reached).toBe(true);
+    expect(session.isOver()).toBe(true);
   });
 });
