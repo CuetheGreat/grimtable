@@ -12,8 +12,12 @@ import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { enableSeededDice, disableSeededDice } from '../helpers/seededDice';
 import { scenario } from '../helpers/combatScenario';
+import { createParty } from '../../src/game/progression/createParty';
+import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
+import { srdFinders } from '../../src/data/srdFinders';
 import {
   ReactionResolver,
+  makeReactionHooks,
   registerReaction,
   registerBuiltinReactions,
   __resetReactions,
@@ -291,5 +295,76 @@ describe('opportunity attack budget', () => {
       .ofKind('reaction')
       .filter((e) => e.reaction === 'opportunity-attack');
     expect(oaEvents.length).toBe(1);
+  });
+});
+
+// --- Feature reactions (U6) -----------------------------------------------------------------
+
+describe('feature reactions', () => {
+  test('Covers F4. Protection imposes disadvantage on an attack against a nearby ally', async () => {
+    const choices = [
+      { name: 'Ward', species: 'Human', class: 'Fighter', background: 'Soldier', skillProficiencies: ['Athletics', 'Perception'], abilityScoreIncrease: { str: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A', fightingStyle: 'protection' as const, shield: true },
+      { name: 'Ally', species: 'Human', class: 'Wizard', background: 'Sage', skillProficiencies: ['Arcana', 'History'], abilityScoreIncrease: { int: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A' },
+    ];
+    const party = await createParty(
+      choices,
+      choices.map((c, i) => rollAndAssignAbilityScores('prot', i, 0, { name: c.class, saving_throws: [] }).scores),
+      srdFinders,
+    );
+    const { session, enc } = await scenario({
+      seed: 'prot',
+      party,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 6, y: 5 } }],
+      partyAt: { Ward: { x: 4, y: 5 }, Ally: { x: 5, y: 5 } },
+    });
+    // Ensure Ward is actually holding a shield (Protection requires one).
+    const ward = enc.slot('Ward')!.ref as Character;
+    if (!ward.inventory.some((i) => i.equipped && i.slot === 'shield')) {
+      ward.inventory.push({ name: 'Shield', equipped: true, slot: 'shield', acBonus: 2 });
+    }
+    // Step turns until the goblin has attacked Ally (or the fight ends).
+    let guard = 0;
+    while (
+      !session.isOver() &&
+      guard++ < 30 &&
+      !session.log.ofKind('attack').some((e) => e.target === 'Ally')
+    ) {
+      session.endTurn();
+    }
+    const atk = session.log.ofKind('attack').find((e) => e.target === 'Ally');
+    const react = session.log.ofKind('reaction').find((e) => e.reaction === 'protection');
+    expect(atk).toBeTruthy();
+    expect(react).toBeTruthy();
+    expect(atk?.mode).toBe('disadvantage');
+  });
+
+  test('Covers AE5. Uncanny Dodge halves one instance of damage; a second is full', async () => {
+    const { enc } = await scenario({
+      seed: 'udodge',
+      level: 5,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Sable: { x: 4, y: 5 } }, // Sable = Elf Rogue, level 5 ⇒ uncannyDodge
+    });
+    const hooks = makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+    // A fat forced hit: 20 damage pending.
+    const reduced = hooks.onDamagePending({
+      kind: 'damage-pending',
+      sourceId: 'Goblin 1',
+      targetId: 'Sable',
+      amount: 20,
+      damageType: 'slashing',
+    });
+    expect(reduced).toEqual([{ kind: 'damageAmount', amount: 10 }]);
+    // Second instance same round — reaction spent, no reduction.
+    const again = hooks.onDamagePending({
+      kind: 'damage-pending',
+      sourceId: 'Goblin 1',
+      targetId: 'Sable',
+      amount: 20,
+      damageType: 'slashing',
+    });
+    expect(again).toEqual([]);
   });
 });

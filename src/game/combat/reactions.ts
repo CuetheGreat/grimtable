@@ -11,11 +11,45 @@
  * @module game/combat/reactions
  */
 
-import type { Coord } from './grid';
+import { chebyshevFeet, type Coord } from './grid';
 import type { CombatLog } from './events';
 import type { GridEncounter } from './GridEncounter';
 import type { Spellbook } from './spellbook';
 import { Monster } from './Monster';
+import { Character } from '../../engine/character';
+import { rollDie } from '../../engine/dice';
+import { featureState } from '../progression/classFeatures';
+import { GIANT_BOONS } from '../progression/speciesTraits';
+
+// --- Policy knobs (U8 formalises these) --------------------------------------------------------
+
+/** Conservative thresholds for the policy-only `decide` heuristics. U10 tunes against the sim. */
+export const REACTION_POLICY = {
+  /** Fire a damage-reducer / Shield when the hit would leave the target at or below this
+   *  fraction of max HP (or drop it). */
+  wouldDownFraction: 0.35,
+  /** Also fire a damage-reducer for a single hit at or above this fraction of max HP. */
+  bigHitFraction: 0.25,
+};
+
+/** The `giantBoon` kind on a Goliath's `Giant Ancestry: <name>` trait, or undefined. */
+function giantBoonKind(ref: unknown): (typeof GIANT_BOONS)[string] | undefined {
+  if (!(ref instanceof Character)) return undefined;
+  const t = ref.traits.find((x) => x.name.startsWith('Giant Ancestry: '))?.name ?? '';
+  const name = t.slice('Giant Ancestry: '.length);
+  return GIANT_BOONS[name];
+}
+
+/** Would `incoming` damage drop `ref` or leave it very low? */
+function isDangerousHit(ref: { hp: number; maxHP?: number }, incoming: number): boolean {
+  const max = ref.maxHP ?? ref.hp;
+  if (incoming >= ref.hp) return true;
+  if (max <= 0) return false;
+  return (
+    ref.hp - incoming <= max * REACTION_POLICY.wouldDownFraction ||
+    incoming >= max * REACTION_POLICY.bigHitFraction
+  );
+}
 
 // --- Triggers -------------------------------------------------------------------------------
 
@@ -265,12 +299,140 @@ const OPPORTUNITY_ATTACK: ReactionKind = {
   },
 };
 
+// Fighting Style: Protection — impose disadvantage on an attack against a nearby ally.
+const PROTECTION: ReactionKind = {
+  id: 'protection',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'attack-declared') return false;
+    const { attackerId, defenderId } = ctx.trigger;
+    if (ctx.reactorId === defenderId || ctx.reactorId === attackerId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    const ally = ctx.enc.slot(defenderId);
+    if (!me || !ally || ctx.enc.isDown(me) || !(me.ref instanceof Character)) return false;
+    if (me.ref.isIncapacitated()) return false;
+    if (!featureState(me.ref).protection) return false;
+    if (!me.ref.inventory.some((i) => i.equipped && i.slot === 'shield')) return false;
+    if (me.side !== ally.side) return false; // only defends allies
+    return chebyshevFeet(me.pos, ally.pos) <= 5;
+  },
+  decide: () => true, // costs no resource — always worth it while eligible
+  apply: () => ({ kind: 'attackMode', mode: 'disadvantage' }),
+};
+
+// Rogue Uncanny Dodge — halve one instance of attack damage the target can see.
+const UNCANNY_DODGE: ReactionKind = {
+  id: 'uncanny-dodge',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'damage-pending') return false;
+    if (ctx.reactorId !== ctx.trigger.targetId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    if (!me || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
+    if (!featureState(me.ref).uncannyDodge) return false;
+    // "an attack you can see" — approximated as the source being on the board.
+    return !!ctx.enc.slot(ctx.trigger.sourceId);
+  },
+  decide(ctx) {
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-pending' }>;
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    return isDangerousHit(me, t.amount);
+  },
+  apply(ctx) {
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-pending' }>;
+    return { kind: 'damageAmount', amount: Math.floor(t.amount / 2) };
+  },
+};
+
+// College of Lore — Cutting Words: spend a Bardic Inspiration use to dock an attacker's roll.
+const CUTTING_WORDS: ReactionKind = {
+  id: 'cutting-words',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'attack-hit') return false;
+    if (ctx.reactorId === ctx.trigger.attackerId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    const attacker = ctx.enc.slot(ctx.trigger.attackerId);
+    if (!me || !attacker || ctx.enc.isDown(me) || !(me.ref instanceof Character)) return false;
+    if (me.ref.isIncapacitated()) return false;
+    if (!featureState(me.ref).cuttingWords) return false;
+    if ((me.ref.getResource('Bardic Inspiration')?.current ?? 0) <= 0) return false;
+    return chebyshevFeet(me.pos, attacker.pos) <= 60;
+  },
+  decide(ctx) {
+    // Worth a die when the hit is solid (beats AC by a few) — it might turn it into a miss.
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'attack-hit' }>;
+    return t.total - t.targetAC <= 6;
+  },
+  apply(ctx) {
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    me.useResource('Bardic Inspiration');
+    return { kind: 'rollDelta', dice: featureState(me).cuttingWords ?? 'd6' };
+  },
+};
+
+// Goliath Giant Ancestry — Stone's Endurance: reduce incoming damage by 1d12 + CON.
+const STONES_ENDURANCE: ReactionKind = {
+  id: 'stones-endurance',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'damage-pending') return false;
+    if (ctx.reactorId !== ctx.trigger.targetId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    if (!me || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
+    if (giantBoonKind(me.ref) !== 'stone-endurance') return false;
+    return (me.ref.getResource("Giant's Might")?.current ?? 0) > 0;
+  },
+  decide(ctx) {
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-pending' }>;
+    return isDangerousHit(ctx.enc.slot(ctx.reactorId)!.ref as Character, t.amount);
+  },
+  apply(ctx) {
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-pending' }>;
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    me.useResource("Giant's Might");
+    const reduction = rollDie(12) + me.abilityModifier('con');
+    return { kind: 'damageAmount', amount: Math.max(0, t.amount - Math.max(0, reduction)) };
+  },
+};
+
+// Goliath Giant Ancestry — Storm's Thunder: 1d8 thunder to whoever hit you.
+const STORMS_THUNDER: ReactionKind = {
+  id: 'storms-thunder',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'damage-taken') return false;
+    if (ctx.reactorId !== ctx.trigger.targetId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    const attacker = ctx.enc.slot(ctx.trigger.sourceId);
+    if (!me || !attacker || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
+    if (giantBoonKind(me.ref) !== 'storm-thunder') return false;
+    if ((me.ref.getResource("Giant's Might")?.current ?? 0) <= 0) return false;
+    return chebyshevFeet(me.pos, attacker.pos) <= 10;
+  },
+  decide: () => true,
+  apply(ctx) {
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    me.useResource("Giant's Might");
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-taken' }>;
+    return { kind: 'retaliation', packet: 'damage', targetId: t.sourceId, dice: '1d8', damageType: 'thunder' };
+  },
+};
+
 /**
  * (Re)register every built-in reaction kind. Called once at module load, and by tests that
  * used {@link __resetReactions} to install stub kinds and want the real ones back.
  */
 export function registerBuiltinReactions(): void {
-  for (const k of [OPPORTUNITY_ATTACK]) {
+  const kinds = [
+    OPPORTUNITY_ATTACK,
+    PROTECTION,
+    UNCANNY_DODGE,
+    CUTTING_WORDS,
+    STONES_ENDURANCE,
+    STORMS_THUNDER,
+  ];
+  for (const k of kinds) {
     if (!REGISTRY.some((r) => r.id === k.id)) REGISTRY.push(k);
   }
 }
