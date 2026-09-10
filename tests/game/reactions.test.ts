@@ -20,8 +20,23 @@ import {
   type ReactionKind,
   type ReactionTrigger,
 } from '../../src/game/combat/reactions';
+import type { ReactionHooks, ReactionOutcome } from '../../src/game/combat/reactions';
+import { resolveMonsterAttack, resolvePcAttack } from '../../src/game/combat/resolveAttack';
 import { CombatLog } from '../../src/game/combat/events';
+import { Character } from '../../src/engine/character';
 import type { GridEncounter } from '../../src/game/combat/GridEncounter';
+
+/** A hooks bundle that returns fixed outcomes for named windows — targeted wiring tests that
+ *  don't depend on the real ReactionKind registry (those land in U6/U7). */
+function stubHooks(over: Partial<Record<keyof ReactionHooks, ReactionOutcome[]>>): ReactionHooks {
+  const at = (k: keyof ReactionHooks) => over[k] ?? [];
+  return {
+    onAttackDeclared: () => at('onAttackDeclared'),
+    onAttackHit: () => at('onAttackHit'),
+    onDamagePending: () => at('onDamagePending'),
+    onDamageTaken: () => at('onDamageTaken'),
+  };
+}
 
 beforeAll(() => {
   __setSrdFetch(srdFsFetch);
@@ -160,6 +175,83 @@ describe('reaction budget lifecycle', () => {
   });
 });
 
+// --- Attack-resolver hook wiring (U4) --------------------------------------------------------
+
+describe('attack-resolver reaction hooks', () => {
+  const gobProfile = (enc: GridEncounter) =>
+    (enc.slot('Goblin 1')!.ref as unknown as { attackProfiles(): unknown[] }).attackProfiles()[0] as never;
+  // Wren (Wizard, AC 11) so goblins land plenty of ordinary, often-marginal hits. The `seed`
+  // must be passed to scenario() — it re-seeds the dice stream itself.
+  const oneGoblinOnWren = (seed: string) =>
+    scenario({
+      seed,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Wren: { x: 4, y: 5 } },
+    });
+
+  test('acBonus +5 flips a marginal hit to a miss and never a solid one', async () => {
+    let flipped = 0;
+    let keptSolid = 0;
+    for (let i = 0; i < 60; i++) {
+      const { enc } = await oneGoblinOnWren(`hit-${i}`);
+      const baseline = new CombatLog();
+      resolveMonsterAttack(enc, 'Goblin 1', 'Wren', gobProfile(enc), baseline);
+      const base = baseline.ofKind('attack')[0];
+      if (!base || base.outcome !== 'hit') continue; // ordinary hits only (skip crits/misses)
+
+      const { enc: enc2 } = await oneGoblinOnWren(`hit-${i}`);
+      const shieldLog = new CombatLog();
+      resolveMonsterAttack(enc2, 'Goblin 1', 'Wren', gobProfile(enc2), shieldLog, {
+        hooks: stubHooks({ onAttackHit: [{ kind: 'acBonus', amount: 5 }] }),
+      });
+      const shielded = shieldLog.ofKind('attack')[0];
+      const stillHit = shielded.outcome === 'hit' || shielded.outcome === 'crit';
+      const beatByFive = base.total >= base.targetAC + 5;
+      if (beatByFive) {
+        expect(stillHit).toBe(true);
+        keptSolid++;
+      } else {
+        expect(stillHit).toBe(false);
+        flipped++;
+      }
+    }
+    expect(flipped).toBeGreaterThan(0);
+    expect(keptSolid).toBeGreaterThan(0);
+  });
+
+  test('damageAmount from damage-pending replaces the incoming damage', async () => {
+    const { enc } = await oneGoblinOnWren('dmg-pending');
+    const wren = enc.slot('Wren')!.ref as Character;
+    const hpBefore = wren.hp;
+    resolveMonsterAttack(enc, 'Goblin 1', 'Wren', gobProfile(enc), new CombatLog(), {
+      hooks: stubHooks({ onDamagePending: [{ kind: 'damageAmount', amount: 1 }] }),
+    });
+    expect([hpBefore, hpBefore - 1]).toContain(wren.hp);
+  });
+
+  test('a damage-taken retaliation is queued, not applied inside runAttack', async () => {
+    const { enc } = await oneGoblinOnWren('dmg-taken');
+    const gob = enc.slot('Goblin 1')!.ref as unknown as { hp: number };
+    const before = gob.hp;
+    resolveMonsterAttack(enc, 'Goblin 1', 'Wren', gobProfile(enc), new CombatLog(), {
+      hooks: stubHooks({
+        onDamageTaken: [
+          { kind: 'retaliation', packet: 'damage', targetId: 'Goblin 1', dice: '2d10', damageType: 'fire' },
+        ],
+      }),
+    });
+    expect(gob.hp).toBe(before); // runAttack never resolves the packet
+  });
+
+  test('no hooks bundle ⇒ resolvePcAttack is unchanged', async () => {
+    const { enc } = await oneGoblinOnWren('no-hooks');
+    const log = new CombatLog();
+    resolvePcAttack(enc, "Bram", "Goblin 1", log);
+    expect(log.ofKind('attack').length).toBe(1);
+    expect(log.ofKind('reaction').length).toBe(0);
+  });
+});
+
 // --- Opportunity attack respects the budget (AE1) -------------------------------------------
 
 describe('opportunity attack budget', () => {
@@ -171,6 +263,7 @@ describe('opportunity attack budget', () => {
     const resolver = (session as unknown as {
       reactions: {
         resolve(t: ReactionTrigger): unknown[];
+        drainRetaliations(): { reactorId: string; outcome: { packet: string; targetId: string } }[];
       };
     }).reactions;
     const spent = (session as unknown as { reactionSpent: Set<string> }).reactionSpent;
@@ -183,14 +276,16 @@ describe('opportunity attack budget', () => {
       toSq: { x: 3, y: 5 },
     };
 
-    // First mover out of reach: the goblin's OA is offered.
-    const first = resolver.resolve(provoke);
-    expect(first).toEqual([{ kind: 'retaliation', packet: 'attack', targetId: 'Bram' }]);
+    // First mover out of reach: the goblin's OA is queued.
+    resolver.resolve(provoke);
+    expect(resolver.drainRetaliations()).toEqual([
+      { reactorId: 'Goblin 1', reactionId: 'opportunity-attack', outcome: { kind: 'retaliation', packet: 'attack', targetId: 'Bram' } },
+    ]);
     expect(spent.has('Goblin 1')).toBe(true);
 
     // Second mover the same round (goblin has not had a turn): no OA — budget spent.
-    const second = resolver.resolve({ ...provoke, moverId: 'Sable', fromSq: { x: 6, y: 5 }, toSq: { x: 7, y: 5 } });
-    expect(second).toEqual([]);
+    resolver.resolve({ ...provoke, moverId: 'Sable', fromSq: { x: 6, y: 5 }, toSq: { x: 7, y: 5 } });
+    expect(resolver.drainRetaliations()).toEqual([]);
 
     const oaEvents = session.log
       .ofKind('reaction')

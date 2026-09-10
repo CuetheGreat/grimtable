@@ -119,6 +119,14 @@ export interface ReactionResolverDeps {
   book?: Spellbook;
 }
 
+/** A `retaliation` outcome plus the creature and kind that produced it, queued for the session
+ *  to resolve once the triggering attack has fully unwound (never recursively). */
+export interface QueuedRetaliation {
+  reactorId: string;
+  reactionId: string;
+  outcome: Extract<ReactionOutcome, { kind: 'retaliation' }>;
+}
+
 /**
  * Given a trigger, walk the registry for every combatant, spend the budget, and apply the
  * reactions that fire. Returns the merged outcomes for the trigger site to honour. At most one
@@ -130,6 +138,8 @@ export class ReactionResolver {
   private readonly log: CombatLog;
   private readonly reactionSpent: Set<string>;
   private readonly book?: Spellbook;
+  /** Retaliation outcomes waiting for the session to resolve them post-attack. */
+  private retaliations: QueuedRetaliation[] = [];
 
   constructor(deps: ReactionResolverDeps) {
     this.enc = deps.enc;
@@ -138,6 +148,11 @@ export class ReactionResolver {
     this.book = deps.book;
   }
 
+  /**
+   * Run every registered kind against `trigger` for every combatant. `retaliation` outcomes are
+   * queued (drain with {@link drainRetaliations}); all other outcomes are returned for the
+   * trigger site to apply to the in-flight attack.
+   */
   resolve(trigger: ReactionTrigger): ReactionOutcome[] {
     if (REGISTRY.length === 0) return [];
     const outcomes: ReactionOutcome[] = [];
@@ -162,12 +177,23 @@ export class ReactionResolver {
           trigger: trigger.kind,
           ...(outcome ? { detail: describeOutcome(outcome) } : {}),
         });
-        if (outcome) outcomes.push(outcome);
+        if (outcome?.kind === 'retaliation') {
+          this.retaliations.push({ reactorId, reactionId: kind.id, outcome });
+        } else if (outcome) {
+          outcomes.push(outcome);
+        }
         // R10: one reaction per reactor per trigger.
         break;
       }
     }
     return outcomes;
+  }
+
+  /** Take (and clear) the queued retaliation packets. */
+  drainRetaliations(): QueuedRetaliation[] {
+    const q = this.retaliations;
+    this.retaliations = [];
+    return q;
   }
 }
 

@@ -8,11 +8,12 @@
  */
 
 import { Character, type Condition } from '../../engine/character';
-import { rollD20, rollDamage, rollDie, parseNotation } from '../../engine/dice';
+import { rollD20, rollDamage, rollDie, rollNotation, parseNotation } from '../../engine/dice';
 import type { GridEncounter } from './GridEncounter';
 import { templateSquares, type Coord } from './grid';
 import { Monster, type AttackProfile } from './Monster';
 import type { CombatEvent, CombatLog } from './events';
+import type { ReactionHooks } from './reactions';
 import { resolvePrimaryWeapon, weaponRange, type ResolvedWeapon } from './weapons';
 import { featureState } from '../progression/classFeatures';
 import { DRACONIC_ANCESTORS } from '../progression/speciesTraits';
@@ -146,6 +147,7 @@ function runAttack(
   shape: AttackShape,
   log: CombatLog,
   extra?: AdvState,
+  hooks?: ReactionHooks,
 ): CombatEvent {
   const attackerSlot = enc.slot(attackerId)!;
   const targetSlot = enc.slot(targetId)!;
@@ -177,10 +179,25 @@ function runAttack(
 
   const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
   const self = selfAdvDis(shape.attackerConds);
+  // Reaction window: attack-declared — Fighting Style: Protection imposes disadvantage here.
+  let reactionAdv: AdvState = {};
+  if (hooks) {
+    for (const o of hooks.onAttackDeclared({
+      kind: 'attack-declared',
+      attackerId,
+      defenderId: targetId,
+      profileName: shape.weapon,
+    })) {
+      if (o.kind === 'attackMode') {
+        reactionAdv = o.mode === 'disadvantage' ? { disadvantage: true } : { advantage: true };
+      }
+    }
+  }
   const { advantage, disadvantage } = mergeAdvDis(
     self,
     tgt,
     extra ?? {},
+    reactionAdv,
     rangedInMelee ? { disadvantage: true } : {},
     longShot ? { disadvantage: true } : {},
   );
@@ -209,8 +226,43 @@ function runAttack(
     roll = attackerSlot.ref.applyLuck(roll, { failed: !wouldHit(roll) });
   }
   const rolledCrit = roll.chosen >= critRange && !roll.isCriticalMiss;
-  const isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
-  const hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
+  let isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+  let hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
+
+  // Reaction window: attack-hit — Shield (+5 AC / negate the hit), Cutting Words (-die to the
+  // roll). One re-evaluation of hit/crit against the adjusted numbers (R9), guarded so a
+  // reaction can never re-trigger this window.
+  if (hooks && hit) {
+    let recompute = false;
+    let effTotal = roll.total;
+    for (const o of hooks.onAttackHit({
+      kind: 'attack-hit',
+      attackerId,
+      defenderId: targetId,
+      natural: roll.chosen,
+      total: roll.total,
+      targetAC,
+    })) {
+      if (o.kind === 'negateHit') {
+        hit = false;
+        isCrit = false;
+        recompute = false;
+        break;
+      }
+      if (o.kind === 'acBonus') {
+        targetAC += o.amount;
+        recompute = true;
+      } else if (o.kind === 'rollDelta') {
+        effTotal -= Math.max(0, rollNotation(o.dice).total);
+        recompute = true;
+      }
+    }
+    if (recompute) {
+      // A natural crit still lands; Shield/Cutting Words only turn an ordinary hit into a miss.
+      isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+      hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && effTotal >= targetAC);
+    }
+  }
 
   let damage = 0;
   let outcome: 'hit' | 'miss' | 'crit' | 'critical-miss';
@@ -281,6 +333,18 @@ function runAttack(
         if (targetSlot.ref.resistsDamageType(shape.damageType)) {
           damage = Math.floor(damage / 2);
         }
+        // Reaction window: damage-pending — Uncanny Dodge / Stone's Endurance may reduce it.
+        if (hooks) {
+          for (const o of hooks.onDamagePending({
+            kind: 'damage-pending',
+            sourceId: attackerId,
+            targetId,
+            amount: damage,
+            damageType: shape.damageType,
+          })) {
+            if (o.kind === 'damageAmount') damage = Math.max(0, Math.floor(o.amount));
+          }
+        }
         const before = targetSlot.ref.hp;
         targetSlot.ref.takeDamage(damage);
         // Weapon damage triggers a concentration check just like spell damage does.
@@ -289,6 +353,18 @@ function runAttack(
           log.push({ kind: 'downed', who: targetSlot.ref.name });
           // Massive damage (overkill >= HP max) is instant death — no death saves to roll.
           if (targetSlot.ref.isDead()) log.push({ kind: 'dead', who: targetSlot.ref.name });
+        }
+        // Reaction window: damage-taken — Hellish Rebuke / Storm's Thunder / retaliation auras.
+        // Retaliation packets are queued on the resolver; the session drains them after the
+        // triggering attack fully unwinds (never recursively here).
+        if (hooks && damage > 0) {
+          hooks.onDamageTaken({
+            kind: 'damage-taken',
+            sourceId: attackerId,
+            targetId,
+            amount: damage,
+            damageType: shape.damageType,
+          });
         }
       } else {
         const mon = targetSlot.ref as Monster;
@@ -410,7 +486,12 @@ export function resolvePcAttack(
   pcId: string,
   targetId: string,
   log: CombatLog,
-  opts?: AdvState & { sneakDice?: string; weapon?: ResolvedWeapon; smiteSlotLevel?: number },
+  opts?: AdvState & {
+    sneakDice?: string;
+    weapon?: ResolvedWeapon;
+    smiteSlotLevel?: number;
+    hooks?: ReactionHooks;
+  },
 ): CombatEvent {
   const pc = enc.slot(pcId)!.ref as Character;
   const weapon = opts?.weapon ?? resolvePrimaryWeapon(pc);
@@ -466,6 +547,7 @@ export function resolvePcAttack(
     },
     log,
     opts,
+    opts?.hooks,
   );
 }
 
@@ -527,7 +609,7 @@ export function resolveMonsterAttack(
   targetId: string,
   profile: AttackProfile,
   log: CombatLog,
-  opts?: AdvState,
+  opts?: AdvState & { hooks?: ReactionHooks },
 ): CombatEvent {
   const mon = enc.slot(monId)!.ref as Monster;
   return runAttack(
@@ -547,5 +629,6 @@ export function resolveMonsterAttack(
     },
     log,
     opts,
+    opts?.hooks,
   );
 }

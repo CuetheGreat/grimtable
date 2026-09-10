@@ -21,7 +21,7 @@ import {
   resolvePcAttack,
   withMod,
 } from './resolveAttack';
-import { ReactionResolver } from './reactions';
+import { ReactionResolver, makeReactionHooks, type ReactionHooks } from './reactions';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveHazard } from './resolveHazard';
 import { resolveDeathSaveTurn } from './deathSaves';
@@ -189,6 +189,7 @@ export class CombatSession {
   /** Per-round reaction budget: creature slot id → its one reaction is spent until its next turn. */
   private reactionSpent = new Set<string>();
   private reactions!: ReactionResolver;
+  private hooks!: ReactionHooks;
   /** PC name → the round in which they last rolled a death save, so each rolls at most once per round. */
   private deathSaveRound = new Map<string, number>();
   private lastRound = 0;
@@ -221,6 +222,7 @@ export class CombatSession {
       reactionSpent: this.reactionSpent,
       book: this.book,
     });
+    this.hooks = makeReactionHooks(this.reactions);
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
@@ -795,7 +797,9 @@ export class CombatSession {
           sneakDice,
           weapon,
           smiteSlotLevel: choice.smiteSlotLevel,
+          hooks: this.hooks,
         });
+        this.runRetaliations();
         if (sneakDice) this.turn.sneakUsed = true;
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
         this.turn.hasActed = true;
@@ -983,8 +987,9 @@ export class CombatSession {
         const monk = this.enc.slot(actorId)!.ref as Character;
         if (monk.useResource('Focus Points')) {
           const unarmed = resolveUnarmedStrike(monk);
-          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
-          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed });
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed, hooks: this.hooks });
+          resolvePcAttack(this.enc, actorId, choice.targetId, this.log, { weapon: unarmed, hooks: this.hooks });
+          this.runRetaliations();
         }
         this.turn.flurryUsed = true;
         // Flurry is a bonus action -- it doesn't spend the Action, so hasActed/attacksLeft are
@@ -1189,7 +1194,11 @@ export class CombatSession {
       const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
       const ranged = !this.enc.isAdjacent(monId, target.id);
       const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
-      resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, this.dodgeMod(target.id));
+      resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, {
+        ...this.dodgeMod(target.id),
+        hooks: this.hooks,
+      });
+      this.runRetaliations();
     }
   }
 
@@ -1305,17 +1314,28 @@ export class CombatSession {
     const fromSq = this.enc.posOf(moverId);
     for (const pid of provokers) {
       if (this.isOver()) return;
-      const outcomes = this.reactions.resolve({
-        kind: 'move-provokes',
-        moverId,
-        provokerId: pid,
-        fromSq,
-        toSq,
-      });
-      for (const o of outcomes) {
-        if (o.kind === 'retaliation' && o.packet === 'attack' && o.targetId === moverId) {
-          this.performOpportunitySwing(pid, moverId);
-          if (this.isOver()) return;
+      this.reactions.resolve({ kind: 'move-provokes', moverId, provokerId: pid, fromSq, toSq });
+      this.runRetaliations();
+      if (this.isOver()) return;
+    }
+  }
+
+  /**
+   * Drain and resolve every queued retaliation packet — an `opportunity-attack` swing, or a
+   * `damage-taken` retaliation (Hellish Rebuke / Storm's Thunder / a blessing aura). Called
+   * after each attack resolves, so a retaliation never runs recursively inside `runAttack`.
+   */
+  private runRetaliations(): void {
+    let guard = 0;
+    while (guard++ < 20) {
+      const queue = this.reactions.drainRetaliations();
+      if (queue.length === 0) return;
+      for (const r of queue) {
+        if (this.isOver()) return;
+        if (r.outcome.packet === 'attack') {
+          this.performOpportunitySwing(r.reactorId, r.outcome.targetId);
+        } else {
+          this.applyRetaliationDamage(r.reactorId, r.reactionId, r.outcome);
         }
       }
     }
@@ -1328,11 +1348,50 @@ export class CombatSession {
       const profile =
         slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
       if (profile)
-        resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+        resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, {
+          ...this.dodgeMod(moverId),
+          hooks: this.hooks,
+        });
     } else {
       const { melee } = resolveWeapons(slot.ref);
-      resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee });
+      resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee, hooks: this.hooks });
     }
+  }
+
+  /** Apply a flat retaliation-damage packet (no attack roll) and log it as an attack line. */
+  private applyRetaliationDamage(
+    reactorId: string,
+    reactionId: string,
+    o: { dice?: string; damageType?: string; targetId: string },
+  ): void {
+    const target = this.enc.slot(o.targetId);
+    if (!target || this.enc.isDown(target)) return;
+    const dmg = Math.max(0, rollDamage(o.dice ?? '0').total);
+    const dealt =
+      target.ref instanceof Monster
+        ? Math.floor(dmg * target.ref.damageMultiplier(o.damageType ?? ''))
+        : dmg;
+    if (target.ref instanceof Monster) {
+      target.ref.takeDamage(dealt);
+      if (target.ref.isDown()) this.log.push({ kind: 'defeated', who: target.ref.name, xp: target.ref.xp });
+    } else {
+      const before = target.ref.hp;
+      target.ref.takeDamage(dealt);
+      if (before > 0 && target.ref.hp === 0) this.log.push({ kind: 'downed', who: target.ref.name });
+    }
+    this.log.push({
+      kind: 'attack',
+      attacker: reactorId,
+      target: o.targetId,
+      weapon: reactionId,
+      natural: 0,
+      total: 0,
+      targetAC: 0,
+      outcome: 'hit',
+      damage: dealt,
+      damageType: o.damageType ?? '',
+      mode: 'normal',
+    });
   }
 
   /** A dodging target imposes disadvantage on attacks against it. */
