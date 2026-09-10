@@ -29,7 +29,7 @@ mechanical features instead.
 | --------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Sorcerer  | Metamagic                | Changes spell-cast resolution (target count, action economy) rather than adding a post-hit attack rider — a different shape of work than the other four, and needs a per-cast picker UI. Not tracked on `FeatureState` at all (the empty `metamagic: []` field was removed as dead state); seed it in `applyClassFeatures` from the player's choice once a picker exists. |
 | Fighter/Paladin/Ranger | Fighting Style: Two-Weapon Fighting | Needs an off-hand-attack concept (a bonus-action attack using a second, separately-tracked weapon) plus dual-wield inventory modeling — neither exists anywhere in `weapons.ts` or `CombatSession.ts`. A bigger lift than Flurry of Blows, which reuses the existing single-target attack resolver against an already-resolved weapon. |
-| Fighter/Paladin/Ranger | Fighting Style: Protection | Needs a reaction window in the turn loop — `deferredMechanics.md` §3 already names this as a missing engine capability, not specific to this feature. |
+| Fighter/Paladin/Ranger | Fighting Style: Protection | **WIRED** — `game/combat/reactions.ts` (`protection` reaction, policy-only): a shield-bearing PC with the style imposes disadvantage on an `attack-declared` against an ally within 5 ft. Selectable in the party wizard. |
 | Cleric    | Channel Divinity: Turn Undead | Needs a new "Turned" condition plus monster-AI flee logic; `runMonsterTurn` has no concept of a monster refusing to act or fleeing today. |
 | Paladin   | Channel Divinity (any option) | Its only base-class option (Divine Sense) is a 10-minute detection/utility effect with no combat action to hook; the combat-relevant option (Sacred Weapon) is subclass-locked and this game doesn't track Paladin subclasses. |
 | Monk      | Focus Points: Patient Defense / Step of the Wind | Deferred independently, for different reasons. Patient Defense largely duplicates the existing Dodge choice's effect. Step of the Wind is a movement/positioning feature with no natural hook in this game's band-abstract movement model (`melee`/`near`/`far`/`distant`, no sub-band positions or "plus a jump" rider). |
@@ -56,7 +56,11 @@ Wired subclass hooks (all keyed on `character.subclass`):
 | Evoker | Wizard | Potent Cantrip — a save-for-none damage cantrip still deals half on a successful save (`resolveSpell.ts` `save-damage`) |
 | Path of the Berserker | Barbarian | Frenzy — one extra attack each turn while Raging (`CombatSession.ts` `beginTurn`) |
 
-Not yet wired: Thief, College of Lore (Cutting Words — needs a reaction window), Oath of
+College of Lore's Cutting Words is **WIRED** — `game/combat/reactions.ts` (`cutting-words`
+reaction, policy-only): spends a Bardic Inspiration use on an `attack-hit` for a `rollDelta`
+die against the attacker's roll (attack-roll use only; the save/check use is deferred).
+
+Not yet wired: Thief, Oath of
 Devotion (Sacred Weapon — Channel Divinity + a timed buff), Warrior of the Open Hand,
 Circle of the Land, Draconic Sorcery, Fiend Patron — each needs an engine capability or
 a class this game doesn't fully support yet.

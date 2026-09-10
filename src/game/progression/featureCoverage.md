@@ -46,10 +46,11 @@ Damage Resistance is consumed in `resolveAttack.ts` and `spellDamage.ts`
 - Stonecunning, Trance, Halfling Nimbleness, Naturally Stealthy, Powerful Build.
 - Breath Weapon in the auto-resolve loop (`turnLoop`) — offered only in the
   interactive `CombatSession`; the AI never chooses it.
-- Giant Ancestry (Goliath) reaction/teleport boons — Stone's Endurance, Storm's
-  Thunder, Cloud's Jaunt — not offered; they need a reaction window. Frost's
-  Chill's speed-reduction rider is also skipped (movement is band-abstract);
-  it deals its +1d6 cold.
+- Giant Ancestry (Goliath) reaction boons — Stone's Endurance and Storm's Thunder
+  are **wired** (offerable lineages, resolved by `game/combat/reactions.ts`).
+  Cloud's Jaunt (teleport) is still deferred (needs a mover-mutation reaction
+  effect). Frost's Chill's speed-reduction rider is still skipped (movement is
+  band-abstract); it deals its +1d6 cold.
 - Healer in the auto-resolve loop (`turnLoop`) — the `healKit` action is offered
   only in the interactive `CombatSession`; the AI never patches an ally up.
 - Crafter / Musician's tool & instrument proficiencies are recorded, but there is

@@ -23,5 +23,8 @@ resolution shape that doesn't exist yet.
   Spiritual Weapon) — currently applied once, not maintained round to round.
 - Summoning spells (Conjure Animals, Spiritual Weapon) — need a combatant-spawn path.
 - Movement / control terrain (Web, Grease, Spike Growth) — need band/zone hazards.
-- Reaction spells (Shield, Counterspell, Absorb Elements) — need a reaction window.
+- Reaction spells — **Shield is wired** (via the reaction subsystem, `game/combat/reactions.ts`,
+  policy-only). Counterspell and Absorb Elements are still deferred: Counterspell needs a
+  `spell-declared` window plus a monster spellcasting path (`resolveSpell` is PC-only);
+  Absorb Elements has no bundled 2024-SRD spell data.
 - Healing over time (Healing Spirit, Aura of Vitality).

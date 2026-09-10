@@ -19,14 +19,19 @@ No light model exists; rooms have no illumination state.
 - **Trance** (Elf) — 4-hour long rest; immunity to magical sleep. Needs a rest that models
   sleep plus a sleep condition for spells to target.
 
-## 3. Reaction window in the turn loop
+## 3. Reaction window in the turn loop — SHIPPED (policy-only)
 
-`CombatSession` turns are act-once; there is no reaction step.
+`CombatSession` now has a reaction subsystem (`game/combat/reactions.ts`): a per-creature
+"one reaction per round" budget, typed trigger windows the attack resolver emits into, and a
+`ReactionResolver`. v1 is **policy-only** — `suggest()` / `runToEnd` answer every reaction;
+there is no human prompt. See `docs/plans/2026-09-09-001-feat-reactions-system-plan.md`.
 
-- **Giant Ancestry reaction boons** (Goliath) — Stone's Endurance (reaction: reduce damage),
-  Storm's Thunder (reaction: thunder damage to whoever hit you), Cloud's Jaunt (bonus-action
-  teleport 30 ft — partly covered by band moves). Only the three _rider_ boons (Fire's Burn /
-  Frost's Chill / Hill's Tumble) are wired.
+- **Giant Ancestry reaction boons** (Goliath) — Stone's Endurance and Storm's Thunder are
+  **wired** (offerable lineages; the reaction resolver reads the trait). **Cloud's Jaunt**
+  (teleport) is still deferred — it needs a mover-mutation `ReactionOutcome` shape.
+- Still deferred on the reaction window: **Counterspell** (needs a `spell-declared` window
+  _and_ a monster spellcasting path — `resolveSpell` is PC-only today), **Absorb Elements**
+  (no bundled SRD spell data), and the **interactive prompt** (v1 is policy-only).
 - **Magic Initiate / lineage free-casts** — modelled as a generic bonus spell slot for a
   non-caster. A true "once per long rest without a slot" needs a per-spell use counter.
 
