@@ -1,8 +1,12 @@
 /**
- * Reaction subsystem regression suite. Seeded dice throughout (memory: fresh-dice-seeded-world).
+ * Reaction subsystem regression suite (R26). Seeded dice throughout — memory:
+ * fresh-dice-seeded-world.
  *
- * Covers the U1–U3 slice: the resolver's budget/eligibility/decide contract, the per-round
- * reaction budget on CombatSession, and the opportunity attack folded into that budget (AE1).
+ * Covers: the resolver's budget/eligibility/decide contract; the per-round reaction budget on
+ * CombatSession; the attack-resolver trigger hooks; the wired reactions — opportunity attack
+ * (AE1), Protection (F4), Uncanny Dodge (AE5), Cutting Words, Stone's Endurance, Storm's
+ * Thunder, Shield (AE2), Hellish Rebuke (AE4), the lightning aura (AE7); the incapacity gate
+ * (AE6); the policy knob and runToEnd (F5).
  *
  * @module tests/game/reactions
  */
@@ -547,6 +551,75 @@ describe('reaction policy and the auto-player', () => {
     resolver.resolve({ kind: 'attack-hit', attackerId: 'Bram', defenderId: 'Goblin 1', natural: 15, total: 20, targetAC: 15 });
     const monReactions = enc.slot('Goblin 1') && resolver.drainRetaliations();
     expect(monReactions).toEqual([]);
+  });
+
+  test('Covers AE6. a stunned bard offers no Cutting Words', async () => {
+    const choices = [
+      { name: 'Lyric', species: 'Human', class: 'Bard', background: 'Entertainer', skillProficiencies: ['Performance', 'Persuasion', 'Acrobatics'], abilityScoreIncrease: { cha: 2, dex: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A' },
+      { name: 'Mate', species: 'Human', class: 'Fighter', background: 'Soldier', skillProficiencies: ['Athletics', 'Perception'], abilityScoreIncrease: { str: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A' },
+    ];
+    const party = await createParty(
+      choices,
+      choices.map((c, i) => rollAndAssignAbilityScores('cw', i, 0, { name: c.class, saving_throws: [] }).scores),
+      srdFinders,
+    );
+    await (await import('../helpers/combatScenario')).levelParty(party, 3); // Lore + inspiration pool
+    const { enc } = await scenario({
+      seed: 'cw',
+      party,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Lyric: { x: 4, y: 5 }, Mate: { x: 5, y: 4 } },
+    });
+    const lyric = enc.slot('Lyric')!.ref as Character;
+    lyric.addCondition('Stunned');
+    const hooks = makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+    const out = hooks.onAttackHit({
+      kind: 'attack-hit',
+      attackerId: 'Goblin 1',
+      defenderId: 'Mate',
+      natural: 15,
+      total: 18,
+      targetAC: 16,
+    });
+    expect(out).toEqual([]); // incapacitated ⇒ no reaction
+  });
+
+  test('Stone’s Endurance reduces a hit by 1d12 + CON and spends a Giant’s Might charge', async () => {
+    const choices = [
+      { name: 'Boulder', species: 'Goliath', class: 'Barbarian', background: 'Soldier', skillProficiencies: ['Athletics', 'Intimidation'], abilityScoreIncrease: { str: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A', speciesLineage: "Stone's Endurance" },
+      { name: 'Pal', species: 'Human', class: 'Fighter', background: 'Soldier', skillProficiencies: ['Athletics', 'Perception'], abilityScoreIncrease: { str: 2, con: 1 }, classEquipmentChoice: 'A', backgroundEquipmentChoice: 'A' },
+    ];
+    const party = await createParty(
+      choices,
+      choices.map((c, i) => rollAndAssignAbilityScores('se', i, 0, { name: c.class, saving_throws: [] }).scores),
+      srdFinders,
+    );
+    const { enc } = await scenario({
+      seed: 'se',
+      party,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Boulder: { x: 4, y: 5 }, Pal: { x: 5, y: 4 } },
+    });
+    const boulder = enc.slot('Boulder')!.ref as Character;
+    boulder.hp = Math.floor(boulder.maxHP * 0.3); // dangerous ⇒ policy fires
+    const mightBefore = boulder.getResource("Giant's Might")?.current ?? 0;
+    expect(mightBefore).toBeGreaterThan(0);
+    const hooks = makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+    const out = hooks.onDamagePending({
+      kind: 'damage-pending',
+      sourceId: 'Goblin 1',
+      targetId: 'Boulder',
+      amount: 18,
+      damageType: 'slashing',
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe('damageAmount');
+    if (out[0].kind === 'damageAmount') expect(out[0].amount).toBeLessThan(18);
+    expect(boulder.getResource("Giant's Might")?.current).toBe(mightBefore - 1);
   });
 
   test('Covers F5. runToEnd resolves a fight with reactions active and never stalls', async () => {
