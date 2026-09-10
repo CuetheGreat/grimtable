@@ -21,6 +21,7 @@ import {
   resolvePcAttack,
   withMod,
 } from './resolveAttack';
+import { ReactionResolver } from './reactions';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveHazard } from './resolveHazard';
 import { resolveDeathSaveTurn } from './deathSaves';
@@ -185,6 +186,9 @@ export class CombatSession {
   private turn: TurnState;
   private dodgers = new Set<string>();
   private stabilized = new Set<string>();
+  /** Per-round reaction budget: creature slot id → its one reaction is spent until its next turn. */
+  private reactionSpent = new Set<string>();
+  private reactions!: ReactionResolver;
   /** PC name → the round in which they last rolled a death save, so each rolls at most once per round. */
   private deathSaveRound = new Map<string, number>();
   private lastRound = 0;
@@ -211,6 +215,12 @@ export class CombatSession {
     this.book = opts.spellbook;
     this.aura = opts.aura;
     this.autoStabilizeLeft = opts.autoStabilizeCharges ?? 0;
+    this.reactions = new ReactionResolver({
+      enc: this.enc,
+      log: this.log,
+      reactionSpent: this.reactionSpent,
+      book: this.book,
+    });
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
@@ -1038,6 +1048,8 @@ export class CombatSession {
   /* -- turn engine -- */
 
   private beginTurn(actorId: string): TurnState {
+    // 5e: you regain your reaction at the start of your turn.
+    this.reactionSpent.delete(actorId);
     const slot = this.enc.slot(actorId)!;
     const isPC = slot.ref instanceof Character;
     // Monsters carry no `feetLeft` budget by design: their only movement is the single
@@ -1211,7 +1223,7 @@ export class CombatSession {
         }
         if (this.isOver() || isDown()) return 'stop';
         provokedBy.push(...provokers);
-        this.resolveOpportunity(moverId, provokers);
+        this.resolveOpportunity(moverId, provokers, sq);
         if (this.isOver() || isDown()) return 'stop';
       },
     });
@@ -1282,22 +1294,44 @@ export class CombatSession {
     this.gasPoisoned.clear();
   }
 
-  private resolveOpportunity(moverId: string, provokers: string[]): void {
+  /**
+   * Each provoker gets one opportunity attack at the fleeing mover — now routed through the
+   * reaction budget (R7): a creature that already spent its reaction this round cannot swing.
+   * The {@link ReactionResolver} owns eligibility, the budget, and the `reaction` log line; this
+   * method executes the swing an `opportunity-attack` outcome asks for.
+   */
+  private resolveOpportunity(moverId: string, provokers: string[], toSq: Coord): void {
     if (this.dodgers.has(`disengage:${moverId}`)) return;
+    const fromSq = this.enc.posOf(moverId);
     for (const pid of provokers) {
       if (this.isOver()) return;
-      const slot = this.enc.slot(pid);
-      if (!slot || this.enc.isDown(slot) || slot.ref.isIncapacitated()) continue;
-      if (slot.ref instanceof Monster) {
-        const profile =
-          slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
-        if (profile)
-          resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
-      } else {
-        // A PC gets one melee weapon swing at the fleeing monster.
-        const { melee } = resolveWeapons(slot.ref);
-        resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee });
+      const outcomes = this.reactions.resolve({
+        kind: 'move-provokes',
+        moverId,
+        provokerId: pid,
+        fromSq,
+        toSq,
+      });
+      for (const o of outcomes) {
+        if (o.kind === 'retaliation' && o.packet === 'attack' && o.targetId === moverId) {
+          this.performOpportunitySwing(pid, moverId);
+          if (this.isOver()) return;
+        }
       }
+    }
+  }
+
+  private performOpportunitySwing(pid: string, moverId: string): void {
+    const slot = this.enc.slot(pid);
+    if (!slot || this.enc.isDown(slot) || slot.ref.isIncapacitated()) return;
+    if (slot.ref instanceof Monster) {
+      const profile =
+        slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
+      if (profile)
+        resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, this.dodgeMod(moverId));
+    } else {
+      const { melee } = resolveWeapons(slot.ref);
+      resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee });
     }
   }
 

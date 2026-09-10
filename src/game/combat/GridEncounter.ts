@@ -370,6 +370,12 @@ export class GridEncounter {
     return this.cellGap(this.mustSlot(aId), this.mustSlot(bId)) * 5;
   }
 
+  /** Every combatant id on the board, living or not — the enumeration the reaction resolver
+   *  walks to find eligible reactors. */
+  allCombatantIds(): string[] {
+    return [...this.slots.values()].map((s) => s.id);
+  }
+
   /** Living combatants any of whose squares are within `feet` of `center` (Chebyshev). */
   combatantsInRadius(center: Coord, feet: number): GridSlot[] {
     return [...this.slots.values()].filter(

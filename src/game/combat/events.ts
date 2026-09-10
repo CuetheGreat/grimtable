@@ -43,6 +43,22 @@ export type CombatEvent =
   | { kind: 'stabilized'; who: string }
   | { kind: 'defeated'; who: string; xp: number }
   | { kind: 'concentration'; who: string; spell: string; broken: boolean; dc?: number }
+  | {
+      kind: 'reaction';
+      /** The reacting creature's slot id. */
+      who: string;
+      /** The {@link module:game/combat/reactions} `ReactionKind` id that fired. */
+      reaction: string;
+      /** Which trigger window it fired on. */
+      trigger:
+        | 'move-provokes'
+        | 'attack-declared'
+        | 'attack-hit'
+        | 'damage-pending'
+        | 'damage-taken';
+      /** Short human-readable effect ("+5 AC", "2d10 fire back"). */
+      detail?: string;
+    }
   | { kind: 'end'; outcome: 'party-victory' | 'party-defeat'; xpEarned: number };
 
 export class CombatLog {

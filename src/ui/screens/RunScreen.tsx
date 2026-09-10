@@ -3238,6 +3238,8 @@ function logTone(e: CombatEvent): string {
       return 'var(--brass-lit)';
     case 'turn':
       return 'var(--ash)';
+    case 'reaction':
+      return 'var(--brass-lit)';
     default:
       return 'var(--bone-dim)';
   }
@@ -3361,6 +3363,8 @@ function formatEvent(e: CombatEvent): string {
       return `${e.who} is defeated (+${e.xp} XP).`;
     case 'concentration':
       return `${e.who} ${e.broken ? 'loses' : 'begins'} concentration on ${e.spell}.`;
+    case 'reaction':
+      return `${e.who} reacts — ${e.reaction}${e.detail ? ` (${e.detail})` : ''}.`;
     case 'condition':
       return `${e.who}: ${e.condition}${e.applied ? '' : ` (${e.note ?? 'no effect'})`}`;
     case 'move':
