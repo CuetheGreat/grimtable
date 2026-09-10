@@ -1406,6 +1406,7 @@ export class GameStateManager {
         },
         aura: this.combatAura(),
         autoStabilizeCharges: this.autoStabilizeCharges,
+        reactionAuras: this.mods.meleeRetaliationLightning ? ['lightning-retaliation'] : [],
       });
       this.phase = 'combat';
       // The session may have already ended (e.g. a one-sided open); settle immediately.
@@ -2633,6 +2634,7 @@ export class GameStateManager {
       },
       aura: this.combatAura(),
       autoStabilizeCharges: this.autoStabilizeCharges,
+      reactionAuras: this.mods.meleeRetaliationLightning ? ['lightning-retaliation'] : [],
     });
     this.phase = 'combat';
     return this.settleCombatIfOver();

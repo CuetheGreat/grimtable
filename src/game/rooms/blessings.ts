@@ -30,6 +30,9 @@ export interface RunModifiers {
   shortRestClearsExhaustion: boolean;
   /** The Keeper's Passkey: locked doors open on entry with no check. */
   freeLockOpen: boolean;
+  /** The Stormcaller's Thornmantle: a melee attacker that hits a PC takes 1d8 lightning
+   *  (a budget-exempt retaliation reaction — see game/combat/reactions). */
+  meleeRetaliationLightning: boolean;
 }
 
 export const defaultRunModifiers = (): RunModifiers => ({
@@ -42,6 +45,7 @@ export const defaultRunModifiers = (): RunModifiers => ({
   bonusMaxHpPerLevel: 0,
   shortRestClearsExhaustion: false,
   freeLockOpen: false,
+  meleeRetaliationLightning: false,
 });
 
 export type BlessingRarity = 'lesser' | 'greater';

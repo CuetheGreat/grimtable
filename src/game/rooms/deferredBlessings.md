@@ -35,8 +35,11 @@ field, or a room feature from a later phase. Companion to `deferredMechanics.md`
 - **Casters: +1 spell save DC** — needs a spell-DC hook in `resolveSpell` keyed to a run flag.
 - **Martials: free extra band-step (near→melee)** — needs `TurnState.bandStepsLeft` seeded higher
   from a run flag.
-- **Attackers that hit you take 1d8 lightning** — needs a retaliation reaction in the
-  monster-attack resolution path.
+- **Attackers that hit you take 1d8 lightning** — the *mechanism* is now wired: a budget-exempt
+  `lightning-retaliation` reaction (`game/combat/reactions.ts`), gated on
+  `RunModifiers.meleeRetaliationLightning` → `CombatOptions.reactionAuras`. Not yet slotted into
+  the Stormcaller catalogue — the god has its full 1-greater/2-lesser complement, so shipping it
+  means displacing an existing Stormcaller blessing (a product call for a follow-up).
 
 ## The Keeper of Doors
 - **Reveal all room types 2 floors ahead** — no-op today (the descent map already shows every

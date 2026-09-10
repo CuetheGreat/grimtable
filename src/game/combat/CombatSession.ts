@@ -174,6 +174,8 @@ export interface CombatOptions {
   /** Shrine of the Fallen: the first N PCs to drop this fight auto-stabilize instead of rolling
    * death saves. `autoStabilizeUsed()` reports how many were spent. */
   autoStabilizeCharges?: number;
+  /** Active budget-exempt reaction auras from blessings/items (e.g. 'lightning-retaliation'). */
+  reactionAuras?: string[];
 }
 
 /** Synthetic trait carrying a party aura's round-1 attack bonus; stripped once round 2 opens. */
@@ -221,6 +223,7 @@ export class CombatSession {
       log: this.log,
       reactionSpent: this.reactionSpent,
       book: this.book,
+      activeAuras: new Set(opts.reactionAuras ?? []),
     });
     this.hooks = makeReactionHooks(this.reactions);
     this.turn = this.beginTurn(enc.currentActorName());

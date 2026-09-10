@@ -101,6 +101,8 @@ export interface ReactionContext {
   enc: GridEncounter;
   log: CombatLog;
   book?: Spellbook;
+  /** Active budget-exempt reaction auras this fight (e.g. 'lightning-retaliation'). */
+  activeAuras: ReadonlySet<string>;
   /** The combatant being offered this reaction. */
   reactorId: string;
 }
@@ -151,6 +153,8 @@ export interface ReactionResolverDeps {
   /** The session's per-round reaction budget: creature id → reaction already spent this round. */
   reactionSpent: Set<string>;
   book?: Spellbook;
+  /** Active budget-exempt reaction auras (blessings/items). */
+  activeAuras?: ReadonlySet<string>;
 }
 
 /** A `retaliation` outcome plus the creature and kind that produced it, queued for the session
@@ -172,6 +176,7 @@ export class ReactionResolver {
   private readonly log: CombatLog;
   private readonly reactionSpent: Set<string>;
   private readonly book?: Spellbook;
+  private readonly activeAuras: ReadonlySet<string>;
   /** Retaliation outcomes waiting for the session to resolve them post-attack. */
   private retaliations: QueuedRetaliation[] = [];
 
@@ -180,6 +185,7 @@ export class ReactionResolver {
     this.log = deps.log;
     this.reactionSpent = deps.reactionSpent;
     this.book = deps.book;
+    this.activeAuras = deps.activeAuras ?? new Set();
   }
 
   /**
@@ -198,6 +204,7 @@ export class ReactionResolver {
           enc: this.enc,
           log: this.log,
           book: this.book,
+          activeAuras: this.activeAuras,
           reactorId,
         };
         if (!kind.eligible(ctx)) continue;
@@ -419,6 +426,90 @@ const STORMS_THUNDER: ReactionKind = {
   },
 };
 
+/** The lowest spell-slot level >= `min` the character can still spend, or 0 if none. */
+function lowestSlot(ref: Character, min = 1): number {
+  for (let lvl = min; lvl < ref.spellSlots.length; lvl++) {
+    if ((ref.spellSlots[lvl] ?? 0) > 0) return lvl;
+  }
+  return 0;
+}
+
+const knowsSpell = (ref: Character, slug: string) =>
+  ref.spellsPrepared.includes(slug) || ref.cantripsKnown.includes(slug);
+
+// Shield (spell) — +5 AC re-compare against the triggering attack; costs a level-1+ slot.
+const SHIELD_SPELL: ReactionKind = {
+  id: 'shield-spell',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'attack-hit') return false;
+    if (ctx.reactorId !== ctx.trigger.defenderId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    if (!me || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
+    if (me.ref.isIncapacitated()) return false;
+    return knowsSpell(me.ref, 'shield') && lowestSlot(me.ref, 1) > 0;
+  },
+  decide(ctx) {
+    // Only worth a slot when the hit is close (a re-compare with +5 AC can flip it) AND the
+    // hit is dangerous.
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'attack-hit' }>;
+    if (t.total - t.targetAC > 4) return false; // +5 can't turn this into a miss
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    return me.hp <= me.maxHP * REACTION_POLICY.wouldDownFraction;
+  },
+  apply(ctx) {
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    me.expendSlot(lowestSlot(me, 1) || 1);
+    return { kind: 'acBonus', amount: 5 };
+  },
+};
+
+// Hellish Rebuke (spell) — 2d10 fire back at a visible attacker; costs a level-1+ slot.
+const HELLISH_REBUKE: ReactionKind = {
+  id: 'hellish-rebuke',
+  budgetExempt: false,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'damage-taken') return false;
+    if (ctx.reactorId !== ctx.trigger.targetId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    const attacker = ctx.enc.slot(ctx.trigger.sourceId);
+    if (!me || !attacker || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
+    if (me.ref.isIncapacitated()) return false;
+    return knowsSpell(me.ref, 'hellish-rebuke') && lowestSlot(me.ref, 1) > 0;
+  },
+  decide(ctx) {
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    return me.hp <= me.maxHP * 0.5; // when bloodied
+  },
+  apply(ctx) {
+    const me = ctx.enc.slot(ctx.reactorId)!.ref as Character;
+    me.expendSlot(lowestSlot(me, 1) || 1);
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-taken' }>;
+    return { kind: 'retaliation', packet: 'damage', targetId: t.sourceId, dice: '2d10', damageType: 'fire' };
+  },
+};
+
+// The Stormcaller's Thornmantle blessing — 1d8 lightning to a melee attacker. Budget-exempt:
+// it is an aura, not the wearer's one reaction.
+const LIGHTNING_RETALIATION: ReactionKind = {
+  id: 'lightning-retaliation',
+  budgetExempt: true,
+  eligible(ctx) {
+    if (ctx.trigger.kind !== 'damage-taken') return false;
+    if (!ctx.activeAuras.has('lightning-retaliation')) return false;
+    if (ctx.reactorId !== ctx.trigger.targetId) return false;
+    const me = ctx.enc.slot(ctx.reactorId);
+    const attacker = ctx.enc.slot(ctx.trigger.sourceId);
+    if (!me || !attacker || !(me.ref instanceof Character)) return false;
+    return chebyshevFeet(me.pos, attacker.pos) <= 5; // melee attacker only
+  },
+  decide: () => true,
+  apply(ctx) {
+    const t = ctx.trigger as Extract<ReactionTrigger, { kind: 'damage-taken' }>;
+    return { kind: 'retaliation', packet: 'damage', targetId: t.sourceId, dice: '1d8', damageType: 'lightning' };
+  },
+};
+
 /**
  * (Re)register every built-in reaction kind. Called once at module load, and by tests that
  * used {@link __resetReactions} to install stub kinds and want the real ones back.
@@ -431,6 +522,9 @@ export function registerBuiltinReactions(): void {
     CUTTING_WORDS,
     STONES_ENDURANCE,
     STORMS_THUNDER,
+    SHIELD_SPELL,
+    HELLISH_REBUKE,
+    LIGHTNING_RETALIATION,
   ];
   for (const k of kinds) {
     if (!REGISTRY.some((r) => r.id === k.id)) REGISTRY.push(k);

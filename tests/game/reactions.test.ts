@@ -368,3 +368,124 @@ describe('feature reactions', () => {
     expect(again).toEqual([]);
   });
 });
+
+// --- Spell + blessing reactions (U7) --------------------------------------------------------
+
+describe('spell and blessing reactions', () => {
+  const withResolver = (enc: GridEncounter) =>
+    makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+
+  test('Covers AE2. Shield negates a marginal hit and spends a slot + the reaction', async () => {
+    const { enc } = await scenario({
+      seed: 'shield',
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Wren: { x: 4, y: 5 } },
+    });
+    const wren = enc.slot('Wren')!.ref as Character;
+    wren.spellsPrepared = [...wren.spellsPrepared, 'shield'];
+    wren.spellSlots = [0, 2, 0];
+    wren.hp = 3; // dangerously low ⇒ policy will cast
+    const hooks = withResolver(enc);
+
+    // Marginal hit: total beats AC by 2.
+    const out = hooks.onAttackHit({
+      kind: 'attack-hit',
+      attackerId: 'Goblin 1',
+      defenderId: 'Wren',
+      natural: 12,
+      total: wren.effectiveAC() + 2,
+      targetAC: wren.effectiveAC(),
+    });
+    expect(out).toEqual([{ kind: 'acBonus', amount: 5 }]);
+    expect(wren.spellSlots[1]).toBe(1); // one 1st-level slot spent
+  });
+
+  test('Covers AE6. a downed wizard offers no Shield', async () => {
+    const { enc } = await scenario({
+      seed: 'shield-down',
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Wren: { x: 4, y: 5 } },
+    });
+    const wren = enc.slot('Wren')!.ref as Character;
+    wren.spellsPrepared = [...wren.spellsPrepared, 'shield'];
+    wren.spellSlots = [0, 2, 0];
+    wren.hp = 0; // unconscious
+    const out = withResolver(enc).onAttackHit({
+      kind: 'attack-hit',
+      attackerId: 'Goblin 1',
+      defenderId: 'Wren',
+      natural: 12,
+      total: wren.effectiveAC() + 1,
+      targetAC: wren.effectiveAC(),
+    });
+    expect(out).toEqual([]);
+  });
+
+  test('Covers AE4. Hellish Rebuke fires after a damaging hit, not a miss', async () => {
+    const { enc } = await scenario({
+      seed: 'rebuke',
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Wren: { x: 4, y: 5 } },
+    });
+    const wren = enc.slot('Wren')!.ref as Character;
+    wren.spellsPrepared = [...wren.spellsPrepared, 'hellish-rebuke'];
+    wren.spellSlots = [0, 2, 0];
+    wren.hp = Math.floor(wren.maxHP * 0.4); // bloodied ⇒ policy fires
+    const resolver = new ReactionResolver({
+      enc,
+      log: new CombatLog(),
+      reactionSpent: new Set<string>(),
+    });
+    const hooks = makeReactionHooks(resolver);
+
+    hooks.onDamageTaken({
+      kind: 'damage-taken',
+      sourceId: 'Goblin 1',
+      targetId: 'Wren',
+      amount: 4,
+      damageType: 'slashing',
+    });
+    const q = resolver.drainRetaliations();
+    expect(q).toEqual([
+      {
+        reactorId: 'Wren',
+        reactionId: 'hellish-rebuke',
+        outcome: { kind: 'retaliation', packet: 'damage', targetId: 'Goblin 1', dice: '2d10', damageType: 'fire' },
+      },
+    ]);
+    expect(wren.spellSlots[1]).toBe(1);
+  });
+
+  test('Covers AE7. the lightning blessing hits every melee attacker, ignoring the reaction budget', async () => {
+    const { enc } = await scenario({
+      seed: 'thorn',
+      combat: { reactionAuras: ['lightning-retaliation'] },
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Bram: { x: 4, y: 5 } },
+    });
+    const spent = new Set<string>(['Bram']); // Bram already used a reaction this round
+    const resolver = new ReactionResolver({
+      enc,
+      log: new CombatLog(),
+      reactionSpent: spent,
+      activeAuras: new Set(['lightning-retaliation']),
+    });
+    makeReactionHooks(resolver).onDamageTaken({
+      kind: 'damage-taken',
+      sourceId: 'Goblin 1',
+      targetId: 'Bram',
+      amount: 5,
+      damageType: 'slashing',
+    });
+    expect(resolver.drainRetaliations()).toEqual([
+      {
+        reactorId: 'Bram',
+        reactionId: 'lightning-retaliation',
+        outcome: { kind: 'retaliation', packet: 'damage', targetId: 'Goblin 1', dice: '1d8', damageType: 'lightning' },
+      },
+    ]);
+    expect(spent.has('Bram')).toBe(true); // unchanged — aura reactions don't spend the budget
+  });
+});
