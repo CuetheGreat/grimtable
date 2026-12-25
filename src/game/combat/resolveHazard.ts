@@ -10,6 +10,7 @@
  */
 
 import { rollDamage } from '../../engine/dice';
+import { TUNING } from '../config/tuning';
 import type { GridEncounter } from './GridEncounter';
 import type { CombatLog } from './events';
 import { HAZARDS, type HazardKind, type HazardZone } from './hazards';
@@ -111,7 +112,6 @@ export function resolveHazard(
 
   if (dice) {
     const dmg = rollHazardDamage(dice);
-    dealDamage(enc, actorId, dmg, log, type);
     // Emit as an attack-shaped event (the Magic Missile / auto-damage precedent in resolveSpell)
     // rather than misusing the `save` event shape, which renders a malformed log line.
     log.push({
@@ -127,6 +127,39 @@ export function resolveHazard(
       damageType: type,
       mode: 'normal',
     });
+    dealDamage(enc, actorId, dmg, log, type);
   }
   return {};
+}
+
+/** Dice for being pushed off a drop of `steps` (5 ft each): 1d6 per 10 ft, or null if it's safe. */
+export const fallDice = (steps: number): string | null =>
+  steps > TUNING.GRID.SAFE_DROP ? `${Math.floor(steps / 2)}d6` : null;
+
+/** `actorId` has just been pushed off a drop of `steps`. It lands hurt and Prone. */
+export function resolveFall(
+  enc: GridEncounter,
+  actorId: string,
+  steps: number,
+  log: CombatLog,
+): void {
+  const slot = enc.slot(actorId);
+  const dice = fallDice(steps);
+  if (!dice || !slot || enc.isDown(slot) || enc.flies(actorId)) return;
+  const dmg = rollHazardDamage(dice);
+  log.push({
+    kind: 'attack',
+    attacker: 'Fall',
+    target: slot.ref.name,
+    weapon: 'Fall',
+    natural: 0,
+    total: 0,
+    targetAC: 0,
+    outcome: 'hit',
+    damage: dmg,
+    damageType: 'bludgeoning',
+    mode: 'normal',
+  });
+  dealDamage(enc, actorId, dmg, log, 'bludgeoning');
+  if (!enc.isDown(slot)) applyCondition(enc, actorId, 'Prone', log, { roundsRemaining: 1 });
 }

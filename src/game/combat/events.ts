@@ -24,6 +24,8 @@ export type CombatEvent =
       mode: 'normal' | 'advantage' | 'disadvantage';
       /** Cover the target had from board obstacles, when it changed the AC the attack faced. */
       cover?: 'half' | 'three-quarters';
+      /** The attacker stood above the target and got the bonus for it. */
+      highGround?: true;
     }
   | {
       kind: 'save';

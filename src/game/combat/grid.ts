@@ -285,10 +285,12 @@ export interface MoveOpts {
   bounds: { width: number; height: number };
   /** Can a mover pass *through* this square? Walls false; enemy-occupied false; ally-occupied true. */
   passable: (c: Coord) => boolean;
-  /** Feet spent to enter this square (5 open, 10 difficult terrain). */
-  costAt: (c: Coord) => number;
+  /** Feet spent to enter this square (5 open, 10 difficult terrain) from the one before it. */
+  costAt: (c: Coord, from: Coord) => number;
   /** Squares a mover may not *end* on (any occupied square). */
   blockStop: (c: Coord) => boolean;
+  /** Squares of height between a mover standing at `a` and whatever is at `dest`. */
+  heightGap?: (a: Coord, dest: Coord) => number;
 }
 
 export interface ReachEntry {
@@ -322,7 +324,7 @@ export function reachable(start: Coord, budgetFt: number, opts: MoveOpts): Map<s
     }
     for (const nb of neighbors8(cur.c)) {
       if (!inBounds(nb, opts.bounds) || !opts.passable(nb)) continue;
-      const nc = cur.cost + opts.costAt(nb);
+      const nc = cur.cost + opts.costAt(nb, cur.c);
       if (nc > budgetFt) continue;
       const nbKey = ckey(nb);
       if (nc < (best.get(nbKey) ?? Infinity)) {
@@ -354,7 +356,7 @@ export function pathTo(start: Coord, dest: Coord, opts: MoveOpts): Coord[] | nul
       if (!inBounds(nb, opts.bounds)) continue;
       const nbKey = ckey(nb);
       if (nbKey !== destKey && !opts.passable(nb)) continue;
-      const nc = cur.cost + opts.costAt(nb);
+      const nc = cur.cost + opts.costAt(nb, cur.c);
       if (nc < (best.get(nbKey) ?? Infinity)) {
         best.set(nbKey, nc);
         prev.set(nbKey, cur.c);
@@ -375,9 +377,9 @@ export function pathTo(start: Coord, dest: Coord, opts: MoveOpts): Coord[] | nul
 }
 
 /** Feet spent walking `path` (the cost of entering every square after the first). */
-export function pathCostFt(path: Coord[], costAt: (c: Coord) => number): number {
+export function pathCostFt(path: Coord[], costAt: MoveOpts['costAt']): number {
   let cost = 0;
-  for (let i = 1; i < path.length; i++) cost += costAt(path[i]);
+  for (let i = 1; i < path.length; i++) cost += costAt(path[i], path[i - 1]);
   return cost;
 }
 
@@ -399,7 +401,13 @@ export function stepToward(
   let full: Coord[] | null;
   if (!inBounds(dest, opts.bounds) || !opts.passable(dest) || opts.blockStop(dest)) {
     const gap = (a: Coord) =>
-      Math.max(a.x - dest.x, dest.x - (a.x + size - 1), a.y - dest.y, dest.y - (a.y + size - 1));
+      Math.max(
+        a.x - dest.x,
+        dest.x - (a.x + size - 1),
+        a.y - dest.y,
+        dest.y - (a.y + size - 1),
+        opts.heightGap?.(a, dest) ?? 0,
+      );
     const options = [...reachable(start, Infinity, opts).values()].filter(
       (r) => gap(r.pos) < gap(start),
     );
@@ -412,7 +420,7 @@ export function stepToward(
   let cost = 0;
   let lastLegal = 0;
   for (let i = 1; i < full.length; i++) {
-    cost += opts.costAt(full[i]);
+    cost += opts.costAt(full[i], full[i - 1]);
     if (cost > budgetFt) break;
     if (!opts.blockStop(full[i])) lastLegal = i;
   }

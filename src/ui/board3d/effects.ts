@@ -117,7 +117,7 @@ export function makeEffects(scene: Scene, track: Tracker) {
     const color = new Color(styleOf(type).colors[0]);
     track(wait, 380, (t) => {
       glow.color.copy(color);
-      glow.position.set(at.x, 1.4, at.z);
+      glow.position.set(at.x, at.y + 1.1, at.z);
       glow.intensity = power * (1 - t) * (1 - t);
     });
   };
@@ -243,7 +243,7 @@ export function makeEffects(scene: Scene, track: Tracker) {
       RAY,
       new MeshBasicMaterial({ color, transparent: true, depthWrite: false }),
     );
-    mesh.position.set(at.x, 1.6, at.z);
+    mesh.position.set(at.x, at.y + 1.2, at.z);
     show(mesh, wait, 420, (t) => {
       const wide = 0.34 * Math.sin(Math.PI * Math.sqrt(t));
       mesh.scale.set(wide, 3.2, wide);

@@ -49,6 +49,10 @@ export const TUNING = {
    */
   GRID: {
     START_SEPARATION: 6,
+    /** Bonus to hit anyone standing on lower ground. */
+    HIGH_GROUND_TO_HIT: 2,
+    /** Steps (5 ft each) a creature can drop without climbing down or, if pushed, being hurt. */
+    SAFE_DROP: 1,
   },
 
   /**

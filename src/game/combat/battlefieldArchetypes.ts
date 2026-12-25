@@ -1,6 +1,7 @@
 /**
  * Combat-board archetypes: hand-authored structural layouts (open cavern, pillared hall,
- * chokepoint corridor, chasm split) that stamp walls / difficult terrain / half-cover into a
+ * chokepoint corridor, chasm split, ledge, dais, sunken pit) that stamp walls / difficult terrain /
+ * half-cover / height into a
  * {@link Battlefield}, the encounter-feature derivation the selector keys off, the seeded
  * weighted picker, the flood-fill connectivity guarantee, and the typed hazard overlay.
  *
@@ -88,6 +89,20 @@ const setDifficult = (bf: Battlefield, x: number, y: number): void => {
 };
 const setCover = (bf: Battlefield, x: number, y: number): void => {
   if (inb(bf, x, y) && !bf.wall[bidx(bf, x, y)]) bf.halfCover[bidx(bf, x, y)] = true;
+};
+
+/** Raise (or sink) a w x h block to `steps` of 5 ft. */
+const setHeight = (
+  bf: Battlefield,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  steps: number,
+): void => {
+  bf.elevation ??= new Int8Array(bf.width * bf.height);
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) if (inb(bf, x, y)) bf.elevation[bidx(bf, x, y)] = steps;
 };
 
 const midRow = (bf: Battlefield): number => Math.floor(bf.height / 2);
@@ -189,6 +204,13 @@ const chokepointCorridor: Archetype = {
 /** The column the chasm divide occupies — fixed (not seeded) so `stamp` and `startBands` agree. */
 const chasmDivideX = (bf: Battlefield): number => Math.floor(bf.width / 2);
 
+/** Deployment either side of a feature in the middle five columns. */
+function facingBands(bf: Battlefield): { party: Coord[]; monsters: Coord[] } {
+  const mid = chasmDivideX(bf);
+  const cols = (...at: number[]) => columnBand(bf, at.map((x) => clampCol(bf, x)));
+  return { party: cols(mid - 5, mid - 4, mid - 3), monsters: cols(mid + 3, mid + 4, mid + 5) };
+}
+
 /** An impassable divide with one or two >= 2-wide crossings; the sides deploy opposite each other. */
 const chasmSplit: Archetype = {
   id: 'chasmSplit',
@@ -205,14 +227,62 @@ const chasmSplit: Archetype = {
     }
     for (let y = 0; y < bf.height; y++) if (!open.has(y)) setWall(bf, wx, y);
   },
-  startBands(bf) {
-    const wx = chasmDivideX(bf);
-    // Bands sit well clear of the divide on each side; U3 guarantees a path through a crossing.
-    const left = [wx - 5, wx - 4, wx - 3].map((x) => clampCol(bf, x));
-    const right = [wx + 3, wx + 4, wx + 5].map((x) => clampCol(bf, x));
-    return { party: columnBand(bf, left), monsters: columnBand(bf, right) };
-  },
+  // Clear of the divide on each side; `stampConnected` guarantees a path through a crossing.
+  startBands: (bf) => facingBands(bf),
   hazardAffinity: ['spikePit', 'emberVent'],
+};
+
+/* Height. Neighbouring squares never differ by more than 10 ft, so the slowest walker (15 ft) can
+ * always make the climb; every layout also has gentler 5 ft steps up. */
+
+/** High ground along one long side, with two sets of steps: whoever spends the time gets it. */
+const ledge: Archetype = {
+  id: 'ledge',
+  stamp(bf, rng, features) {
+    const deep = rng.nextInt(3, 4);
+    const north = rng.nextInt(0, 1) === 0;
+    setHeight(bf, 0, north ? 0 : bf.height - deep, bf.width, deep, 2);
+    const foot = north ? deep : bf.height - deep - 1;
+    const mid = chasmDivideX(bf);
+    for (const x of [mid - 4 - rng.nextInt(0, 2), mid + 3 + rng.nextInt(0, 2)])
+      setHeight(bf, x, foot, 2, 1, 1);
+    scatterLight(bf, rng, features.roomKind);
+  },
+  startBands: (bf) => facingBands(bf),
+  hazardAffinity: ['briar', 'spikePit'],
+};
+
+/** A stepped platform between the lines: the side that takes the top holds the room. */
+const dais: Archetype = {
+  id: 'dais',
+  stamp(bf, rng) {
+    const x = chasmDivideX(bf) - 2;
+    const h = rng.nextInt(5, 7);
+    const y = midRow(bf) - Math.floor(h / 2);
+    setHeight(bf, x, y, 5, h, 1);
+    setHeight(bf, x + 1, y + 1, 3, h - 2, 2);
+    for (const cy of [y + 1, y + h - 2]) if (rng.nextInt(0, 1) === 0) setCover(bf, x + 2, cy);
+    for (const cy of [y - 2, y + h + 1]) setCover(bf, x + rng.nextInt(0, 4), cy);
+  },
+  startBands: (bf) => facingBands(bf),
+  hazardAffinity: ['emberVent', 'noxiousGas'],
+};
+
+/** A 10 ft hole between the lines: go round, climb through, or be shoved in. */
+const sunkenPit: Archetype = {
+  id: 'sunkenPit',
+  stamp(bf, rng) {
+    const x = chasmDivideX(bf) - 2;
+    const h = rng.nextInt(5, 8);
+    const y = midRow(bf) - Math.floor(h / 2);
+    setHeight(bf, x, y, 5, h, -2);
+    // Steps down from each side, not always opposite each other.
+    setHeight(bf, x, y + rng.nextInt(1, h - 3), 1, 2, -1);
+    setHeight(bf, x + 4, y + rng.nextInt(1, h - 3), 1, 2, -1);
+    for (const cy of [y - 2, y + h + 1]) setCover(bf, x + rng.nextInt(0, 4), cy);
+  },
+  startBands: (bf) => facingBands(bf),
+  hazardAffinity: ['spikePit', 'noxiousGas'],
 };
 
 /** Registered structural archetypes, keyed by id. */
@@ -221,6 +291,9 @@ export const ARCHETYPES: Record<string, Archetype> = {
   pillaredHall,
   chokepointCorridor,
   chasmSplit,
+  ledge,
+  dais,
+  sunkenPit,
 };
 
 /* -------------------------------------------------------------------------- */
@@ -229,9 +302,33 @@ export const ARCHETYPES: Record<string, Archetype> = {
 
 /** Base archetype weights by room kind. Feature modifiers are applied on top in `selectArchetype`. */
 const BASE_WEIGHTS: Record<BattlefieldKind, Record<string, number>> = {
-  combat: { openCavern: 4, pillaredHall: 2, chokepointCorridor: 2, chasmSplit: 1 },
-  elite: { openCavern: 2, pillaredHall: 3, chokepointCorridor: 2, chasmSplit: 2 },
-  boss: { openCavern: 1, pillaredHall: 3, chokepointCorridor: 1, chasmSplit: 3 },
+  combat: {
+    openCavern: 4,
+    pillaredHall: 2,
+    chokepointCorridor: 2,
+    chasmSplit: 1,
+    ledge: 3,
+    dais: 2,
+    sunkenPit: 2,
+  },
+  elite: {
+    openCavern: 2,
+    pillaredHall: 3,
+    chokepointCorridor: 2,
+    chasmSplit: 2,
+    ledge: 2,
+    dais: 2,
+    sunkenPit: 2,
+  },
+  boss: {
+    openCavern: 1,
+    pillaredHall: 3,
+    chokepointCorridor: 1,
+    chasmSplit: 3,
+    ledge: 1,
+    dais: 3,
+    sunkenPit: 2,
+  },
 };
 
 /** At or above this ranged fraction, `makeBattlefield` lays a difficult-terrain belt between bands. */
@@ -434,8 +531,7 @@ export function deriveFeatures(
 
 /**
  * A battlefield for a procedural encounter. Deterministic in `seed`. Three passes: a structural
- * archetype (open cavern, pillared hall, chokepoint corridor, chasm split) stamps walls /
- * difficult terrain / cover and sets the deployment bands (guaranteed path-connected — see
+ * archetype (see {@link ARCHETYPES}) stamps walls / difficult terrain / cover / height and sets the deployment bands (guaranteed path-connected — see
  * {@link stampConnected}); a majority-ranged pack adds a difficult-terrain belt between the
  * lines; the hazard overlay lays 0–N typed hazard regions. `opts.monsters` / `opts.partyLevel`
  * steer archetype selection; with neither, a low-variety open cavern results.

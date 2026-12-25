@@ -31,6 +31,7 @@ import {
   blankBattlefield,
   columnBand,
   entryCostFt,
+  heightAt,
   isWallAt,
   obstacleAt,
   zonesAt as zonesAtBf,
@@ -339,7 +340,55 @@ export class GridEncounter {
     return out;
   }
 
-  /** Least Chebyshev distance (in squares) between any cell of `a` and any cell of `b`. */
+  /** The ground an `n`-wide body stands on at `anchor`: the highest square under it. */
+  groundAt(anchor: Coord, n = 1): number {
+    let top = -Infinity;
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) {
+      top = Math.max(top, heightAt(this.battlefield, { x: anchor.x + dx, y: anchor.y + dy }));
+    }
+    return top;
+  }
+
+  /** The ground `id` is standing on, in 5-ft steps. */
+  groundOf(id: string): number {
+    const s = this.mustSlot(id);
+    return this.groundAt(s.pos, this.footprintOfSlot(s));
+  }
+
+  /**
+   * Steps between two bodies stacked on different ground. A creature is as tall as it is wide, so
+   * a giant reaches a ledge a goblin can't.
+   */
+  heightGap(aGround: number, aTall: number, bGround: number, bTall: number): number {
+    return Math.max(0, bGround - (aGround + aTall - 1), aGround - (bGround + bTall - 1));
+  }
+
+  private slotHeightGap(a: GridSlot, b: GridSlot): number {
+    return this.heightGap(
+      this.groundOf(a.id),
+      this.footprintOfSlot(a),
+      this.groundOf(b.id),
+      this.footprintOfSlot(b),
+    );
+  }
+
+  /** Feet of height between two combatants. */
+  heightFeetBetween(aId: string, bId: string): number {
+    return this.slotHeightGap(this.mustSlot(aId), this.mustSlot(bId)) * 5;
+  }
+
+  /** To-hit bonus `attackerId` gets for standing above `targetId`. */
+  highGroundBonus(attackerId: string, targetId: string): number {
+    return this.groundOf(attackerId) > this.groundOf(targetId) ? TUNING.GRID.HIGH_GROUND_TO_HIT : 0;
+  }
+
+  /** Whether `id` flies, so drops can't hurt it. */
+  flies(id: string): boolean {
+    const { ref } = this.mustSlot(id);
+    return ref instanceof Monster && !!ref.block.speed?.fly;
+  }
+
+  /** Distance in squares between the nearest cells of `a` and `b`; height counts like width. */
   private cellGap(a: GridSlot, b: GridSlot): number {
     let min = Infinity;
     for (const ca of this.slotCells(a)) {
@@ -348,7 +397,7 @@ export class GridEncounter {
         if (d < min) min = d;
       }
     }
-    return min;
+    return Math.max(min, this.slotHeightGap(a, b));
   }
 
   /** The closest pair of occupied squares between two combatants — used for LoS / cover. */
@@ -367,7 +416,7 @@ export class GridEncounter {
     return best;
   }
 
-  /** Chebyshev distance in feet between two combatants (nearest footprint cells). */
+  /** Distance in feet between two combatants (nearest footprint cells, or height if greater). */
   feetBetween(aId: string, bId: string): number {
     return this.cellGap(this.mustSlot(aId), this.mustSlot(bId)) * 5;
   }
@@ -410,13 +459,47 @@ export class GridEncounter {
   /*  Sight / reach / cover                                                 */
   /* ---------------------------------------------------------------------- */
 
-  lineOfSightPos(a: Coord, b: Coord): boolean {
-    return losPos(a, b, (c) => isWallAt(this.battlefield, c));
+  /**
+   * Whether the ground at a square between `a` and `b` rises above a straight line from height
+   * `ha` to height `hb`.
+   */
+  private risesAbove(a: Coord, b: Coord, ha: number, hb: number): (c: Coord) => boolean {
+    const bf = this.battlefield;
+    if (!bf.elevation) return () => false;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy || 1;
+    return (c) => {
+      const along = ((c.x - a.x) * dx + (c.y - a.y) * dy) / len2;
+      const t = Math.max(0, Math.min(1, along));
+      return heightAt(bf, c) > ha + (hb - ha) * t;
+    };
+  }
+
+  /** Sight between two squares. Eye heights default to a person standing in each. */
+  lineOfSightPos(
+    a: Coord,
+    b: Coord,
+    eyeA = this.groundAt(a) + 1,
+    eyeB = this.groundAt(b) + 1,
+  ): boolean {
+    const hill = this.risesAbove(a, b, eyeA, eyeB);
+    return losPos(a, b, (c) => isWallAt(this.battlefield, c) || hill(c));
+  }
+
+  /** The top of a combatant: what it sees from, and the last of it to be hidden. */
+  private eyeOf(id: string): number {
+    return this.groundOf(id) + this.footprintOf(id);
+  }
+
+  /** Sight from one of `id`'s squares to someone who would stand at `c`. */
+  sees(id: string, from: Coord, c: Coord): boolean {
+    return this.lineOfSightPos(from, c, this.eyeOf(id));
   }
 
   lineOfSight(aId: string, bId: string): boolean {
     const [ca, cb] = this.nearestCells(this.mustSlot(aId), this.mustSlot(bId));
-    return this.lineOfSightPos(ca, cb);
+    return this.lineOfSightPos(ca, cb, this.eyeOf(aId), this.eyeOf(bId));
   }
 
   /** Within `rangeFeet` (nearest footprint cells) *and* with an unobstructed line. */
@@ -428,7 +511,12 @@ export class GridEncounter {
   /** Cover the target has from the attacker, from board obstacles only (creatures do not grant cover here). */
   coverBetween(attackerId: string, targetId: string): 'none' | 'half' | 'three-quarters' {
     const [ca, cb] = this.nearestCells(this.mustSlot(attackerId), this.mustSlot(targetId));
-    return coverBetweenPos(ca, cb, (c) => obstacleAt(this.battlefield, c));
+    // Ground that hides the target's feet but not its head is a low wall.
+    const lip = this.risesAbove(ca, cb, this.eyeOf(attackerId), this.groundOf(targetId));
+    return coverBetweenPos(ca, cb, (c) => {
+      const o = obstacleAt(this.battlefield, c);
+      return o === 'none' && lip(c) ? 'half' : o;
+    });
   }
 
   /** 5e flanking: a conscious ally of `attackerId` adjacent to the target on the directly opposite side. */
@@ -470,10 +558,25 @@ export class GridEncounter {
     return this.monsterSpeed(ref);
   }
 
+  /** Feet `id` spends stepping between two neighbouring squares. */
+  stepCost(id: string): MoveOpts['costAt'] {
+    return this.moveOptsFor(id).costAt;
+  }
+
   private moveOptsFor(moverId: string): MoveOpts {
     const bf = this.battlefield;
     const mover = this.mustSlot(moverId);
     const n = this.footprintOfSlot(mover);
+    const sureFooted =
+      !bf.elevation ||
+      this.flies(moverId) ||
+      (mover.ref instanceof Monster && !!mover.ref.block.speed?.climb);
+    // Climbing costs an extra foot per foot, up or down; one step down is just a hop.
+    const climbFt = (a: Coord, from: Coord): number => {
+      if (sureFooted) return 0;
+      const up = this.groundAt(a, n) - this.groundAt(from, n);
+      return up >= -TUNING.GRID.SAFE_DROP ? Math.max(0, up) * 5 : -up * 5;
+    };
     // Every square any other living combatant sits on, mapped to that combatant.
     const occupied = new Map<string, GridSlot>();
     for (const s of this.slots.values()) {
@@ -502,9 +605,19 @@ export class GridEncounter {
           const occ = occupied.get(`${c.x},${c.y}`);
           return !occ || occ.side === mover.side; // pass through allies, never through enemies
         }),
-      costAt: (a) =>
-        entryCostFt(bf, a) * (n >= 3 && footprint(a).some((c) => isWallAt(bf, c)) ? 2 : 1),
+      costAt: (a, from) =>
+        entryCostFt(bf, a) * (n >= 3 && footprint(a).some((c) => isWallAt(bf, c)) ? 2 : 1) +
+        climbFt(a, from),
       blockStop: (a) => footprint(a).some((c) => occupied.has(`${c.x},${c.y}`)),
+      heightGap: (a, dest) => {
+        const there = occupied.get(`${dest.x},${dest.y}`);
+        return this.heightGap(
+          this.groundAt(a, n),
+          n,
+          there ? this.groundOf(there.id) : this.groundAt(dest),
+          there ? this.footprintOfSlot(there) : 1,
+        );
+      },
     };
   }
 
@@ -562,7 +675,8 @@ export class GridEncounter {
           if (d < min) min = d;
         }
       }
-      return min;
+      const up = this.heightGap(this.groundAt(anchor, n), n, this.groundOf(e.id), this.footprintOfSlot(e));
+      return Math.max(min, up);
     };
     const threatOf = (e: GridSlot) => Math.max(1, opts?.threatCellsOf?.(e.id) ?? 1);
     const foes = this.enemiesOf(id).filter((e) => !this.isIncapacitated(e));

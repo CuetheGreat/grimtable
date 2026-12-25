@@ -4,6 +4,7 @@
  *
  * The floor and every highlight on it (reach, route, threat, danger, spell area, rings) are
  * painted into a single canvas texture, so the 3D board shows exactly what the flat one does.
+ * Where the ground has height, squares become blocks and the paint is laid over their tops.
  * Loaded on demand by Board3D. Draws only when something changes; there is no idle loop.
  *
  * @module ui/board3d/scene
@@ -23,7 +24,6 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
   Plane,
-  PlaneGeometry,
   Raycaster,
   Scene,
   SphereGeometry,
@@ -50,6 +50,7 @@ import {
 } from '../inventory/figure';
 import { bake } from './bake';
 import { makeEffects, styleOf } from './effects';
+import { buildGround, LIFT } from './ground';
 import { buildMonster } from './monsters';
 import { hpLoss } from './playback';
 
@@ -64,6 +65,8 @@ export interface Field {
   difficult: number[];
   halfCover: number[];
   hazards: Array<{ index: number; kind: HazardKind }>;
+  /** Ground height per square, in 5-ft steps; absent when flat. */
+  elevation?: number[];
 }
 export interface Piece {
   id: string;
@@ -100,7 +103,7 @@ export interface BoardHandle {
   setMarks: (marks: Marks) => void;
   /** With `only`, creatures not in it are looked straight through. */
   pick: (clientX: number, clientY: number, only?: ReadonlySet<string>) => Pick;
-  /** Canvas pixels for a point `height` above a square's (fractional) position. */
+  /** Canvas pixels for a point `height` above the ground at a (fractional) board position. */
   project: (x: number, y: number, height: number) => { x: number; y: number };
   /** Canvas pixels just over a piece's head, wherever it has got to. */
   overhead: (id: string) => { x: number; y: number };
@@ -204,9 +207,44 @@ export function mountBoard(
   const texture = new CanvasTexture(sheet);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 8;
-  const top = new Mesh(new PlaneGeometry(W, H), new MeshBasicMaterial({ map: texture }));
-  put(scene, top, at(W / 2, 0, H / 2), at(-Math.PI / 2, 0, 0));
-  put(scene, piece(new BoxGeometry(W + 0.5, 0.7, H + 0.5), color('line')), at(W / 2, -0.36, H / 2));
+  const heights = field.elevation ?? [];
+  const steps = (i: number) => heights[i] ?? 0;
+  const { geometry, owner } = buildGround(W, H, heights);
+  const cliff = paint(color('line-lit'));
+  const land = new Mesh(geometry, [new MeshBasicMaterial({ map: texture }), cliff]);
+  scene.add(land);
+  const lowest = Math.min(0, ...heights) * LIFT;
+  const highest = Math.max(0, ...heights) * LIFT;
+  if (lowest === 0)
+    put(
+      scene,
+      piece(new BoxGeometry(W + 0.5, 0.7, H + 0.5), color('line')),
+      at(W / 2, -0.36, H / 2),
+    );
+  else {
+    // A pit goes through the slab, so only its rim is left.
+    const deep = 0.7 - lowest;
+    for (const x of [-0.125, W + 0.125])
+      put(
+        scene,
+        piece(new BoxGeometry(0.25, deep, H + 0.5), color('line')),
+        at(x, -deep / 2 - 0.01, H / 2),
+      );
+    for (const z of [-0.125, H + 0.125])
+      put(
+        scene,
+        piece(new BoxGeometry(W, deep, 0.25), color('line')),
+        at(W / 2, -deep / 2 - 0.01, z),
+      );
+  }
+  /** How high the ground is under a body `size` squares wide: it stands on the highest of them. */
+  const groundY = (x: number, y: number, size = 1) => {
+    let top = -Infinity;
+    for (let dy = 0; dy < size; dy++)
+      for (let dx = 0; dx < size; dx++) top = Math.max(top, steps((y + dy) * W + x + dx));
+    return top * LIFT;
+  };
+  const over = (v: Vector3, by: number) => v.clone().setY(v.y + by);
 
   /* -- standing things -- */
   const wallSet = new Set(field.walls);
@@ -221,7 +259,7 @@ export function mountBoard(
     if (wallSet.has(i)) {
       const h = WALL + grain(i) * 0.12;
       const wall = piece(new BoxGeometry(0.98, h, 0.98), color('line-lit'));
-      put(scene, wall, at(cx, h / 2, cz));
+      put(scene, wall, at(cx, steps(i) * LIFT + h / 2, cz));
       walls.set(i, wall);
       continue;
     }
@@ -292,7 +330,7 @@ export function mountBoard(
         at(0, 0.14, 0),
       );
     } else continue;
-    put(scene, prop, at(cx, 0, cz));
+    put(scene, prop, at(cx, steps(i) * LIFT, cz));
     props.set(i, prop);
   }
 
@@ -328,6 +366,35 @@ export function mountBoard(
     }
     g.stroke();
     g.restore();
+  };
+
+  /** Higher squares catch more light; every drop gets a bright lip above and a shadow below. */
+  const relief = () => {
+    for (let i = 0; i < W * H; i++) {
+      const up = steps(i);
+      if (up) fill(i, up > 0 ? 'bone' : 'edge', up > 0 ? 0.07 * up : -0.2 * up);
+      const [x, y] = [i % W, Math.floor(i / W)];
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const [nx, ny] = [x + dx, y + dy];
+        const drop = nx < 0 || ny < 0 || nx >= W || ny >= H ? up : up - steps(ny * W + nx);
+        if (!drop) continue;
+        const wide = drop > 0 ? 5 : 12;
+        g.fillStyle = color(drop > 0 ? 'bone-dim' : 'edge');
+        g.globalAlpha = drop > 0 ? 0.85 : 0.55;
+        g.fillRect(
+          x * PX + (dx > 0 ? PX - wide : 0),
+          y * PX + (dy > 0 ? PX - wide : 0),
+          dx ? wide : PX,
+          dy ? wide : PX,
+        );
+      }
+    }
+    g.globalAlpha = 1;
   };
 
   const paintFloor = () => {
@@ -368,6 +435,11 @@ export function mountBoard(
         fill(i, m.aim!.legal ? 'violet' : 'oxblood', 0.62);
         edge(i, m.aim!.legal ? 'violet-lit' : 'oxblood-lit', 4);
       }
+    }
+    // Over the washes, so a cliff still shows through a lit-up square.
+    if (field.elevation) relief();
+    if (marks) {
+      const m = marks;
       if (m.route.length > 1) {
         g.lineJoin = g.lineCap = 'round';
         const mid = (s: Square) => [(s.x + 0.5) * PX, (s.y + 0.5) * PX] as const;
@@ -423,7 +495,7 @@ export function mountBoard(
   const figures = new Map<string, Figure>();
   let jolt = 0;
 
-  const mid = (q: Piece) => at(q.x + q.size / 2, 0, q.y + q.size / 2);
+  const mid = (q: Piece) => at(q.x + q.size / 2, groundY(q.x, q.y, q.size), q.y + q.size / 2);
   const bearing = (from: Vector3, to: Vector3) => Math.atan2(to.x - from.x, to.z - from.z);
 
   /** Put a figure in the pose its fields describe. Everything that moves one goes through here. */
@@ -567,7 +639,11 @@ export function mountBoard(
       (t) => {
         const along = t * legs;
         const i = Math.min(legs - 1, Math.floor(along));
-        f.root.position.lerpVectors(stops[i], stops[i + 1], along - i);
+        const [a, b, k] = [stops[i], stops[i + 1], along - i];
+        f.root.position.lerpVectors(a, b, k);
+        // Up before across, across before down, so nobody walks through a cliff.
+        const rise = b.y > a.y ? Math.min(1, k * 2) : Math.max(0, k * 2 - 1) ** 2;
+        f.root.position.y = a.y + (b.y - a.y) * rise;
         f.facing = bearing(stops[i], stops[i + 1]);
         f.gait = t < 1 ? Math.sin(along * Math.PI) : 0;
         f.hop = Math.abs(Math.sin(along * Math.PI)) * 0.05;
@@ -610,8 +686,8 @@ export function mountBoard(
       from.flap = t * 0.5;
     });
     if (far) {
-      const start = p.clone().setY(from.tall * 0.62);
-      const end = q.clone().setY(to.tall * 0.5);
+      const start = over(p, from.tall * 0.62);
+      const end = over(q, to.tall * 0.5);
       if (e.damageType === 'lightning') effects.zap(start, end, impact - 40 * pace);
       else {
         // Magic Missile logs its darts in the name; they fan out and come together.
@@ -650,7 +726,7 @@ export function mountBoard(
     );
     if (e.outcome === 'hit' || e.outcome === 'crit') {
       recoil(to, impact, e.outcome === 'crit');
-      const chest = q.clone().setY(to.tall * 0.5);
+      const chest = over(q, to.tall * 0.5);
       effects.hit(
         chest,
         e.damageType,
@@ -681,7 +757,7 @@ export function mountBoard(
     const type = e.helpful ? 'heal' : e.damageType;
     const wind = 230 * pace;
     const squares = (e.area?.squares ?? []).filter((s) => !wallSet.has(s.y * W + s.x));
-    const spot = (s: Square) => at(s.x + 0.5, 0.12, s.y + 0.5);
+    const spot = (s: Square) => at(s.x + 0.5, groundY(s.x, s.y) + 0.12, s.y + 0.5);
     const victims = e.targets.flatMap((id) => {
       const q = pieces.find((x) => x.id === id);
       return q ? [{ q, f: figures.get(id)! }] : [];
@@ -709,24 +785,18 @@ export function mountBoard(
       () => Object.assign(from, REST),
     );
     if (!squares.length) {
-      for (const { q, f } of victims) effects.hit(mid(q).setY(f.tall * 0.3), type, wind, 1.15);
+      for (const { q, f } of victims) effects.hit(over(mid(q), f.tall * 0.3), type, wind, 1.15);
       return { impact: wind, total: wind + 200 * pace };
     }
     if (thrown)
-      effects.missile(
-        p.clone().setY(from.tall * 0.7),
-        centre.clone().setY(0.4),
-        type ?? 'arcane',
-        wind,
-        fly,
-      );
+      effects.missile(over(p, from.tall * 0.7), over(centre, 0.28), type ?? 'arcane', wind, fly);
     const start = wind + fly;
     const heart = thrown ? centre : p;
     const reach = Math.max(1, ...squares.map((s) => spot(s).distanceTo(heart)));
     const sweep = Math.min(420, reach * 55) * pace;
     // A wave is one thing passing over every square; anything else breaks out on each of them.
     if (styleOf(type).motion === 'ring')
-      effects.scatter([{ at: heart.clone().setY(0.15), delay: 0 }], type, start, reach * 1.3);
+      effects.scatter([{ at: over(heart, 0.12), delay: 0 }], type, start, reach * 1.3);
     else
       effects.scatter(
         squares.map((s) => ({ at: spot(s), delay: (spot(s).distanceTo(heart) / reach) * sweep })),
@@ -736,11 +806,10 @@ export function mountBoard(
       );
     if (type === 'lightning') {
       const far = squares.reduce((a, b) => (spot(b).distanceTo(p) > spot(a).distanceTo(p) ? b : a));
-      if (e.form === 'line')
-        effects.zap(p.clone().setY(from.tall * 0.6), spot(far).setY(0.5), start);
+      if (e.form === 'line') effects.zap(over(p, from.tall * 0.6), over(spot(far), 0.38), start);
       else
         for (const { q, f } of victims)
-          effects.zap(heart.clone().setY(2.4), mid(q).setY(f.tall / 2), start);
+          effects.zap(over(heart, 2.3), over(mid(q), f.tall / 2), start);
     }
     const mean = squares
       .reduce<Vector3>((sum, s) => sum.add(spot(s)), new Vector3())
@@ -793,7 +862,7 @@ export function mountBoard(
       aim(d, home);
       const inside = [0, W].every((x) =>
         [0, H].every((z) =>
-          [-0.7, 1.2].every((y) => {
+          [lowest - 0.7, highest + 1.2].every((y) => {
             const p = at(x, y, z).project(camera);
             return Math.abs(p.x) < 0.985 && Math.abs(p.y) < 0.985;
           }),
@@ -860,13 +929,20 @@ export function mountBoard(
 
   const ray = new Raycaster();
   const ground = new Plane(at(0, 1, 0), 0);
-  const cast = (clientX: number, clientY: number) => {
+  const point = (clientX: number, clientY: number) => {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(
       new Vector2(((clientX - r.left) / r.width) * 2 - 1, 1 - ((clientY - r.top) / r.height) * 2),
       camera,
     );
+  };
+  const cast = (clientX: number, clientY: number) => {
+    point(clientX, clientY);
     return ray.ray.intersectPlane(ground, new Vector3());
+  };
+  const toScreen = (v: Vector3) => {
+    const p = v.project(camera);
+    return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * canvas.clientHeight };
   };
   const keepOnTable = () => {
     if (zoom === 1) target.copy(home);
@@ -886,9 +962,9 @@ export function mountBoard(
       redraw();
     },
     pick(clientX, clientY, only) {
-      const p = cast(clientX, clientY);
-      const x = p ? Math.floor(p.x) : -1;
-      const y = p ? Math.floor(p.z) : -1;
+      point(clientX, clientY);
+      const face = ray.intersectObject(land, false)[0]?.faceIndex;
+      const i = face == null ? null : owner[face >> 1];
       let id: string | null = null;
       let best = Infinity;
       for (const [key, f] of figures) {
@@ -897,17 +973,15 @@ export function mountBoard(
         const d = hit ? hit.distanceTo(ray.ray.origin) : Infinity;
         if (d < best) [best, id] = [d, key];
       }
-      return { square: x >= 0 && y >= 0 && x < W && y < H ? { x, y } : null, id };
+      return { square: i == null ? null : { x: i % W, y: Math.floor(i / W) }, id };
     },
     project(x, y, height) {
-      const p = at(x, height, y).project(camera);
-      return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * canvas.clientHeight };
+      return toScreen(at(x, groundY(Math.floor(x), Math.floor(y)) + height, y));
     },
     overhead(id) {
       const f = figures.get(id);
       if (!f) return { x: 0, y: 0 };
-      const { x, z } = f.root.position;
-      return handle.project(x, z, f.tall + (0.5 - f.tall) * f.tip + 0.08);
+      return toScreen(over(f.root.position, f.tall + (0.5 - f.tall) * f.tip + 0.08));
     },
     play(e, pace) {
       let timing: { impact: number; total: number } | null = null;
@@ -935,7 +1009,7 @@ export function mountBoard(
         const loss = hpLoss(e);
         const inBlast = caught.has(e.who);
         if (f && loss) {
-          const chest = f.root.position.clone().setY(f.tall * 0.4);
+          const chest = over(f.root.position, f.tall * 0.4);
           if (loss.by > 0) recoil(f, 0, false);
           if (!inBlast) effects.hit(chest, loss.by > 0 ? loss.type : 'heal', 0);
           // The whole blast hits at once; a lone save gets its own moment.
@@ -944,7 +1018,7 @@ export function mountBoard(
       } else if (e.kind === 'condition') {
         const f = figures.get(e.who);
         if (f && e.applied && !caught.has(e.who)) {
-          effects.hit(f.root.position.clone().setY(0.15), undefined, 0);
+          effects.hit(over(f.root.position, 0.15), undefined, 0);
           timing = { impact: 0, total: 200 * pace };
         }
       } else if (e.kind === 'downed' || e.kind === 'defeated') {
