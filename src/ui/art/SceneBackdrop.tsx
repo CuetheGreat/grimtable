@@ -21,7 +21,7 @@ export interface SceneBackdropProps {
 }
 
 const SCRIM: Record<'left' | 'center' | 'none', string> = {
-  left: 'linear-gradient(90deg, var(--pitch) 0%, rgba(14,12,10,0.55) 38%, transparent 78%)',
+  left: 'linear-gradient(90deg, var(--pitch) 0%, color-mix(in oklab, var(--pitch) 55%, transparent) 38%, transparent 78%)',
   center: 'radial-gradient(120% 90% at 50% 50%, transparent 30%, var(--pitch) 100%)',
   none: 'transparent',
 };
@@ -55,7 +55,7 @@ export function SceneBackdrop({ name, scrim = 'center', opacity = 0.5 }: SceneBa
           height: '100%',
           objectFit: 'cover',
           objectPosition: 'right center',
-          filter: 'grayscale(0.7) contrast(1.05) sepia(0.35) hue-rotate(-8deg) brightness(0.85)',
+          filter: 'grayscale(1) contrast(1.1)',
           opacity: state === 'ok' ? opacity : 0,
           transition: 'opacity 0.4s ease',
         }}

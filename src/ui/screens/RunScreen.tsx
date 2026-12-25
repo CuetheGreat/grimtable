@@ -13,11 +13,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
-import type {
-  CombatChoice,
-  MonsterIntent,
-  ReachableSquare,
-} from '../../game/combat/CombatSession';
+import type { CombatChoice, MonsterIntent, ReachableSquare } from '../../game/combat/CombatSession';
 import type { Coord } from '../../game/combat/grid';
 import type { Character } from '../../engine/character';
 import type { CombatEvent } from '../../game/combat/events';
@@ -27,10 +23,12 @@ import type { Party } from '../../game/party/Party';
 import { MAGIC_ITEMS, type Rarity } from '../../game/loot/magicItems';
 import { TUNING } from '../../game/config/tuning';
 import { Sigil } from '../art/Sigil';
-import { RoomGlyph, roomAccent } from '../art/RoomGlyph';
+import { RoomGlyph, roomAccent, roomTint } from '../art/RoomGlyph';
 import { RoomBand } from '../art/RoomBand';
 import { Portrait } from '../art/Portrait';
 import { Crest } from '../art/Crest';
+import { DepthGauge, Shaft } from '../art/Shaft';
+import { depthHue, useDepthHue } from '../art/depth';
 import { Wipe } from '../art/Wipe';
 import { Tip } from '../art/Tip';
 import {
@@ -75,11 +73,20 @@ export function RunScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot?.floor]);
 
+  useDepthHue(snapshot?.floor ?? 1, map?.floors.length ?? 15);
+
   if (!snapshot || !map || !party) return null;
 
   if (snapshot.phase === 'victory' || snapshot.phase === 'game_over') {
     return (
-      <EndScreen kind={snapshot.phase} xp={snapshot.stats.xpEarned} party={party} onReset={reset} />
+      <EndScreen
+        kind={snapshot.phase}
+        xp={snapshot.stats.xpEarned}
+        floor={snapshot.floor}
+        totalFloors={map.floors.length}
+        party={party}
+        onReset={reset}
+      />
     );
   }
 
@@ -97,164 +104,159 @@ export function RunScreen() {
         ? snapshot.gate.kind
         : room.kind;
   const headerTitle = inCombat
-    ? `Combat — round ${combat!.turn?.round ?? '—'}`
+    ? `Combat, round ${combat!.turn?.round ?? 1}`
     : snapshot.phase === 'toll'
-      ? 'Elite Toll'
+      ? 'Elite toll'
       : snapshot.phase === 'gate'
-        ? 'Locked Door'
+        ? 'Locked door'
         : roomLabel(room.kind);
 
   return (
     <KeybindProvider>
-    <div className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`} style={S.screenPos}>
-      <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
-      {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--brass)" />}
+      <div className={`gt-screen${narrow ? ' gt-screen--scroll' : ''}`} style={S.screenPos}>
+        <div style={{ ...S.vignette, opacity: dread * 0.4 }} aria-hidden />
+        {floorWipe > 0 && <Wipe key={floorWipe} tone="var(--pitch)" />}
 
-      <header
-        className="gt-topbar gt-gutter"
-        style={{ ...S.z2, ...(narrow ? { flexWrap: 'wrap', rowGap: 6 } : null) }}
-      >
-        <span className="gt-wordmark">
-          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
-          GRIMTABLE
-        </span>
-        <span style={S.mastheadMeta}>
-          Floor <b style={S.metaNum}>{snapshot.floor}</b> / {map.floors.length}
-          <span style={S.metaSep}>·</span>
-          {snapshot.stats.roomsCleared} rooms
-          <span style={S.metaSep}>·</span>
-          <b style={S.metaNum}>{snapshot.stats.xpEarned}</b> XP
-          <span style={S.metaSep}>·</span>
-          <b style={S.metaNum}>{snapshot.gold}</b> gp
-          {snapshot.favor > 0 && (
-            <>
-              <span style={S.metaSep}>·</span>
-              <b style={S.metaNum}>{snapshot.favor}</b> Favor
-            </>
-          )}
-          {snapshot.emberstone > 0 && (
-            <>
-              <span style={S.metaSep}>·</span>
-              <b style={S.metaNum}>{snapshot.emberstone}</b> Emberstone
-            </>
-          )}
-          <span style={S.metaSep}>·</span>
-          <DreadMeter value={dread} />
-          <span style={S.metaSep}>·</span>
-          <SoundToggle />
-          <span style={S.metaSep}>·</span>
-          <MapButton openerRef={mapBtnRef} />
-        </span>
-      </header>
-
-      <div className="gt-gutter" style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}>
-        <aside
-          className={narrow ? undefined : 'gt-scroll'}
-          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
-        >
-          <h3 className="gt-eyebrow" style={S.h3}>
-            <span className="gt-lozenge" /> Party
-          </h3>
-          <div style={narrow ? S.partyRow : { display: 'contents' }}>
-            {party.members.map((m) => (
-              <PartyCard
-                key={m.name}
-                c={m}
-                active={inCombat ? combat!.turn?.actorId === m.name : false}
-              />
-            ))}
+        <header className="gt-topbar gt-gutter" style={S.z2}>
+          <span className="gt-wordmark">
+            <Crest size={32} rays={false} />
+            Grimtable
+          </span>
+          <div className="gt-hud">
+            <Readout value={snapshot.stats.roomsCleared} label="rooms" />
+            <Readout value={snapshot.stats.xpEarned} label="XP" />
+            <Readout value={snapshot.gold} label="gp" />
+            {snapshot.favor > 0 && <Readout value={snapshot.favor} label="Favor" />}
+            {snapshot.emberstone > 0 && <Readout value={snapshot.emberstone} label="Emberstone" />}
+            <DreadMeter value={dread} />
+            <SoundToggle />
+            <MapButton openerRef={mapBtnRef} />
           </div>
-        </aside>
+        </header>
 
-        <main
-          className={narrow ? undefined : 'gt-scroll'}
-          style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
-        >
-          <RoomBand kind={headerKind} title={headerTitle} />
+        <div className="gt-run">
+          <DepthGauge floor={snapshot.floor} total={map.floors.length} />
+          <div
+            className="gt-gutter"
+            style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}
+          >
+            <aside
+              className={narrow ? undefined : 'gt-scroll'}
+              style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
+            >
+              <h3 className="gt-eyebrow">Party</h3>
+              <div style={narrow ? S.partyRow : { display: 'contents' }}>
+                {party.members.map((m) => (
+                  <PartyCard
+                    key={m.name}
+                    c={m}
+                    active={inCombat ? combat!.turn?.actorId === m.name : false}
+                  />
+                ))}
+              </div>
+            </aside>
 
-          <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
+            <main
+              className={narrow ? 'gt-main' : 'gt-main gt-scroll'}
+              style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
+            >
+              <RoomBand kind={headerKind} title={headerTitle} />
 
-          {roster.length > 0 && <MonsterRoster monsters={roster} />}
+              <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
 
-          {inCombat ? (
-            <CombatView />
-          ) : snapshot.phase === 'shop' ? (
-            <ShopView />
-          ) : snapshot.phase === 'rest' ? (
-            <RestView />
-          ) : snapshot.phase === 'event' ? (
-            <EventView />
-          ) : snapshot.phase === 'god' ? (
-            <GodTrialView />
-          ) : snapshot.phase === 'shrine' ? (
-            <ShrineView />
-          ) : snapshot.phase === 'forge' ? (
-            <ForgeView />
-          ) : snapshot.phase === 'puzzle' ? (
-            <PuzzleRoomView />
-          ) : snapshot.phase === 'gate' ? (
-            <GateRoomView />
-          ) : snapshot.phase === 'toll' ? (
-            <TollRoomView />
-          ) : snapshot.phase === 'bloodAltar' ? (
-            <BloodAltarView />
-          ) : snapshot.phase === 'quietRoom' ? (
-            <QuietRoomView />
-          ) : snapshot.phase === 'stash' ? (
-            <StashRoomView />
-          ) : snapshot.phase === 'reliquary' ? (
-            <ReliquaryView />
-          ) : snapshot.phase === 'boundAlly' ? (
-            <BoundAllyRoomView />
-          ) : snapshot.phase === 'mercCamp' ? (
-            <MercCampRoomView />
-          ) : snapshot.phase === 'gauntlet' ? (
-            <GauntletView />
-          ) : snapshot.phase === 'trapped' ? (
-            <TrappedView />
-          ) : snapshot.phase === 'arena' ? (
-            <ArenaView />
-          ) : snapshot.phase === 'collapsing' ? (
-            <CollapseView />
-          ) : snapshot.phase === 'cartographer' ? (
-            <CartographerView />
-          ) : (
-            <div style={S.actions}>
-              {explorationActions(snapshot.phase, room, map.rooms).map(({ action, label }, i) => (
-                <button
-                  key={i}
-                  style={S.btn}
-                  onClick={() => {
-                    sfxDoor();
-                    execute(action);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-              {snapshot.phase === 'exploration' &&
-                actionsNow()
-                  .filter((a) => a.type === 'useConsumable')
-                  .map((a, i) => (
-                    <button
-                      key={`c${i}`}
-                      style={{ ...S.btn, borderColor: 'var(--verd-lit)' }}
-                      onClick={() => execute(a)}
-                    >
-                      Use {(a as Extract<GameAction, { type: 'useConsumable' }>).itemName}
-                    </button>
-                  ))}
-            </div>
-          )}
-        </main>
+              {roster.length > 0 && <MonsterRoster monsters={roster} />}
+
+              {inCombat ? (
+                <CombatView />
+              ) : snapshot.phase === 'shop' ? (
+                <ShopView />
+              ) : snapshot.phase === 'rest' ? (
+                <RestView />
+              ) : snapshot.phase === 'event' ? (
+                <EventView />
+              ) : snapshot.phase === 'god' ? (
+                <GodTrialView />
+              ) : snapshot.phase === 'shrine' ? (
+                <ShrineView />
+              ) : snapshot.phase === 'forge' ? (
+                <ForgeView />
+              ) : snapshot.phase === 'puzzle' ? (
+                <PuzzleRoomView />
+              ) : snapshot.phase === 'gate' ? (
+                <GateRoomView />
+              ) : snapshot.phase === 'toll' ? (
+                <TollRoomView />
+              ) : snapshot.phase === 'bloodAltar' ? (
+                <BloodAltarView />
+              ) : snapshot.phase === 'quietRoom' ? (
+                <QuietRoomView />
+              ) : snapshot.phase === 'stash' ? (
+                <StashRoomView />
+              ) : snapshot.phase === 'reliquary' ? (
+                <ReliquaryView />
+              ) : snapshot.phase === 'boundAlly' ? (
+                <BoundAllyRoomView />
+              ) : snapshot.phase === 'mercCamp' ? (
+                <MercCampRoomView />
+              ) : snapshot.phase === 'gauntlet' ? (
+                <GauntletView />
+              ) : snapshot.phase === 'trapped' ? (
+                <TrappedView />
+              ) : snapshot.phase === 'arena' ? (
+                <ArenaView />
+              ) : snapshot.phase === 'collapsing' ? (
+                <CollapseView />
+              ) : snapshot.phase === 'cartographer' ? (
+                <CartographerView />
+              ) : (
+                <div style={S.actions}>
+                  {explorationActions(snapshot.phase, room, map.rooms).map(
+                    ({ action, label }, i) => (
+                      <button
+                        key={i}
+                        className="gt-btn"
+                        onClick={() => {
+                          sfxDoor();
+                          execute(action);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ),
+                  )}
+                  {snapshot.phase === 'exploration' &&
+                    actionsNow()
+                      .filter((a) => a.type === 'useConsumable')
+                      .map((a, i) => (
+                        <button
+                          key={`c${i}`}
+                          className="gt-btn gt-btn--item"
+                          onClick={() => execute(a)}
+                        >
+                          Use {(a as Extract<GameAction, { type: 'useConsumable' }>).itemName}
+                        </button>
+                      ))}
+                </div>
+              )}
+            </main>
+          </div>
+        </div>
+
+        <MapPanel openerRef={mapBtnRef}>
+          <MapView />
+          <MapLegend />
+        </MapPanel>
       </div>
-
-      <MapPanel openerRef={mapBtnRef}>
-        <MapView />
-        <MapLegend />
-      </MapPanel>
-    </div>
     </KeybindProvider>
+  );
+}
+
+/** A figure and what it counts. */
+function Readout({ value, label }: { value: number; label: string }) {
+  return (
+    <span className="gt-readout">
+      <b>{value}</b> {label}
+    </span>
   );
 }
 
@@ -262,14 +264,14 @@ function SoundToggle() {
   const [muted, setLocalMuted] = useState(isMuted());
   return (
     <button
-      style={S.soundBtn}
+      className="gt-tool"
       onClick={() => {
         const next = !muted;
         setMuted(next);
         setLocalMuted(next);
       }}
     >
-      {muted ? 'sound off' : 'sound on'}
+      {muted ? 'Sound off' : 'Sound on'}
     </button>
   );
 }
@@ -300,8 +302,8 @@ function DreadMeter({ value }: { value: number }) {
       align="end"
       content={`Peril ${Math.round(value * 100)}% — party wounds + how deep the run has gone`}
     >
-      <span style={S.dreadWrap}>
-        PERIL
+      <span className="gt-readout" style={S.dreadWrap}>
+        Peril
         <span style={S.dreadTrack}>
           <span style={{ ...S.dreadFill, width: `${value * 100}%`, background: hue }} />
         </span>
@@ -514,7 +516,7 @@ function classifyNote(text: string): NoteView {
 
 function NotesFeed({ notes, classes }: { notes: string[]; classes: string[] }) {
   return (
-    <div className="gt-frame gt-ticked" style={S.notes}>
+    <div className="gt-frame" style={S.notes}>
       {notes.map((n, i) => (
         <NoteLine key={i} note={classifyNote(n)} classes={classes} />
       ))}
@@ -539,10 +541,10 @@ function NoteLine({ note, classes }: { note: NoteView; classes: string[] }) {
     case 'loot': {
       const tone = note.rarity ? RARITY_TONE[note.rarity] : 'var(--brass-lit)';
       return (
-        <div style={{ ...S.noteLoot, borderLeftColor: tone }}>
+        <div style={S.noteLoot}>
           <div style={S.noteLootHead}>
             <strong style={{ color: tone }}>{note.item}</strong>
-            {note.rarity && <span className="gt-eyebrow">{note.rarity}</span>}
+            {note.rarity && <span style={S.dim}>{note.rarity}</span>}
             {note.who && <span style={S.dim}>→ {note.who}</span>}
             {note.equipped && <span style={{ ...S.dim, color: 'var(--verd-lit)' }}>equipped</span>}
           </div>
@@ -577,7 +579,7 @@ function RestView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('rest')}`,
+        background: roomTint(roomAccent('rest')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -593,26 +595,28 @@ function RestView() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('rest') }}>
-          <RoomGlyph kind="rest" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            A safe room
-          </span>
+          <RoomGlyph kind="rest" size={34} />
+          <span className="gt-eyebrow">A safe room</span>
         </div>
-        <button style={S.restChoice} onClick={() => execute({ type: 'longRest' })}>
-          <span style={S.restChoiceName}>Long rest</span>
-          <span style={S.restChoiceDesc}>Restore all HP, spell slots, and class resources.</span>
+        <button className="gt-choice" onClick={() => execute({ type: 'longRest' })}>
+          <span className="gt-choice__name">Long rest</span>
+          <span className="gt-choice__desc">Restore all HP, spell slots, and class resources.</span>
         </button>
         <button
-          style={{ ...S.restChoice, opacity: shorts > 0 ? 1 : 0.45 }}
+          className="gt-choice"
           disabled={shorts <= 0}
           onClick={() => execute({ type: 'shortRest' })}
         >
-          <span style={S.restChoiceName}>Short rest</span>
-          <span style={S.restChoiceDesc}>
+          <span className="gt-choice__name">Short rest</span>
+          <span className="gt-choice__desc">
             Spend hit dice, refresh short-rest resources — {shorts} left this floor.
           </span>
         </button>
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveRest' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveRest' })}
+        >
           Move on
         </button>
       </div>
@@ -629,42 +633,23 @@ type OrderEntry = {
 };
 
 /** Initiative order for the fight — active pulses, combatants who've gone this round dim, downed fade. */
-function InitiativeStrip({
-  order,
-  activeId,
-  round,
-}: {
-  order: OrderEntry[];
-  activeId?: string;
-  round: number;
-}) {
+function InitiativeStrip({ order, activeId }: { order: OrderEntry[]; activeId?: string }) {
   if (order.length === 0) return null;
   const activeIdx = order.findIndex((o) => o.id === activeId);
   return (
-    <div style={S.initStrip}>
-      <span style={S.initRound}>R{round}</span>
+    <div className="gt-initiative" style={S.initStrip}>
+      <span style={S.initRound}>Turn order</span>
       {order.map((o, i) => {
         const isActive = o.id === activeId;
         const acted = activeIdx >= 0 && i < activeIdx; // fixed order → earlier entries have already acted
         return (
           <Tip key={o.id} content={o.id} placement="bottom">
             <span
-              className={isActive ? 'gt-turnmark' : undefined}
-              style={{
-                ...S.initChip,
-                borderColor: isActive
-                  ? 'var(--brass-lit)'
-                  : o.side === 'party'
-                    ? 'var(--verd)'
-                    : 'var(--oxblood)',
-                opacity: o.down ? 0.3 : acted ? 0.5 : 1,
-              }}
+              className={`gt-counter${o.side === 'party' ? '' : ' gt-counter--foe'}`}
+              data-active={isActive}
+              style={{ ...S.initChip, opacity: o.down ? 0.3 : acted ? 0.55 : 1 }}
             >
-              {o.side === 'party' ? (
-                <Sigil cls={o.art ?? ''} size={18} style={{ color: 'var(--bone-dim)' }} />
-              ) : (
-                <span style={S.initInitial}>{o.id[0]?.toUpperCase()}</span>
-              )}
+              {o.side === 'party' ? <Sigil cls={o.art ?? ''} size={22} /> : o.id[0]?.toUpperCase()}
             </span>
           </Tip>
         );
@@ -744,9 +729,7 @@ function CombatView() {
   // Move-mode reachable squares, keyed by flat index; the highlight boundary and the per-square
   // provoke tint both read from this one map.
   const reachByIndex = new Map<number, ReachableSquare>(
-    moving && moveChoice
-      ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s])
-      : [],
+    moving && moveChoice ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s]) : [],
   );
 
   // The latched hover route: `hoveredPath` looks the entry up by `hoverIdx` and each entry's
@@ -764,9 +747,7 @@ function CombatView() {
   // the per-snapshot DTO field.
   const isPCTurn = !!combat.turn?.isPC;
   const hoveredEnemyThreat =
-    hoveredEnemyId && isPCTurn
-      ? combat.threats.find((t) => t.id === hoveredEnemyId)
-      : undefined;
+    hoveredEnemyId && isPCTurn ? combat.threats.find((t) => t.id === hoveredEnemyId) : undefined;
   const threatSet: ReadonlySet<number> = hoveredEnemyThreat
     ? new Set(hoveredEnemyThreat.squares)
     : EMPTY_THREAT;
@@ -875,10 +856,11 @@ function CombatView() {
   };
 
   return (
-    <div style={S.combat}>
-      <InitiativeStrip order={combat.order} activeId={actorId} round={combat.turn?.round ?? 1} />
+    <div className="gt-combat">
+      <InitiativeStrip order={combat.order} activeId={actorId} />
       <div
         ref={gridRef}
+        className="gt-board"
         onPointerMove={
           aimKind
             ? (e) => {
@@ -925,7 +907,6 @@ function CombatView() {
           maxWidth: '100%',
           maxHeight: '62vh',
           overflow: 'auto',
-          border: '1px solid var(--line)',
           position: 'relative',
           cursor: aimKind ? 'crosshair' : undefined,
         }}
@@ -964,7 +945,7 @@ function CombatView() {
                     : 'color-mix(in srgb, var(--brass) 22%, var(--verd) 12%)' // briar
               : null;
           const bg = isWall
-            ? 'color-mix(in srgb, var(--pitch) 88%, var(--line))'
+            ? 'var(--line-lit)'
             : inZone
               ? 'color-mix(in srgb, var(--violet) 55%, var(--slab))'
               : (hazTint ??
@@ -1014,7 +995,7 @@ function CombatView() {
                   (inZone
                     ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
                     : isWall
-                      ? 'inset 0 0 0 2px color-mix(in srgb, var(--pitch) 70%, transparent)'
+                      ? 'inset 0 -7px 0 var(--line)'
                       : undefined),
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
@@ -1034,7 +1015,7 @@ function CombatView() {
                     borderRadius: 3,
                     background: 'color-mix(in srgb, var(--pitch) 82%, transparent)',
                     color: 'var(--brass-lit)',
-                    font: '600 10px/1.4 var(--ui, system-ui)',
+                    font: '700 13px/1.4 var(--font-body)',
                     whiteSpace: 'nowrap',
                     pointerEvents: 'none',
                   }}
@@ -1049,7 +1030,7 @@ function CombatView() {
                   style={{
                     color:
                       terrain === 'wall'
-                        ? 'var(--ash)'
+                        ? 'var(--slab)'
                         : terrain === 'noxiousGas'
                           ? 'var(--verd-lit)'
                           : terrain === 'spikePit'
@@ -1127,7 +1108,7 @@ function CombatView() {
         )}
       </div>
 
-      <div className="gt-frame" style={S.actionBar}>
+      <div className="gt-frame gt-orders">
         {pending ? (
           <div style={S.targetBanner}>
             <span>
@@ -1135,7 +1116,7 @@ function CombatView() {
               {aimKind === 'aoe' ? 'aim, then click to place' : 'point at a target'}
             </span>
             <button
-              style={S.chip}
+              className="gt-chip"
               onClick={() => {
                 setPending(null);
                 setAimPx(null);
@@ -1147,12 +1128,12 @@ function CombatView() {
         ) : combat.turn?.isPC ? (
           <>
             {groups.map((g) => (
-              <div key={g.title} style={S.actionGroup}>
+              <div key={g.title} className="gt-orders__group">
                 {g.title && <span className="gt-eyebrow">{g.title}</span>}
                 {g.actions.map((a) => {
                   const chip = (
                     <button
-                      style={S.chip}
+                      className="gt-chip"
                       onMouseEnter={() => {
                         if (a.targetIds.length) setPreviewed(a.targetIds);
                         if (a.zone) setZoneHint(a.zone);
@@ -1172,7 +1153,7 @@ function CombatView() {
                       onClick={() => pickAction(a)}
                     >
                       {a.label}
-                      {a.marker && <span style={S.chipMarker}>{a.marker}</span>}
+                      {a.marker && <small>{a.marker}</small>}
                     </button>
                   );
                   return a.preview ? (
@@ -1192,7 +1173,7 @@ function CombatView() {
           <span style={S.dim}>Resolving…</span>
         )}
         <button
-          style={S.btnAuto}
+          className="gt-btn gt-btn--arcane gt-auto"
           onClick={() => {
             setPending(null);
             execute({ type: 'resolveCombat' });
@@ -1540,12 +1521,12 @@ function MonsterRoster({
       <div style={S.rosterRow}>
         {monsters.map((m, i) => (
           <div key={`${m.name}-${i}`} style={S.rosterCard}>
-            <Portrait src={m.block.image} size={64} wound className="gt-portrait--torn">
+            <Portrait src={m.block.image} size={84} radius={6}>
               <span style={S.portraitInitial}>{m.name[0]?.toUpperCase()}</span>
             </Portrait>
             <span style={S.rosterName}>{m.name}</span>
             <span style={S.rosterMeta}>
-              CR {m.cr} · {m.maxHp} HP
+              CR {m.cr}, {m.maxHp} HP
             </span>
           </div>
         ))}
@@ -1751,13 +1732,10 @@ function Token({
   const lastShake = [...fx].reverse().find((f) => f.shake > 0);
   const classes = [active && 'gt-turnmark', previewed && 'gt-targetmark'].filter(Boolean).join(' ');
 
-  // Circle scales with the creature's grid footprint: Medium ~18, Large ~36, Huge ~54, Gargantuan ~72.
-  const DIAM = 18 + Math.max(0, (c.size ?? 1) - 1) * 18;
-  const ring = active
-    ? 'var(--brass-lit)'
-    : previewed || selectable
-      ? 'var(--oxblood-lit)'
-      : 'var(--line-lit)';
+  // The counter fills its footprint, less a margin so neighbours stay separate pieces.
+  const size = Math.max(1, c.size ?? 1);
+  const DIAM = size * CELL + (size - 1) - 6;
+  const ring = active ? 'var(--brass-lit)' : previewed || selectable ? 'var(--oxblood-lit)' : null;
 
   return (
     <span
@@ -1781,7 +1759,7 @@ function Token({
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: c.down ? 0.32 : active ? 1 : 0.85,
+        opacity: c.down ? 0.35 : 1,
         cursor: selectable ? 'pointer' : undefined,
       }}
     >
@@ -1793,8 +1771,9 @@ function Token({
             intent.attacks > 1 ? ` over ${intent.attacks} hits` : ''
           }`}
         >
-          {intent.willMove ? '→ ' : ''}
-          {intent.attacks > 1 ? `${intent.attacks}×` : ''}⚔ {intent.dmgLo}–{intent.dmgHi}
+          {intent.willMove ? '→' : ''}
+          {intent.attacks > 1 ? `${intent.attacks}×` : ''}
+          {intent.dmgLo}–{intent.dmgHi}
         </Tip>
       )}
 
@@ -1807,25 +1786,20 @@ function Token({
       </span>
 
       <span
-        className="gt-shakebox"
+        className={`gt-shakebox gt-counter${isParty ? '' : ' gt-counter--foe'}`}
         key={lastShake?.key ?? 0}
         data-mag={lastShake ? String(lastShake.shake) : undefined}
         style={{
           width: DIAM,
           height: DIAM,
-          borderRadius: '50%',
-          overflow: 'hidden',
           display: 'grid',
-          placeItems: 'center',
-          border: `2px solid ${ring}`,
-          background: isParty ? 'var(--slab)' : 'var(--pitch)',
-          boxShadow: active ? '0 0 0 2px var(--brass-lit)' : undefined,
+          boxShadow: ring ? `0 0 0 2px ${ring}, 0 4px 0 var(--edge)` : undefined,
         }}
       >
         {isParty ? (
-          <Sigil cls={c.art ?? ''} size={Math.round(DIAM * 0.62)} />
+          <Sigil cls={c.art ?? ''} size={Math.round(DIAM * 0.72)} weight={2.6} />
         ) : (
-          <Portrait src={c.img} size={DIAM} wound className="gt-portrait--torn">
+          <Portrait src={c.img} size={DIAM}>
             <span style={S.portraitInitial}>{c.id[0]?.toUpperCase()}</span>
           </Portrait>
         )}
@@ -1835,11 +1809,12 @@ function Token({
       <span
         style={{
           position: 'absolute',
-          bottom: -3,
+          bottom: 0,
           width: DIAM,
-          height: 2,
-          background: 'var(--pitch)',
-          border: '1px solid var(--line)',
+          height: 5,
+          background: 'var(--edge)',
+          borderRadius: '0 0 6px 6px',
+          overflow: 'hidden',
         }}
       >
         <span
@@ -1864,31 +1839,28 @@ function Token({
 function PartyCard({ c, active }: { c: Character; active: boolean }) {
   const hpPct = Math.max(0, Math.min(100, (c.hp / c.maxHP) * 100));
   return (
-    <div
-      className={active ? 'gt-turnmark' : undefined}
-      style={{
-        ...S.card,
-        opacity: c.hp <= 0 ? 0.5 : 1,
-        borderLeftColor: active ? 'var(--brass-lit)' : 'var(--line-lit)',
-      }}
-    >
+    <div className="gt-pc" data-active={active} data-down={c.hp <= 0}>
       <div style={S.cardTop}>
-        <span style={S.cardSigil}>
-          <Sigil cls={c.characterClass ?? ''} size={26} />
+        <span
+          className="gt-counter"
+          data-active={active}
+          style={{ width: 40, height: 40, opacity: c.isDead() ? 0.4 : 1 }}
+        >
+          <Sigil cls={c.characterClass ?? ''} size={28} />
         </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <strong style={S.cardName}>{c.name}</strong>
           <span style={S.dim}>
             {c.characterClass} {c.level}
           </span>
         </div>
+        <span className="gt-pc__hp">
+          <b>{Math.max(0, c.hp)}</b> / {c.maxHP} HP
+        </span>
       </div>
       <div style={S.bar}>
         <div style={{ ...S.barGhost, width: `${hpPct}%` }} />
         <div style={{ ...S.barFill, width: `${hpPct}%`, background: 'var(--health-fill)' }} />
-        <span style={S.barText}>
-          {Math.max(0, c.hp)} / {c.maxHP} HP
-        </span>
       </div>
       <div style={S.cardStats}>
         <span>AC {c.effectiveAC()}</span>
@@ -1903,7 +1875,7 @@ function PartyCard({ c, active }: { c: Character; active: boolean }) {
         {c.isUnconscious() && !c.isDead() && (
           <span style={{ color: 'var(--oxblood-lit)' }}>{c.deathSaveFailures}✗ death saves</span>
         )}
-        {c.isDead() && <span style={{ color: 'var(--oxblood-lit)' }}>dead</span>}
+        {c.isDead() && <span style={{ color: 'var(--oxblood-lit)' }}>Dead</span>}
       </div>
       <ConditionBadges names={c.conditions.map((x) => x.name)} />
     </div>
@@ -1920,7 +1892,7 @@ function ShopView() {
         <div style={S.shopHead}>
           <span className="gt-eyebrow">Wandering merchant</span>
           <span style={S.shopGold}>
-            <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp
+            <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp to spend
           </span>
         </div>
 
@@ -1929,34 +1901,22 @@ function ShopView() {
             const affordable = entry.price <= snapshot.gold;
             const tone = RARITY_TONE[entry.item.rarity as Rarity] ?? 'var(--bone-dim)';
             return (
-              <div
-                key={i}
-                className="gt-frame"
-                style={{
-                  ...S.shopCard,
-                  borderLeft: `3px solid ${tone}`,
-                  opacity: affordable ? 1 : 0.5,
-                }}
-              >
+              <div key={i} className="gt-frame" style={S.shopCard}>
                 <div style={S.shopCardHead}>
                   <strong style={{ color: tone }}>{entry.item.name}</strong>
-                  <span className="gt-eyebrow">{entry.item.rarity}</span>
+                  <span style={S.dim}>{entry.item.rarity}</span>
                 </div>
                 {entry.item.slot && <span style={S.shopSlot}>{entry.item.slot}</span>}
                 <p style={S.shopNote}>{entry.item.note}</p>
                 <button
-                  style={{
-                    ...S.shopBuy,
-                    borderColor: tone,
-                    color: affordable ? 'var(--bone)' : 'var(--ash)',
-                  }}
+                  className="gt-btn"
                   disabled={!affordable}
                   onClick={() => {
                     sfxCoin();
                     execute({ type: 'buy', index: i });
                   }}
                 >
-                  {affordable ? `Buy — ${entry.price} gp` : `${entry.price} gp — can't afford`}
+                  {affordable ? `Buy for ${entry.price} gp` : `${entry.price} gp, can't afford`}
                 </button>
               </div>
             );
@@ -1964,7 +1924,11 @@ function ShopView() {
           {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
         </div>
 
-        <button style={S.ghostWide} onClick={() => execute({ type: 'leaveShop' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveShop' })}
+        >
           Leave
         </button>
       </div>
@@ -1981,7 +1945,7 @@ function EventView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('event')}`,
+        background: roomTint(roomAccent('event')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -1997,17 +1961,20 @@ function EventView() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('event') }}>
-          <RoomGlyph kind="event" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            {ev.title}
-          </span>
+          <RoomGlyph kind="event" size={34} />
+          <span className="gt-eyebrow">{ev.title}</span>
         </div>
         <p style={S.shopNote}>{ev.body}</p>
         {ev.options.map((opt, i) => {
           const isLeave = /^leave$/i.test(opt.label);
           if (isLeave) {
             return (
-              <button key={i} style={S.restLeave} onClick={() => execute({ type: 'leaveEvent' })}>
+              <button
+                key={i}
+                className="gt-btn gt-btn--quiet"
+                style={S.leave}
+                onClick={() => execute({ type: 'leaveEvent' })}
+              >
                 {opt.label}
               </button>
             );
@@ -2015,12 +1982,12 @@ function EventView() {
           return (
             <button
               key={i}
-              style={{ ...S.restChoice, opacity: opt.disabled ? 0.45 : 1 }}
+              className="gt-choice"
               disabled={opt.disabled}
               onClick={() => execute({ type: 'eventChoose', index: i })}
             >
-              <span style={S.restChoiceName}>{opt.label}</span>
-              {opt.hint && <span style={S.restChoiceDesc}>{opt.hint}</span>}
+              <span className="gt-choice__name">{opt.label}</span>
+              {opt.hint && <span className="gt-choice__desc">{opt.hint}</span>}
             </button>
           );
         })}
@@ -2045,7 +2012,7 @@ function GodFrame({
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('god')}`,
+        background: roomTint(roomAccent('god')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2061,8 +2028,8 @@ function GodFrame({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('god') }}>
-          <RoomGlyph kind="god" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+          <RoomGlyph kind="god" size={34} />
+          <span className="gt-eyebrow">
             {name} — {domain}
           </span>
         </div>
@@ -2092,7 +2059,8 @@ function GodStepLog({
       {[...steps].reverse().map((s, i) => (
         <span
           key={steps.length - 1 - i}
-          style={{ ...S.restChoiceDesc, opacity: i === 0 ? 1 : 0.65 }}
+          className="gt-choice__desc"
+          style={{ opacity: i === 0 ? 1 : 0.75 }}
         >
           {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} — {s.success ? 'clear' : 'fail'}
         </span>
@@ -2140,23 +2108,25 @@ function GodTrialView() {
           g.candidates.map((c, i) => (
             <button
               key={i}
-              style={{ ...S.restChoice, opacity: c.downed ? 0.4 : 1 }}
+              className="gt-choice"
               disabled={c.downed}
               onClick={() => execute({ type: 'godAssign', pcName: c.name })}
             >
-              <span style={S.restChoiceName}>
+              <span className="gt-choice__name">
                 {c.name} — {g.current?.skill ?? g.current?.ability}{' '}
                 {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
-                {c.proficient ? ' ·prof' : ''}
-                {c.downed ? ' ·down' : ''}
+                {c.proficient ? ', proficient' : ''}
+                {c.downed ? ', down' : ''}
               </span>
             </button>
           ))
         )}
 
-        <button style={S.restChoice} onClick={() => execute({ type: 'godResolveTrial' })}>
-          <span style={S.restChoiceName}>Resolve automatically</span>
-          <span style={S.restChoiceDesc}>Let the best-suited PC take each remaining obstacle.</span>
+        <button className="gt-choice" onClick={() => execute({ type: 'godResolveTrial' })}>
+          <span className="gt-choice__name">Resolve automatically</span>
+          <span className="gt-choice__desc">
+            Let the best-suited PC take each remaining obstacle.
+          </span>
         </button>
       </GodFrame>
     );
@@ -2173,28 +2143,32 @@ function GodTrialView() {
       {g.offer.map((b, i) => (
         <button
           key={b.id}
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'godChoose', index: i })}
         >
-          <span style={S.restChoiceName}>
+          <span className="gt-choice__name">
             {b.name} <span style={{ color: 'var(--bone-dim)' }}>({b.rarity})</span>
           </span>
-          <span style={S.restChoiceDesc}>{b.desc}</span>
+          <span className="gt-choice__desc">{b.desc}</span>
         </button>
       ))}
 
       {(g.favorOffer > 0 || g.offer.length === 0) && (
-        <button style={S.restChoice} onClick={() => execute({ type: 'godTakeFavor' })}>
-          <span style={S.restChoiceName}>Take {g.favorOffer} Favor</span>
+        <button className="gt-choice" onClick={() => execute({ type: 'godTakeFavor' })}>
+          <span className="gt-choice__name">Take {g.favorOffer} Favor</span>
         </button>
       )}
       {g.canPetition && (
-        <button style={S.restChoice} onClick={() => execute({ type: 'godPetition' })}>
-          <span style={S.restChoiceName}>Petition (2 Favor)</span>
-          <span style={S.restChoiceDesc}>Beg a random lesser blessing of this god.</span>
+        <button className="gt-choice" onClick={() => execute({ type: 'godPetition' })}>
+          <span className="gt-choice__name">Petition (2 Favor)</span>
+          <span className="gt-choice__desc">Beg a random lesser blessing of this god.</span>
         </button>
       )}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveGod' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveGod' })}
+      >
         Leave
       </button>
     </GodFrame>
@@ -2210,7 +2184,7 @@ function ShrineView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('shrine')}`,
+        background: roomTint(roomAccent('shrine')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2228,36 +2202,38 @@ function ShrineView() {
         <div
           style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('shrine') }}
         >
-          <RoomGlyph kind="shrine" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            An old shrine
-          </span>
+          <RoomGlyph kind="shrine" size={34} />
+          <span className="gt-eyebrow">An old shrine</span>
         </div>
         <button
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'shrineChoose', choice: 'mend' })}
         >
-          <span style={S.restChoiceName}>Mend</span>
-          <span style={S.restChoiceDesc}>
+          <span className="gt-choice__name">Mend</span>
+          <span className="gt-choice__desc">
             Restore 25% HP{s.hasCurse ? ' and lift one curse.' : '.'}
           </span>
         </button>
         <button
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'shrineChoose', choice: 'offering', pay: 'hp' })}
         >
-          <span style={S.restChoiceName}>Offering — {s.offeringHpCost} HP each</span>
-          <span style={S.restChoiceDesc}>Bleed for the shrine → +1 Favor.</span>
+          <span className="gt-choice__name">Offering — {s.offeringHpCost} HP each</span>
+          <span className="gt-choice__desc">Bleed for the shrine → +1 Favor.</span>
         </button>
         <button
-          style={{ ...S.restChoice, opacity: s.canPayGold ? 1 : 0.45 }}
+          className="gt-choice"
           disabled={!s.canPayGold}
           onClick={() => execute({ type: 'shrineChoose', choice: 'offering', pay: 'gold' })}
         >
-          <span style={S.restChoiceName}>Offering — {s.offeringGoldCost} gp</span>
-          <span style={S.restChoiceDesc}>+1 Favor.</span>
+          <span className="gt-choice__name">Offering — {s.offeringGoldCost} gp</span>
+          <span className="gt-choice__desc">+1 Favor.</span>
         </button>
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveShrine' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveShrine' })}
+        >
           Move on
         </button>
       </div>
@@ -2275,7 +2251,7 @@ function ForgeView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('forge')}`,
+        background: roomTint(roomAccent('forge')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2291,16 +2267,14 @@ function ForgeView() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('forge') }}>
-          <RoomGlyph kind="forge" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            A working forge — {f.emberstone} Emberstone
-          </span>
+          <RoomGlyph kind="forge" size={34} />
+          <span className="gt-eyebrow">A working forge — {f.emberstone} Emberstone</span>
         </div>
 
         {f.enhance.map((c, i) => (
           <button
             key={`e${i}`}
-            style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
+            className="gt-choice"
             disabled={!c.canAfford}
             onClick={() =>
               execute({
@@ -2311,10 +2285,10 @@ function ForgeView() {
               })
             }
           >
-            <span style={S.restChoiceName}>
+            <span className="gt-choice__name">
               Enhance {c.itemName} → +{c.nextPlus} ({c.pcName})
             </span>
-            <span style={S.restChoiceDesc}>
+            <span className="gt-choice__desc">
               {c.emberCost} Emberstone + {c.goldCost} gp
             </span>
           </button>
@@ -2323,7 +2297,7 @@ function ForgeView() {
         {f.reforge.map((c, i) => (
           <button
             key={`r${i}`}
-            style={{ ...S.restChoice, opacity: c.canAfford ? 1 : 0.45 }}
+            className="gt-choice"
             disabled={!c.canAfford}
             onClick={() =>
               execute({
@@ -2334,10 +2308,10 @@ function ForgeView() {
               })
             }
           >
-            <span style={S.restChoiceName}>
+            <span className="gt-choice__name">
               Reforge {c.itemName} ({c.pcName})
             </span>
-            <span style={S.restChoiceDesc}>
+            <span className="gt-choice__desc">
               Reroll within {c.rarity} · {c.emberCost} Emberstone
               {c.poolSize === 0 ? ' · no alternatives' : ''}
             </span>
@@ -2346,26 +2320,30 @@ function ForgeView() {
 
         {f.temper.available && (
           <button
-            style={{ ...S.restChoice, opacity: f.temper.alreadyTempered ? 0.45 : 1 }}
+            className="gt-choice"
             disabled={f.temper.alreadyTempered}
             onClick={() => execute({ type: 'forgeChoose', op: 'temper' })}
           >
-            <span style={S.restChoiceName}>
+            <span className="gt-choice__name">
               {f.temper.alreadyTempered
                 ? 'Weapons tempered'
                 : `Temper weapons (+${f.temper.damage} damage)`}
             </span>
-            <span style={S.restChoiceDesc}>
+            <span className="gt-choice__desc">
               {f.temper.emberCost} Emberstone · until the next long rest
             </span>
           </button>
         )}
 
         {empty && (
-          <span style={S.restChoiceDesc}>Not enough Emberstone to work anything here yet.</span>
+          <span className="gt-choice__desc">Not enough Emberstone to work anything here yet.</span>
         )}
 
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveForge' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveForge' })}
+        >
           Move on
         </button>
       </div>
@@ -2386,7 +2364,7 @@ function PuzzleRoomView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('puzzle')}`,
+        background: roomTint(roomAccent('puzzle')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2404,8 +2382,8 @@ function PuzzleRoomView() {
         <div
           style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('puzzle') }}
         >
-          <RoomGlyph kind="puzzle" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+          <RoomGlyph kind="puzzle" size={34} />
+          <span className="gt-eyebrow">
             {p.title}
             {p.hasKey ? ' — keyed' : ''}
           </span>
@@ -2420,10 +2398,10 @@ function PuzzleRoomView() {
             {p.riddle.answers.map((ans, i) => (
               <button
                 key={i}
-                style={S.restChoice}
+                className="gt-choice"
                 onClick={() => execute({ type: 'puzzleAnswer', index: i })}
               >
-                <span style={S.restChoiceName}>{ans}</span>
+                <span className="gt-choice__name">{ans}</span>
               </button>
             ))}
           </>
@@ -2444,25 +2422,25 @@ function PuzzleRoomView() {
             {p.candidates.map((c, i) => (
               <button
                 key={i}
-                style={{ ...S.restChoice, opacity: c.down ? 0.4 : 1 }}
+                className="gt-choice"
                 disabled={c.down}
                 onClick={() => execute({ type: 'puzzleAssign', pcName: c.pcName })}
               >
-                <span style={S.restChoiceName}>
+                <span className="gt-choice__name">
                   {c.pcName} — {c.skill ?? c.ability}{' '}
                   {c.modifier >= 0 ? `+${c.modifier}` : c.modifier}
-                  {c.proficient ? ' ·prof' : ''}
-                  {c.down ? ' ·down' : ''}
+                  {c.proficient ? ', proficient' : ''}
+                  {c.down ? ', down' : ''}
                 </span>
               </button>
             ))}
             {bypasses.map((a, i) => (
               <button
                 key={`b${i}`}
-                style={{ ...S.restChoice, borderColor: 'var(--verd-lit)' }}
+                className="gt-choice gt-choice--item"
                 onClick={() => execute(a)}
               >
-                <span style={S.restChoiceName}>Use {a.itemName} — skip this obstacle</span>
+                <span className="gt-choice__name">Use {a.itemName} — skip this obstacle</span>
               </button>
             ))}
           </>
@@ -2475,18 +2453,18 @@ function PuzzleRoomView() {
               p.reward.choices.map((it, i) => (
                 <button
                   key={i}
-                  style={S.restChoice}
+                  className="gt-choice"
                   onClick={() => execute({ type: 'puzzleClaim', index: i })}
                 >
-                  <span style={S.restChoiceName}>
+                  <span className="gt-choice__name">
                     {it.name} <span style={{ color: 'var(--bone-dim)' }}>({it.rarity})</span>
                   </span>
-                  <span style={S.restChoiceDesc}>{it.note}</span>
+                  <span className="gt-choice__desc">{it.note}</span>
                 </button>
               ))
             ) : (
-              <button style={S.restChoice} onClick={() => execute({ type: 'puzzleClaim' })}>
-                <span style={S.restChoiceName}>Take it</span>
+              <button className="gt-choice" onClick={() => execute({ type: 'puzzleClaim' })}>
+                <span className="gt-choice__name">Take it</span>
               </button>
             )}
           </>
@@ -2495,7 +2473,7 @@ function PuzzleRoomView() {
         {p.steps.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {p.steps.map((s, i) => (
-              <span key={i} style={S.restChoiceDesc}>
+              <span key={i} className="gt-choice__desc">
                 {s.who}: {s.skill ?? s.ability} {s.total} vs DC {s.dc} —{' '}
                 {s.success ? 'clear' : 'fail'}
               </span>
@@ -2503,7 +2481,11 @@ function PuzzleRoomView() {
           </div>
         )}
 
-        <button style={S.restLeave} onClick={() => execute({ type: 'leavePuzzle' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leavePuzzle' })}
+        >
           {p.stage === 'reward' ? 'Move on' : 'Give up'}
         </button>
       </div>
@@ -2520,7 +2502,7 @@ function GateRoomView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent(g.kind)}`,
+        background: roomTint(roomAccent(g.kind)),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2536,8 +2518,8 @@ function GateRoomView() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(g.kind) }}>
-          <RoomGlyph kind={g.kind} size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+          <RoomGlyph kind={g.kind} size={34} />
+          <span className="gt-eyebrow">
             A locked {roomLabel(g.kind)} — {g.tier} lock
           </span>
         </div>
@@ -2546,32 +2528,36 @@ function GateRoomView() {
         )}
         {g.hasKey && (
           <button
-            style={S.restChoice}
+            className="gt-choice"
             onClick={() => execute({ type: 'gateUnlock', method: 'key' })}
           >
-            <span style={S.restChoiceName}>Use a Skeleton Key</span>
-            <span style={S.restChoiceDesc}>Opens it outright — the key is spent.</span>
+            <span className="gt-choice__name">Use a Skeleton Key</span>
+            <span className="gt-choice__desc">Opens it outright — the key is spent.</span>
           </button>
         )}
         {!g.forceTried && (
           <button
-            style={S.restChoice}
+            className="gt-choice"
             onClick={() => execute({ type: 'gateUnlock', method: 'force' })}
           >
-            <span style={S.restChoiceName}>Force it — Athletics, DC {g.forceDc}</span>
-            <span style={S.restChoiceDesc}>One try. Miss and this method is spent.</span>
+            <span className="gt-choice__name">Force it — Athletics, DC {g.forceDc}</span>
+            <span className="gt-choice__desc">One try. Miss and this method is spent.</span>
           </button>
         )}
         {!g.pickTried && (
           <button
-            style={S.restChoice}
+            className="gt-choice"
             onClick={() => execute({ type: 'gateUnlock', method: 'pick' })}
           >
-            <span style={S.restChoiceName}>Pick it — Sleight of Hand, DC {g.pickDc}</span>
-            <span style={S.restChoiceDesc}>One try. Miss and this method is spent.</span>
+            <span className="gt-choice__name">Pick it — Sleight of Hand, DC {g.pickDc}</span>
+            <span className="gt-choice__desc">One try. Miss and this method is spent.</span>
           </button>
         )}
-        <button style={S.restLeave} onClick={() => execute({ type: 'gateLeave' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'gateLeave' })}
+        >
           Leave it
         </button>
       </div>
@@ -2588,7 +2574,7 @@ function TollRoomView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid var(--oxblood-lit)`,
+        background: roomTint('var(--oxblood-lit)'),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2606,22 +2592,24 @@ function TollRoomView() {
         <div
           style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--oxblood-lit)' }}
         >
-          <RoomGlyph kind={t.kind} size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            An elite warband guards the {roomLabel(t.kind)}
-          </span>
+          <RoomGlyph kind={t.kind} size={34} />
+          <span className="gt-eyebrow">An elite warband guards the {roomLabel(t.kind)}</span>
         </div>
         <p style={S.shopNote}>
           The rich way forward is barred. Fight through, or fall back and take the safer route.
         </p>
         <button
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'guardedMove', roomId: t.roomId })}
         >
-          <span style={S.restChoiceName}>Fight through the warband</span>
-          <span style={S.restChoiceDesc}>An elite battle. Win and the branch is yours.</span>
+          <span className="gt-choice__name">Fight through the warband</span>
+          <span className="gt-choice__desc">An elite battle. Win and the branch is yours.</span>
         </button>
-        <button style={S.restLeave} onClick={() => execute({ type: 'tollLeave' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'tollLeave' })}
+        >
           Pull back
         </button>
       </div>
@@ -2638,7 +2626,7 @@ function BloodAltarView() {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent('bloodAltar')}`,
+        background: roomTint(roomAccent('bloodAltar')),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2661,8 +2649,8 @@ function BloodAltarView() {
             color: roomAccent('bloodAltar'),
           }}
         >
-          <RoomGlyph kind="bloodAltar" size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
+          <RoomGlyph kind="bloodAltar" size={34} />
+          <span className="gt-eyebrow">
             The Blood Altar — {a.pulls} pull{a.pulls === 1 ? '' : 's'} taken
           </span>
         </div>
@@ -2672,14 +2660,18 @@ function BloodAltarView() {
             : 'The party has nothing left to give it.'}
         </p>
         <button
-          style={{ ...S.restChoice, opacity: a.canAfford ? 1 : 0.4 }}
+          className="gt-choice"
           disabled={!a.canAfford}
           onClick={() => execute({ type: 'altarPull' })}
         >
-          <span style={S.restChoiceName}>Bleed for a pull ({a.hpCostPct}% HP each)</span>
-          <span style={S.restChoiceDesc}>One magic item, a tier above parity. Repeatable.</span>
+          <span className="gt-choice__name">Bleed for a pull ({a.hpCostPct}% HP each)</span>
+          <span className="gt-choice__desc">One magic item, a tier above parity. Repeatable.</span>
         </button>
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveAltar' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveAltar' })}
+        >
           Step away
         </button>
       </div>
@@ -2693,7 +2685,7 @@ function metaFrame(kind: RoomKind, eyebrow: string, children: ReactNode) {
       className="gt-frame"
       style={{
         ...S.restPanel,
-        borderBottom: `3px solid ${roomAccent(kind)}`,
+        background: roomTint(roomAccent(kind)),
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -2709,10 +2701,8 @@ function metaFrame(kind: RoomKind, eyebrow: string, children: ReactNode) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent(kind) }}>
-          <RoomGlyph kind={kind} size={26} />
-          <span className="gt-eyebrow" style={{ color: 'var(--bone-dim)' }}>
-            {eyebrow}
-          </span>
+          <RoomGlyph kind={kind} size={34} />
+          <span className="gt-eyebrow">{eyebrow}</span>
         </div>
         {children}
       </div>
@@ -2727,13 +2717,17 @@ function QuietRoomView() {
     'quietRoom',
     'A quiet room',
     <>
-      <button style={S.restChoice} onClick={() => execute({ type: 'quietRest' })}>
-        <span style={S.restChoiceName}>Meditate</span>
-        <span style={S.restChoiceDesc}>
+      <button className="gt-choice" onClick={() => execute({ type: 'quietRest' })}>
+        <span className="gt-choice__name">Meditate</span>
+        <span className="gt-choice__desc">
           Restore all spell slots and class resources. No HP, no hit dice.
         </span>
       </button>
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveQuiet' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveQuiet' })}
+      >
         Move on
       </button>
     </>,
@@ -2754,13 +2748,17 @@ function StashRoomView() {
       {s.buckets.map((amount, i) => (
         <button
           key={i}
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'stashDeposit', amount })}
         >
-          <span style={S.restChoiceName}>Bank {amount} gp</span>
+          <span className="gt-choice__name">Bank {amount} gp</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveStash' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveStash' })}
+      >
         Lock it and move on
       </button>
     </>,
@@ -2777,14 +2775,18 @@ function ReliquaryView() {
       {snapshot.reliquary.offer.map((r, i) => (
         <button
           key={r.id}
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'reliquaryChoose', index: i })}
         >
-          <span style={S.restChoiceName}>{r.name}</span>
-          <span style={S.restChoiceDesc}>{r.desc}</span>
+          <span className="gt-choice__name">{r.name}</span>
+          <span className="gt-choice__desc">{r.desc}</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveReliquary' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveReliquary' })}
+      >
         Leave them
       </button>
     </>,
@@ -2801,18 +2803,25 @@ function BoundAllyRoomView() {
     <>
       {b.sealed && <p style={S.shopNote}>The cage is fast for good — the prisoner is lost.</p>}
       {!b.forceTried && (
-        <button style={S.restChoice} onClick={() => execute({ type: 'allyFree', method: 'force' })}>
-          <span style={S.restChoiceName}>Wrench the bars — Athletics, DC {b.forceDc}</span>
-          <span style={S.restChoiceDesc}>One try.</span>
+        <button
+          className="gt-choice"
+          onClick={() => execute({ type: 'allyFree', method: 'force' })}
+        >
+          <span className="gt-choice__name">Wrench the bars — Athletics, DC {b.forceDc}</span>
+          <span className="gt-choice__desc">One try.</span>
         </button>
       )}
       {!b.pickTried && (
-        <button style={S.restChoice} onClick={() => execute({ type: 'allyFree', method: 'pick' })}>
-          <span style={S.restChoiceName}>Pick the lock — Sleight of Hand, DC {b.pickDc}</span>
-          <span style={S.restChoiceDesc}>One try.</span>
+        <button className="gt-choice" onClick={() => execute({ type: 'allyFree', method: 'pick' })}>
+          <span className="gt-choice__name">Pick the lock — Sleight of Hand, DC {b.pickDc}</span>
+          <span className="gt-choice__desc">One try.</span>
         </button>
       )}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveBoundAlly' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveBoundAlly' })}
+      >
         Leave them
       </button>
     </>,
@@ -2831,11 +2840,15 @@ function GauntletView() {
         Three waves, escalating, no rest between. Clear all three for an Emberstone cache and a
         rare-plus item.
       </p>
-      <button style={S.restChoice} onClick={() => execute({ type: 'gauntletFight' })}>
-        <span style={S.restChoiceName}>{g.wave === 0 ? 'Begin' : 'Face the next wave'}</span>
+      <button className="gt-choice" onClick={() => execute({ type: 'gauntletFight' })}>
+        <span className="gt-choice__name">{g.wave === 0 ? 'Begin' : 'Face the next wave'}</span>
       </button>
       {g.wave === 0 && (
-        <button style={S.restLeave} onClick={() => execute({ type: 'leaveGauntlet' })}>
+        <button
+          className="gt-btn gt-btn--quiet"
+          style={S.leave}
+          onClick={() => execute({ type: 'leaveGauntlet' })}
+        >
           Back out
         </button>
       )}
@@ -2849,15 +2862,15 @@ function TrappedView() {
     'trappedCorridor',
     'A trapped corridor',
     <>
-      <button style={S.restChoice} onClick={() => execute({ type: 'trappedProbe' })}>
-        <span style={S.restChoiceName}>Probe for the trap (Perception)</span>
-        <span style={S.restChoiceDesc}>
+      <button className="gt-choice" onClick={() => execute({ type: 'trappedProbe' })}>
+        <span className="gt-choice__name">Probe for the trap (Perception)</span>
+        <span className="gt-choice__desc">
           Spot it and you get the surprise round. Miss and they do.
         </span>
       </button>
-      <button style={S.restChoice} onClick={() => execute({ type: 'trappedRush' })}>
-        <span style={S.restChoiceName}>Rush in</span>
-        <span style={S.restChoiceDesc}>Skip the check — the ambush strikes first.</span>
+      <button className="gt-choice" onClick={() => execute({ type: 'trappedRush' })}>
+        <span className="gt-choice__name">Rush in</span>
+        <span className="gt-choice__desc">Skip the check — the ambush strikes first.</span>
       </button>
     </>,
   );
@@ -2876,13 +2889,17 @@ function ArenaView() {
       {snapshot.arena.pcNames.map((name) => (
         <button
           key={name}
-          style={S.restChoice}
+          className="gt-choice"
           onClick={() => execute({ type: 'arenaChoose', pcName: name })}
         >
-          <span style={S.restChoiceName}>Send {name} against their shade</span>
+          <span className="gt-choice__name">Send {name} against their shade</span>
         </button>
       ))}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveArena' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveArena' })}
+      >
         Turn away
       </button>
     </>,
@@ -2898,22 +2915,26 @@ function CartographerView() {
     `The Cartographer — ${m.gold} gp`,
     <>
       <button
-        style={{ ...S.restChoice, opacity: m.gold >= m.branchCost ? 1 : 0.4 }}
+        className="gt-choice"
         disabled={m.gold < m.branchCost}
         onClick={() => execute({ type: 'mapBuy', scope: 'branch' })}
       >
-        <span style={S.restChoiceName}>Scout ahead ({m.branchCost} gp)</span>
-        <span style={S.restChoiceDesc}>Reveal the next two floors on the map.</span>
+        <span className="gt-choice__name">Scout ahead ({m.branchCost} gp)</span>
+        <span className="gt-choice__desc">Reveal the next two floors on the map.</span>
       </button>
       <button
-        style={{ ...S.restChoice, opacity: m.gold >= m.surveyCost ? 1 : 0.4 }}
+        className="gt-choice"
         disabled={m.gold < m.surveyCost}
         onClick={() => execute({ type: 'mapBuy', scope: 'survey' })}
       >
-        <span style={S.restChoiceName}>Full survey ({m.surveyCost} gp)</span>
-        <span style={S.restChoiceDesc}>Reveal the next four floors.</span>
+        <span className="gt-choice__name">Full survey ({m.surveyCost} gp)</span>
+        <span className="gt-choice__desc">Reveal the next four floors.</span>
       </button>
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveCartographer' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveCartographer' })}
+      >
         Move on
       </button>
     </>,
@@ -2936,8 +2957,8 @@ function CollapseView() {
         {c.roundsLeft === 1 ? '' : 's'} before it buries you.
       </p>
       {assigns.map((a, i) => (
-        <button key={i} style={S.restChoice} onClick={() => execute(a)}>
-          <span style={S.restChoiceName}>Send {a.pcName} to brace the next stretch</span>
+        <button key={i} className="gt-choice" onClick={() => execute(a)}>
+          <span className="gt-choice__name">Send {a.pcName} to brace the next stretch</span>
         </button>
       ))}
     </>,
@@ -2955,43 +2976,50 @@ function MercCampRoomView() {
       {m.hasAlly && <p style={S.shopNote}>You already travel with a hireling.</p>}
       {!m.hasAlly && (
         <button
-          style={{ ...S.restChoice, opacity: m.gold >= m.guardCost ? 1 : 0.4 }}
+          className="gt-choice"
           disabled={m.gold < m.guardCost}
           onClick={() => execute({ type: 'mercHire', tier: 'guard' })}
         >
-          <span style={S.restChoiceName}>Hire a guard ({m.guardCost} gp)</span>
-          <span style={S.restChoiceDesc}>Fights for 3 floors.</span>
+          <span className="gt-choice__name">Hire a guard ({m.guardCost} gp)</span>
+          <span className="gt-choice__desc">Fights for 3 floors.</span>
         </button>
       )}
       {!m.hasAlly && (
         <button
-          style={{ ...S.restChoice, opacity: m.gold >= m.veteranCost ? 1 : 0.4 }}
+          className="gt-choice"
           disabled={m.gold < m.veteranCost}
           onClick={() => execute({ type: 'mercHire', tier: 'veteran' })}
         >
-          <span style={S.restChoiceName}>Hire a veteran ({m.veteranCost} gp)</span>
-          <span style={S.restChoiceDesc}>Fights for 4 floors.</span>
+          <span className="gt-choice__name">Hire a veteran ({m.veteranCost} gp)</span>
+          <span className="gt-choice__desc">Fights for 4 floors.</span>
         </button>
       )}
       {!m.hasAlly && m.aPcIsDead && (
         <button
-          style={{ ...S.restChoice, opacity: m.gold >= m.recruitCost ? 1 : 0.4 }}
+          className="gt-choice"
           disabled={m.gold < m.recruitCost}
           onClick={() => execute({ type: 'mercRecruit' })}
         >
-          <span style={S.restChoiceName}>Recruit a replacement ({m.recruitCost} gp)</span>
-          <span style={S.restChoiceDesc}>Stands in for a fallen ally for the rest of the run.</span>
+          <span className="gt-choice__name">Recruit a replacement ({m.recruitCost} gp)</span>
+          <span className="gt-choice__desc">
+            Stands in for a fallen ally for the rest of the run.
+          </span>
         </button>
       )}
-      <button style={S.restLeave} onClick={() => execute({ type: 'leaveMerc' })}>
+      <button
+        className="gt-btn gt-btn--quiet"
+        style={S.leave}
+        onClick={() => execute({ type: 'leaveMerc' })}
+      >
         Move on
       </button>
     </>,
   );
 }
 
-const MAP_ROW = 26; // cell (22) + S.map gap (4)
-const MAP_INSET = { left: 30, right: 8, top: 8 }; // map pad(8) + floor gutter(18) + row gap(4)
+const MAP_CELL = 32;
+const MAP_ROW = MAP_CELL + 4; // cell + S.map gap
+const MAP_INSET = { left: 36, right: 0, top: 0 }; // floor gutter(32) + row gap(4)
 
 function MapView() {
   const { map, snapshot } = useGame();
@@ -3009,7 +3037,7 @@ function MapView() {
   });
   // viewBox units: x runs 0–100 (percent of the cells strip), y in px down the rows.
   const cx = (id: string) => ((idxOf.get(id)! + 0.5) / countOf.get(id)!) * 100;
-  const cy = (id: string) => rowOf.get(id)! * MAP_ROW + 11; // 11 = half the 22px cell
+  const cy = (id: string) => rowOf.get(id)! * MAP_ROW + MAP_CELL / 2;
   const vbH = map.floors.length * MAP_ROW;
 
   const edges: Array<{ from: string; to: string; guarded: boolean }> = [];
@@ -3023,7 +3051,7 @@ function MapView() {
     if (from === snapshot.currentRoomId) return { stroke: 'var(--brass-lit)', width: 1.6, op: 1 };
     if (map.rooms[from].state === 'cleared')
       return { stroke: 'var(--line-lit)', width: 1, op: 0.9 };
-    return { stroke: 'var(--line)', width: 1, op: 0.4 };
+    return { stroke: 'var(--line-lit)', width: 1, op: 0.7 };
   };
 
   // Foresight (§9.2): the same per-cell predicate used in the room grid below — a room more than
@@ -3035,7 +3063,7 @@ function MapView() {
   };
 
   return (
-    <div className="gt-frame" style={{ ...S.map, position: 'relative' }}>
+    <div style={{ ...S.map, position: 'relative' }}>
       <div
         aria-hidden
         style={{
@@ -3070,7 +3098,7 @@ function MapView() {
                 y2={cy(e.to)}
                 stroke={stroke}
                 strokeWidth={e.guarded ? 2.4 : t.width}
-                strokeOpacity={intoFog ? 0.12 : e.guarded ? 1 : t.op}
+                strokeOpacity={intoFog ? 0.35 : e.guarded ? 1 : t.op}
                 strokeDasharray={e.guarded ? '3 2' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
@@ -3080,8 +3108,23 @@ function MapView() {
       </div>
 
       {map.floors.map((f) => (
-        <div key={f.floor} style={S.mapRow}>
-          <span style={S.mapFloor}>{f.floor}</span>
+        <div
+          key={f.floor}
+          style={{
+            ...S.mapRow,
+            background: `oklch(0.36 0.07 ${depthHue(f.floor, map.floors.length)} / 0.75)`,
+          }}
+        >
+          <span
+            style={{
+              ...S.mapFloor,
+              ...(f.floor === snapshot.floor
+                ? { background: 'var(--brass-lit)', color: 'var(--on-card)' }
+                : null),
+            }}
+          >
+            {f.floor}
+          </span>
           <div style={{ ...S.mapCells, gridTemplateColumns: `repeat(${f.roomIds.length}, 1fr)` }}>
             {f.roomIds.map((id) => {
               const r = map.rooms[id];
@@ -3104,21 +3147,23 @@ function MapView() {
                     ...S.mapCell,
                     position: 'relative',
                     color: fogged
-                      ? 'var(--line)'
+                      ? 'var(--ash)'
                       : here
-                        ? 'var(--brass-lit)'
+                        ? 'var(--on-card)'
                         : cleared
                           ? 'var(--ash)'
                           : roomAccent(r.kind),
-                    background: here ? 'rgba(224,180,92,0.12)' : 'var(--pitch)',
-                    outline: here ? '1px solid var(--brass-lit)' : 'none',
-                    opacity: cleared ? 0.5 : fogged ? 0.55 : 1,
+                    background: here
+                      ? 'var(--brass-lit)'
+                      : cleared
+                        ? 'var(--slab)'
+                        : 'var(--pitch)',
                   }}
                 >
                   {fogged ? (
-                    <span style={{ fontSize: 10, lineHeight: 1 }}>·</span>
+                    <span style={{ lineHeight: 1 }}>?</span>
                   ) : (
-                    <RoomGlyph kind={r.kind} size={16} weight={2.1} />
+                    <RoomGlyph kind={r.kind} size={22} weight={2.4} />
                   )}
                   {!fogged && locked && (
                     <span
@@ -3161,7 +3206,7 @@ function MapLegend() {
       {LEGEND.map(([kind, label]) => (
         <span key={kind} style={S.legendItem}>
           <span style={{ color: roomAccent(kind), display: 'flex' }}>
-            <RoomGlyph kind={kind} size={14} weight={2.2} />
+            <RoomGlyph kind={kind} size={20} weight={2.4} />
           </span>
           {label}
         </span>
@@ -3248,57 +3293,56 @@ function logTone(e: CombatEvent): string {
 function EndScreen({
   kind,
   xp,
+  floor,
+  totalFloors,
   onReset,
   party,
 }: {
   kind: 'victory' | 'game_over';
   xp: number;
+  floor: number;
+  totalFloors: number;
   onReset: () => void;
   party: { members: Character[] };
 }) {
   const win = kind === 'victory';
+  const survivors = party.members.filter((m) => !m.isDead()).length;
   return (
-    <div className="gt-screen gt-screen--scroll" style={S.end}>
-      <Crest size={140} style={{ color: win ? 'var(--brass-lit)' : 'var(--bone)' }} />
-      <p className="gt-eyebrow">{win ? 'The descent is ended' : 'The table is cleared'}</p>
-      <h1
-        style={{
-          ...S.endTitle,
-          color: 'var(--bone)',
-          textShadow: `5px 5px 0 ${win ? 'var(--brass)' : 'var(--oxblood)'}`,
-        }}
-      >
-        {win ? 'THE DUNGEON IS CLEARED' : 'THE PARTY HAS FALLEN'}
+    <Shaft floor={floor} total={totalFloors}>
+      <h1 className="gt-title" style={S.endTitle}>
+        {win ? 'The dungeon is cleared' : 'The party has fallen'}
       </h1>
-      <div
-        style={{
-          width: 'min(440px, 80vw)',
-          height: 3,
-          background: win ? 'var(--brass)' : 'var(--oxblood)',
-        }}
-      />
-      <p style={S.endStat}>
-        {xp} XP earned <span style={S.metaSep}>·</span>{' '}
-        {party.members.filter((m) => !m.isDead()).length}/{party.members.length} survived{' '}
-        <span style={S.metaSep}>·</span> reached level{' '}
-        {Math.max(...party.members.map((m) => m.level ?? 1))}
+      <p style={S.endLede}>
+        {win ? 'The descent is ended.' : `The table is cleared. You reached floor ${floor}.`}
       </p>
+      <div className="gt-hud">
+        <Readout value={xp} label="XP earned" />
+        <Readout value={survivors} label={`of ${party.members.length} survived`} />
+        <Readout
+          value={Math.max(...party.members.map((m) => m.level ?? 1))}
+          label="level reached"
+        />
+      </div>
       <div style={S.endParty}>
         {party.members.map((m) => (
-          <span
-            key={m.name}
-            style={{ ...S.endMember, color: m.isDead() ? 'var(--ash)' : 'var(--bone-dim)' }}
-          >
-            <Sigil cls={m.characterClass ?? ''} size={22} />
-            {m.name}
-            {m.isDead() && <span style={{ color: 'var(--oxblood-lit)' }}> †</span>}
+          <span key={m.name} style={{ ...S.endMember, opacity: m.isDead() ? 0.6 : 1 }}>
+            <span
+              className={`gt-counter${m.isDead() ? ' gt-counter--foe' : ''}`}
+              style={{ width: 44, height: 44 }}
+            >
+              <Sigil cls={m.characterClass ?? ''} size={30} />
+            </span>
+            <span>
+              {m.name}
+              {m.isDead() && <span style={{ ...S.dim, display: 'block' }}>dead</span>}
+            </span>
           </span>
         ))}
       </div>
-      <button style={S.btnPrimary} onClick={onReset}>
+      <button className="gt-btn gt-btn--primary" onClick={onReset}>
         New run
       </button>
-    </div>
+    </Shaft>
   );
 }
 
@@ -3379,6 +3423,8 @@ function formatEvent(e: CombatEvent): string {
 }
 
 const S: Record<string, React.CSSProperties> = {
+  endLede: { margin: 0, fontSize: '1.3rem' },
+  leave: { alignSelf: 'flex-start', marginTop: 'var(--space-xs)' },
   screenPos: { position: 'relative' },
   z1: { position: 'relative', zIndex: 1 },
   z2: { position: 'relative', zIndex: 2 },
@@ -3390,21 +3436,13 @@ const S: Record<string, React.CSSProperties> = {
     background: 'radial-gradient(120% 85% at 50% 8%, transparent 55%, var(--oxblood) 130%)',
     transition: 'opacity 900ms ease',
   },
-  dreadWrap: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.62rem',
-    letterSpacing: '0.14em',
-    color: 'var(--ash)',
-  },
+  dreadWrap: { alignItems: 'center' },
   dreadTrack: {
     position: 'relative',
-    width: 44,
-    height: 5,
-    background: 'var(--pitch)',
-    border: '1px solid var(--line)',
+    width: 64,
+    height: 10,
+    background: 'var(--slab)',
+    borderRadius: 2,
     overflow: 'hidden',
   },
   dreadFill: {
@@ -3413,41 +3451,20 @@ const S: Record<string, React.CSSProperties> = {
     left: 0,
     transition: 'width 500ms ease-out, background 500ms ease-out',
   },
-  mastheadMeta: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.75rem',
-    color: 'var(--bone-dim)',
-    letterSpacing: '0.04em',
-  },
-  metaNum: { color: 'var(--brass-lit)', fontWeight: 700 },
-  metaSep: { color: 'var(--line-lit)', margin: '0 0.5rem' },
-  soundBtn: {
-    background: 'transparent',
-    border: 'none',
-    color: 'var(--ash)',
-    padding: 0,
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.62rem',
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-    cursor: 'pointer',
-  },
   grid: {
-    flex: 1,
     minHeight: 0,
     display: 'grid',
-    // Two tracks: party rail + main content. The map's old third track moved into the m-key
-    // overlay (see MapPanel); the freed width goes to the battlemap / room views.
+    // Two tracks: party rail + main content. The map lives in the m-key overlay (see MapPanel).
     gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr)',
-    gap: 'clamp(1rem, 2.5vw, 2rem)',
-    paddingBlock: 'var(--space-lg)',
+    gap: 'clamp(1rem, 2vw, 1.8rem)',
+    paddingBlock: '1rem',
     alignItems: 'stretch',
     overflow: 'hidden',
   },
   col: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-sm)',
+    gap: '0.75rem',
     minHeight: 0,
     height: '100%',
     paddingRight: 4,
@@ -3462,34 +3479,16 @@ const S: Record<string, React.CSSProperties> = {
   colNarrow: { height: 'auto', minHeight: 0, paddingRight: 0 },
   partyRow: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 235px), 1fr))',
     gap: 'var(--space-sm)',
   },
-  h3: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 var(--space-xs)' },
-  card: {
-    background: 'var(--slab)',
-    border: '1px solid var(--line)',
-    borderLeft: '3px solid var(--line-lit)',
-    padding: 'var(--space-sm) 0.7rem',
-  },
-  cardTop: { display: 'flex', alignItems: 'center', gap: '0.55rem' },
-  cardSigil: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 34,
-    height: 34,
-    color: 'var(--brass-lit)',
-    border: '1px solid var(--line-lit)',
-    background: 'var(--pitch)',
-    flex: 'none',
-  },
-  cardName: { display: 'block', lineHeight: 1.1 },
+  cardTop: { display: 'flex', alignItems: 'center', gap: '0.65rem' },
+  cardName: { display: 'block', fontSize: '1.15rem', lineHeight: 1.1 },
   bar: {
     position: 'relative',
-    height: 18,
+    height: 8,
     background: 'var(--health-track)',
-    border: '1px solid var(--line)',
-    margin: '6px 0',
+    borderRadius: 2,
     overflow: 'hidden',
   },
   barGhost: {
@@ -3506,134 +3505,61 @@ const S: Record<string, React.CSSProperties> = {
     left: 0,
     transition: 'width 260ms ease-out',
   },
-  barText: {
-    position: 'absolute',
-    inset: 0,
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.68rem',
-    textAlign: 'center',
-    lineHeight: '18px',
-    color: 'var(--bone)',
-    textShadow: '0 1px 2px rgba(0,0,0,0.7)',
-  },
   cardStats: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: '4px 10px',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.66rem',
-    color: 'var(--bone-dim)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-  },
-  condRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 3,
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  portraitInitial: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 700,
-    fontSize: '1.1rem',
+    alignItems: 'center',
+    gap: '2px 12px',
+    fontSize: '0.92rem',
     color: 'var(--bone-dim)',
   },
+  condRow: { display: 'flex', flexWrap: 'wrap', gap: 3 },
+  portraitInitial: { font: '700 1.3rem/1 var(--font-display)', color: 'var(--bone)' },
   condBadge: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.52rem',
+    fontSize: '0.68rem',
     fontWeight: 700,
-    letterSpacing: '0.06em',
     lineHeight: 1,
-    padding: '2px 3px',
-    border: '1px solid currentColor',
-    background: 'var(--ink)',
+    padding: '3px 4px',
+    borderRadius: 2,
+    background: 'var(--edge)',
   },
-  dim: { color: 'var(--ash)', fontSize: '0.8rem' },
+  dim: { color: 'var(--ash)', fontSize: '0.95rem' },
   notes: {
-    padding: 'var(--space-md)',
-    margin: 'var(--space-sm) 0',
-    minHeight: 44,
+    padding: '0.7rem 1rem',
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
     flexShrink: 0,
+    background: 'var(--pitch)',
   },
-  note: { margin: '2px 0', color: 'var(--bone-dim)' },
+  note: { margin: 0, color: 'var(--bone-dim)' },
   noteLevel: {
     display: 'flex',
     alignItems: 'center',
     gap: 10,
-    padding: '6px 10px',
-    background: 'linear-gradient(90deg, rgba(224,180,92,0.14), transparent)',
-    borderLeft: '3px solid var(--brass-lit)',
+    padding: '0.5rem 0.8rem',
+    background: 'var(--brass-lit)',
+    color: 'var(--on-card)',
+    borderRadius: 3,
   },
-  noteLevelText: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 700,
-    letterSpacing: '0.12em',
-    textTransform: 'uppercase',
-    fontSize: '0.82rem',
-    color: 'var(--bone)',
-  },
-  noteLevelSigils: { display: 'flex', gap: 6, marginLeft: 'auto', color: 'var(--brass-lit)' },
-  noteLoot: {
-    padding: '6px 10px',
-    background: 'var(--pitch)',
-    borderLeft: '3px solid var(--brass-lit)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 2,
-  },
+  noteLevelText: { font: '600 1.35rem/1.1 var(--font-display)' },
+  noteLevelSigils: { display: 'flex', gap: 6, marginLeft: 'auto' },
+  noteLoot: { display: 'flex', flexDirection: 'column', padding: '0.2rem 0' },
   noteLootHead: {
     display: 'flex',
     alignItems: 'baseline',
     gap: 8,
     flexWrap: 'wrap',
-    fontFamily: 'var(--font-display)',
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
-    fontSize: '0.82rem',
+    fontSize: '1.05rem',
   },
-  noteLootEffect: { margin: 0, fontSize: '0.76rem', color: 'var(--bone-dim)', lineHeight: 1.4 },
-  noteCallout: { display: 'flex', gap: 8, alignItems: 'baseline', fontSize: '0.85rem' },
+  noteLootEffect: { margin: 0, fontSize: '0.9rem', color: 'var(--bone-dim)', lineHeight: 1.4 },
+  noteCallout: { display: 'flex', gap: 8, alignItems: 'baseline', fontSize: '0.95rem' },
   restPanel: {
     padding: 'var(--space-lg)',
-    margin: 'var(--space-sm) 0',
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-sm)',
     flexShrink: 0,
-  },
-  restChoice: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: 3,
-    textAlign: 'left',
-    background: 'var(--pitch)',
-    border: '1px solid var(--line-lit)',
-    borderLeft: '3px solid var(--verd)',
-    color: 'var(--bone)',
-    padding: '0.7rem 0.9rem',
-    textTransform: 'none',
-    letterSpacing: 'normal',
-  },
-  restChoiceName: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-    fontSize: '0.9rem',
-  },
-  restChoiceDesc: { fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--bone-dim)' },
-  restLeave: {
-    alignSelf: 'flex-start',
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone-dim)',
-    padding: '0.45rem 1.1rem',
-    marginTop: 'var(--space-xs)',
   },
   shopHead: {
     display: 'flex',
@@ -3641,64 +3567,31 @@ const S: Record<string, React.CSSProperties> = {
     alignItems: 'baseline',
     padding: '0 2px',
   },
-  shopGold: { fontFamily: 'var(--font-mono)', fontSize: '0.82rem', color: 'var(--bone-dim)' },
+  shopGold: { fontSize: '0.95rem', color: 'var(--bone-dim)' },
   shopGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-    gap: 'var(--space-sm)',
-    margin: 'var(--space-sm) 0',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
+    gap: '0.75rem',
   },
-  shopCard: {
-    padding: 'var(--space-sm) 0.8rem',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 4,
-  },
+  shopCard: { padding: '0.9rem 1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: 4 },
   shopCardHead: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'baseline',
     gap: 8,
-    fontFamily: 'var(--font-display)',
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
-    fontSize: '0.85rem',
+    fontSize: '1.1rem',
+    lineHeight: 1.15,
   },
   shopSlot: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.6rem',
-    letterSpacing: '0.12em',
-    textTransform: 'uppercase',
+    fontSize: '0.85rem',
     color: 'var(--ash)',
   },
-  shopNote: {
-    margin: '2px 0 6px',
-    fontSize: '0.76rem',
-    color: 'var(--bone-dim)',
-    lineHeight: 1.4,
-    flex: 1,
-  },
-  shopBuy: {
-    background: 'var(--pitch)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    padding: '0.4rem 0.7rem',
-    fontSize: '0.74rem',
-  },
-  ghostWide: {
-    alignSelf: 'flex-start',
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone-dim)',
-    padding: '0.5rem 1.4rem',
-    marginTop: 'var(--space-sm)',
-  },
+  shopNote: { margin: '0 0 6px', color: 'var(--bone-dim)', flex: 1, maxWidth: '70ch' },
   roster: {
-    padding: 'var(--space-md)',
-    margin: 'var(--space-sm) 0',
+    padding: '1rem',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-sm)',
+    gap: '0.8rem',
     flexShrink: 0,
   },
   rosterRow: { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-md)' },
@@ -3706,300 +3599,66 @@ const S: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    gap: 3,
-    width: 80,
+    gap: 4,
+    width: 110,
     textAlign: 'center',
   },
-  rosterName: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.72rem',
-    fontWeight: 600,
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
-    color: 'var(--bone)',
-    lineHeight: 1.1,
-  },
-  rosterMeta: { fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--ash)' },
-  actions: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 'var(--space-sm)',
-    margin: 'var(--space-sm) 0',
-    flexShrink: 0,
-  },
+  rosterName: { fontWeight: 600, lineHeight: 1.1 },
+  rosterMeta: { fontSize: '0.9rem', color: 'var(--ash)' },
+  actions: { display: 'flex', flexWrap: 'wrap', gap: '0.7rem', paddingBottom: 6, flexShrink: 0 },
   combat: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)', flexShrink: 0 },
-  initStrip: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 5,
-    flexWrap: 'wrap',
-    padding: '6px 8px',
-    borderBottom: '1px solid var(--line)',
-  },
-  initRound: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.62rem',
-    fontWeight: 700,
-    letterSpacing: '0.1em',
-    color: 'var(--brass-lit)',
-    marginRight: 3,
-  },
-  initChip: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 26,
-    height: 26,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    background: 'var(--pitch)',
-    flex: 'none',
-    transition: 'opacity 0.2s ease',
-  },
-  initInitial: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 700,
-    fontSize: '0.72rem',
-    color: 'var(--oxblood-lit)',
-  },
-  lanes: { display: 'flex', flexDirection: 'column', gap: 6 },
-  lane: { display: 'flex', alignItems: 'center', gap: 12, padding: '10px', minHeight: 78 },
-  laneLabel: {
-    width: 52,
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    fontSize: '0.7rem',
-    letterSpacing: '0.14em',
-    textTransform: 'uppercase',
-    color: 'var(--bone)',
-    flex: 'none',
-  },
-  tokens: { display: 'flex', flexWrap: 'wrap', gap: 10 },
-  token: {
-    position: 'relative',
-    display: 'inline-flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 3,
-    border: '2px solid var(--line)',
-    padding: '5px 6px 6px',
-    width: 62,
-  },
-  fxAnchor: {
-    position: 'relative',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-  },
-  tokenSigil: {
-    width: 44,
-    height: 44,
-    display: 'grid',
-    placeItems: 'center',
-    color: 'var(--accent-blue)',
-    background: 'var(--pitch)',
-    border: '1px solid var(--line)',
-  },
-  tokenPip: {
-    position: 'absolute',
-    top: -5,
-    color: 'var(--brass-lit)',
-    fontSize: '0.5rem',
-  },
+  initStrip: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  initRound: { font: '600 1.35rem/1 var(--font-display)', marginRight: 8 },
+  initChip: { width: 32, height: 32, transition: 'opacity 0.2s ease, background-color 0.2s ease' },
   intentPill: {
     position: 'absolute',
-    bottom: -16,
+    bottom: 5, // a strip just above the HP bar, so it never covers the next square
     left: '50%',
     transform: 'translateX(-50%)',
+    minWidth: '100%',
+    justifyContent: 'center',
     whiteSpace: 'nowrap',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.58rem',
-    letterSpacing: '0.03em',
-    color: 'var(--oxblood-lit)',
-    background: 'var(--ink)',
-    border: '1px solid var(--line)',
-    padding: '1px 4px',
-    zIndex: 2,
-  },
-  tokenName: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.66rem',
-    fontWeight: 600,
-    letterSpacing: '0.03em',
-    textTransform: 'uppercase',
-    color: 'var(--bone)',
-    maxWidth: 56,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  tokenBar: {
-    position: 'relative',
-    width: '100%',
-    height: 5,
-    background: 'var(--health-track)',
-    overflow: 'hidden',
-  },
-  tokenBarGhost: {
-    position: 'absolute',
-    insetBlock: 0,
-    left: 0,
-    background: 'var(--bone-dim)',
-    opacity: 0.25,
-    transition: 'width 600ms ease-out 130ms',
-  },
-  tokenBarFill: {
-    position: 'absolute',
-    insetBlock: 0,
-    left: 0,
-    transition: 'width 250ms ease-out',
-  },
-  actionBar: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 'var(--space-md)',
-    alignItems: 'center',
-    padding: 'var(--space-sm) var(--space-md)',
-  },
-  actionGroup: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  btn: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone)',
-    padding: '0.55rem 1rem',
-  },
-  chip: {
-    background: 'var(--pitch)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'var(--line-lit)',
-    color: 'var(--bone-dim)',
-    padding: '0.35rem 0.7rem',
-    fontSize: '0.74rem',
-    letterSpacing: '0.05em',
-  },
-  chipMarker: {
-    marginLeft: 5,
-    fontFamily: 'var(--font-mono)',
     fontSize: '0.62rem',
-    color: 'var(--ash)',
-  },
-  targetBanner: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-    fontSize: '0.82rem',
-    color: 'var(--bone-dim)',
-  },
-  btnAuto: {
-    marginLeft: 'auto',
-    background: 'var(--violet)',
-    border: '1px solid var(--violet)',
+    fontWeight: 700,
+    lineHeight: 0.95,
     color: 'var(--bone)',
-    padding: '0.45rem 0.9rem',
-    fontSize: '0.78rem',
+    background: 'var(--edge)',
+    zIndex: 4,
   },
-  btnPrimary: {
-    background: 'var(--oxblood)',
-    border: '1px solid var(--oxblood)',
-    color: 'var(--bone)',
-    padding: '0.7rem 1.8rem',
-    fontSize: '1rem',
-    marginTop: 'var(--space-lg)',
-  },
+  targetBanner: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, flex: 1 },
   log: {
     background: 'var(--pitch)',
-    borderTop: '3px solid var(--line-lit)',
-    padding: 'var(--space-md)',
-    maxHeight: 300,
+    padding: '0.7rem 1rem',
+    maxHeight: 340,
     overflowY: 'auto',
   },
-  logLine: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.72rem',
-    lineHeight: 1.7,
-    color: 'var(--bone-dim)',
-    padding: '1px 0',
-  },
-  logRule: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.62rem',
-    letterSpacing: '0.24em',
-    textTransform: 'uppercase',
-    color: 'var(--ash)',
-    textAlign: 'center',
-    borderTop: '1px solid var(--line)',
-    borderBottom: '1px solid var(--line)',
-    padding: '4px 0',
-    margin: '5px 0',
-  },
-  map: {
-    padding: 'var(--space-sm)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 4,
-  },
+  logLine: { fontSize: '0.98rem', lineHeight: 1.35, padding: '2px 0' },
+  logRule: { font: '600 1.15rem/1 var(--font-display)', padding: '0.6rem 0 0.25rem' },
+  map: { display: 'flex', flexDirection: 'column', gap: 4 },
   mapRow: { display: 'flex', alignItems: 'center', gap: 4, position: 'relative', zIndex: 1 },
   mapCells: { flex: 1, display: 'grid', gap: 4, justifyItems: 'center', minWidth: 0 },
   slotWrap: { display: 'inline-flex', flexWrap: 'wrap', gap: '2px 7px', alignItems: 'center' },
   slotGroup: { display: 'inline-flex', alignItems: 'center', gap: 2 },
-  slotLvl: {
-    fontSize: '0.55rem',
-    color: 'var(--ash)',
-    marginRight: 1,
-    fontVariantNumeric: 'tabular-nums',
-  },
+  slotLvl: { fontSize: '0.85rem', marginRight: 2 },
   mapFloor: {
-    width: 18,
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.62rem',
-    color: 'var(--ash)',
-    textAlign: 'right',
-    flex: 'none',
-  },
-  mapCell: {
+    width: 32,
+    height: 32,
     display: 'grid',
     placeItems: 'center',
-    width: 22,
-    height: 22,
-    outlineOffset: 1,
+    font: '600 1.1rem/1 var(--font-display)',
+    flex: 'none',
   },
+  mapCell: { display: 'grid', placeItems: 'center', width: 32, height: 32, borderRadius: 6 },
   legend: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: '6px 12px',
-    padding: '0 4px',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.6rem',
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
-    color: 'var(--ash)',
+    gap: '6px 16px',
+    paddingTop: 12,
+    fontSize: '0.95rem',
+    color: 'var(--bone-dim)',
   },
   legendItem: { display: 'flex', alignItems: 'center', gap: 4 },
-  end: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '0.9rem',
-    textAlign: 'center',
-    padding: 'var(--space-xl)',
-  },
-  endTitle: { fontSize: 'clamp(2rem, 7vw, 4rem)', letterSpacing: '0.1em', margin: 0 },
-  endStat: { fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--bone-dim)' },
-  endParty: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 'var(--space-md)',
-    marginTop: 'var(--space-xs)',
-  },
-  endMember: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
-    fontSize: '0.8rem',
-  },
+  endTitle: { fontSize: 'clamp(3rem, 9vw, 7.5rem)', maxWidth: '9ch' },
+  endParty: { display: 'flex', flexWrap: 'wrap', gap: '0.8rem 1.6rem' },
+  endMember: { display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600, lineHeight: 1.1 },
 };

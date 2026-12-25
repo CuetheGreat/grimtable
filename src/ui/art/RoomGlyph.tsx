@@ -177,10 +177,9 @@ export function RoomGlyph({ kind, size = 22, weight = 1.9, style }: RoomGlyphPro
 export function roomAccent(kind: RoomKind): string {
   switch (kind) {
     case 'boss':
-      return 'var(--oxblood-lit)';
     case 'elite':
     case 'bloodAltar':
-      return 'var(--oxblood)';
+      return 'var(--oxblood-lit)';
     case 'rest':
     case 'quietRoom':
       return 'var(--verd-lit)';
@@ -195,7 +194,7 @@ export function roomAccent(kind: RoomKind): string {
     case 'event':
     case 'puzzle':
     case 'reliquary':
-      return 'var(--violet)';
+      return 'var(--violet-lit)';
     case 'boundAlly':
     case 'mercCamp':
       return 'var(--accent-blue)';
@@ -212,3 +211,6 @@ export function roomAccent(kind: RoomKind): string {
       return 'var(--accent-blue)';
   }
 }
+
+/** A panel ground carrying a hint of the room's colour. */
+export const roomTint = (accent: string) => `color-mix(in oklab, ${accent} 13%, var(--slab))`;

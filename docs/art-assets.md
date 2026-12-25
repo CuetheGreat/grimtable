@@ -1,7 +1,7 @@
 # Art asset shopping list
 
-Everything below is currently drawn procedurally (inline SVG or CSS) in the "midcentury gothic /
-Saul Bass horror one-sheet" style — flat, two-ink, hard angles, poster gothic type. Monster art is
+Everything below is currently drawn procedurally (inline SVG or CSS) as a board game lowered down
+a mineshaft — flat, one or two inks, die-cut counters, blackletter-leaning type. Monster art is
 excluded: that's already sourced free from the D&D 5e API (`src/ui/art/monsterImage.ts`) and isn't
 part of this list.
 
@@ -84,12 +84,9 @@ topbars, large (140px) on the victory/defeat screen.
 
 ---
 
-## 5. Favicon — 1 image
+## 5. Favicon — done
 
-**Replaces:** `public/favicon.svg` — currently a generic purple gradient blob left over from
-scaffolding, **not on-theme at all**. Cheapest, highest-visibility fix on this list.
-
-**Spec:** a simplified single-color version of the crest (§4) or a class sigil, 48×48 SVG or PNG.
+`public/favicon.svg` is the shaft lantern (the depth marker from `src/ui/art/Shaft.tsx`).
 
 ---
 
@@ -112,22 +109,18 @@ it doesn't replace an existing asset, it adds a new one.
 
 ---
 
-## 7. Background texture / paper grain *(optional upgrade)*
+## 7. Background texture *(optional upgrade)*
 
-**Replaces:** `public/styles.css` `body::before`/`body` rules — currently pure CSS: a radial
-vignette gradient plus a `repeating-linear-gradient` diagonal grain simulating paper, plus a faint
-masked arch watermark (an inline SVG data-URI, not a raster asset).
+**Current state:** surfaces are flat colour with no texture. `--depth-hue` retints them per floor.
 
-**Spec:** a **seamlessly tileable** paper/canvas/aged-stock texture, subtle (near-black base,
-`#0e0c0a`–`#211c17` tonal range — see palette below), low contrast so text stays legible over it.
-512×512 or 1024×1024 tile, PNG or WebP. Wire in by replacing the `repeating-linear-gradient` layer
-in `public/styles.css` with `background-image: url(...)` at low opacity.
+**Spec:** a **seamlessly tileable**, neutral-grey rock or paper texture that can sit over any hue at
+low opacity. 512×512 or 1024×1024 tile, PNG or WebP.
 
 ---
 
 ## 8. UI chrome ornaments *(optional, lowest priority)*
 
-**Current state:** panel frames (`.gt-frame`), corner brackets (`.gt-ticked`), rules, and the
+**Current state:** panel frames (`.gt-frame`), rules, and the
 lozenge bullet (`.gt-lozenge`) are all flat CSS borders/gradients — no raster or vector assets
 involved at all. This is intentionally minimal and reads as "graphic design," not "undressed."
 Only worth sourcing art for this if you want ornamental corner flourishes, a decorative rule/divider
@@ -138,33 +131,26 @@ priority buy — the sigils, room art, and crest (§1–4) will move the needle 
 
 ## Suggested priority order
 
-1. **Favicon** (§5) — cheapest, most visible mismatch today.
-2. **Crest** (§4) — one asset, appears on every screen.
-3. **Class sigils** (§1) — 12 assets, used constantly throughout the run.
-4. **Room glyphs** (§2) — 10 assets, same treatment as sigils.
-5. **Room establishing scenes** (§3) — biggest single production-value jump, but the most assets
+1. **Crest** (§4) — one asset, appears on every screen.
+2. **Class sigils** (§1) — 12 assets, used constantly throughout the run.
+3. **Room glyphs** (§2) — 10 assets, same treatment as sigils.
+4. **Room establishing scenes** (§3) — biggest single production-value jump, but the most assets
    (up to 10) and the most demanding brief (illustrated scenes, not icons).
-6. **Party portraits** (§6) and **background texture** (§7) — nice-to-haves, not gaps.
+5. **Party portraits** (§6) and **background texture** (§7) — nice-to-haves, not gaps.
 
 ## Palette reference
 
-Hand this to an artist/marketplace search as the target palette — everything should read as flat
-color blocks within it, no gradients beyond what's listed:
+Surfaces have no fixed hex: each is an `oklch()` colour in `public/styles.css` whose hue comes from
+`--depth-hue`, which runs moss → teal → indigo → plum → ember from floor 1 to 15
+(`src/ui/art/depth.ts`). Supply art as one ink on transparency so it can take the floor's colour.
+Fixed accents, by token:
 
-| Role | Hex | Notes |
+| Role | Token | Use |
 |---|---|---|
-| Ground (near-black) | `#161311` | primary background |
-| Deep well | `#0e0c0a` | inset panels, wells |
-| Raised panel | `#211c17` | cards |
-| Paper / primary text | `#e7ddc7` | bone |
-| Secondary text | `#a89c81` | bone-dim |
-| Muted | `#726a58` | ash |
-| **Accent — the one wound of color** | `#8f2b21` / `#bd4130` | oxblood / oxblood-lit — danger, HP, boss |
-| Gilt | `#b98a3c` / `#e0b45c` | brass / brass-lit — gold, XP, treasure |
-| Aged copper | `#4a6f5e` / `#6f9a85` | verd / verd-lit — rest, allies, success |
-| Dusk | `#7a6384` | violet — puzzles/events |
-| Rules/hairlines | `#3c3323` / `#5b4d34` | line / line-lit |
+| Bone | `--bone` | text, party counters |
+| Madder | `--oxblood` / `--oxblood-lit` | foes, danger, HP, boss |
+| Lantern | `--brass-lit` | whose turn, where you are, primary action, gold |
+| Copper | `--verd` / `--verd-lit` | rest, allies, success |
+| Violet | `--violet` / `--violet-lit` | spells, puzzles, events |
 
-Typography (not art, but for context): display face is Barlow Condensed, body is Jost, mono is
-Space Mono — all currently pulled from Google Fonts. No need to source these unless you want a
-premium condensed-gothic display face to replace Barlow Condensed for more character.
+Typography: Grenze Gotisch for display, Grenze for body, both from Google Fonts.

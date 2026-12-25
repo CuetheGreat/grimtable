@@ -14,10 +14,10 @@ export function AboutScreen({ onBack }: { onBack: () => void }) {
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
         <span className="gt-wordmark">
-          <Crest size={30} rays={false} style={{ color: 'var(--brass-lit)' }} />
+          <Crest size={32} rays={false} />
           About
         </span>
-        <button style={S.btn} onClick={onBack}>
+        <button className="gt-tool" onClick={onBack}>
           Back
         </button>
       </header>
@@ -68,45 +68,12 @@ export function AboutScreen({ onBack }: { onBack: () => void }) {
 
 const S: Record<string, React.CSSProperties> = {
   body: { paddingBlock: 'var(--space-xl)', flex: 1 },
-  col: {
-    maxWidth: 720,
-    margin: '0 auto',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 'var(--space-xl)',
-  },
+  col: { maxWidth: '66ch', display: 'flex', flexDirection: 'column', gap: 'var(--space-xl)' },
   section: { display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' },
-  h1: {
-    fontSize: 'clamp(1.8rem, 5vw, 3rem)',
-    color: 'var(--bone)',
-    letterSpacing: '0.08em',
-    margin: 0,
-    textShadow: '3px 3px 0 var(--oxblood)',
-  },
-  h2: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '1rem',
-    letterSpacing: '0.12em',
-    textTransform: 'uppercase',
-    color: 'var(--bone-dim)',
-    margin: 0,
-  },
-  p: { color: 'var(--bone)', fontSize: '0.9rem', lineHeight: 1.6, margin: 0 },
-  dim: { color: 'var(--bone-dim)', fontSize: '0.82rem', lineHeight: 1.6, margin: 0 },
-  notice: {
-    color: 'var(--bone)',
-    fontSize: '0.9rem',
-    lineHeight: 1.6,
-    margin: 0,
-    padding: 'var(--space-md)',
-    background: 'var(--slab)',
-    borderLeft: '3px solid var(--brass)',
-  },
-  link: { color: 'var(--brass-lit)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', wordBreak: 'break-all' },
-  btn: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone)',
-    padding: '0.45rem 1rem',
-  },
+  h1: { fontSize: 'clamp(3rem, 8vw, 5.5rem)', lineHeight: 0.85, marginBottom: '0.5rem' },
+  h2: { fontSize: '1.8rem' },
+  p: { margin: 0, fontSize: '1.1rem' },
+  dim: { color: 'var(--bone-dim)', margin: 0 },
+  notice: { margin: 0, fontSize: '1.1rem', padding: '1rem 1.2rem', background: 'var(--slab)' },
+  link: { color: 'var(--brass-lit)', wordBreak: 'break-all' },
 };

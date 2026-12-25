@@ -1,363 +1,302 @@
 /*
- * grimtable — visual system.
+ * grimtable visual system: a board game lowered down a mineshaft.
  *
- * Direction: "midcentury gothic" — a Saul Bass horror one-sheet. Flat blocked colour, hard right
- * angles, heavy rule-work, a condensed poster gothic shouting in caps over a Futura-lineage body
- * face, ink-on-bone with a single oxblood wound of colour. The lozenge (a 45deg square) is the
- * recurring mark: active turn, you-are-here, section bullet.
+ * Depth is colour. Every surface below is mixed from one number, --depth-hue, which the run
+ * screen moves floor by floor (ui/art/depth.ts): moss, teal, indigo, plum, ember. Lightness and
+ * chroma are fixed, so contrast holds at every depth and only the pigment changes.
  *
- * The app styles components with inline objects that read `var(--*)`. This file owns the tokens
- * and a base element layer; the old token names are kept as aliases so every screen re-skins from
- * here.
+ * People and monsters are die-cut counters: bone card for the party, madder for everything else.
+ * Tallow yellow is lantern light and means "act here" or "this is you". Controls are physical:
+ * they sit proud of the board on a hard lower edge and go down when pressed.
+ *
+ * Type is Grenze (text) and Grenze Gotisch (display), sentence case throughout.
+ *
+ * Components style layout inline and read var(--*); controls and repeated pieces are gt- classes
+ * so they can have hover, press and disabled states.
  */
 
+@property --depth-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 165;
+}
+
 :root {
-  /* ---- core palette: atomic-age memento mori ----
-   *
-   * Tuned in OKLCH so the pieces relate by rule, not by eye:
-   *   · one warm hue (H~60) runs the whole ink→slab spine; chroma stays under
-   *     0.02 so the darks read as unlit paper stock, never "blue night".
-   *   · the text ramp bone→bone-dim→ash drops in even ~0.17 lightness steps and
-   *     holds a single warm hue (H~88); ash clears 3:1 on both ink and slab.
-   *   · three deliberate chroma tiers for colour, so hierarchy is built in:
-   *       oxblood  C~0.15   the one loud wound
-   *       brass    C~0.11   gilt — a step quieter
-   *       verd/violet C~0.07  structural semantics, chromatic but held back
-   *     verd and violet also share a lightness (L~0.51) so the combat lanes
-   *     read as one tonal set separated only by hue.
-   */
-  --ink: #171310; /* warm near-black ground */
-  --pitch: #0e0c09; /* deeper wells: logs, tracks, fields */
-  --slab: #211c17; /* raised panels */
-  --slab-2: #2c251f; /* hover / pressed / active field */
+  /* ---- surfaces, tinted by depth ---- */
+  --pitch: oklch(0.205 0.042 var(--depth-hue)); /* wells: logs, tracks, fields */
+  --ink: oklch(0.265 0.052 var(--depth-hue)); /* the ground */
+  --slab: oklch(0.325 0.056 var(--depth-hue)); /* panels */
+  --slab-2: oklch(0.395 0.06 var(--depth-hue)); /* controls, hover */
+  --line: oklch(0.42 0.052 var(--depth-hue));
+  --line-lit: oklch(0.56 0.055 var(--depth-hue));
 
-  --bone: #e6ddca; /* primary text — paper */
-  --bone-dim: #a89e84; /* secondary text */
-  --ash: #7c7461; /* muted / disabled — now clears 3:1 on ink & slab */
+  /* ---- text ---- */
+  --bone: oklch(0.955 0.018 95);
+  --bone-dim: oklch(0.86 0.028 var(--depth-hue));
+  --ash: oklch(0.765 0.034 var(--depth-hue));
+  --on-card: oklch(0.23 0.04 var(--depth-hue)); /* ink printed on bone or tallow */
 
-  --oxblood: #8f2b21; /* THE accent: blood, danger, HP, the boss */
-  --oxblood-lit: #bd4130;
-  --brass: #b98a3c; /* gilt: gold, XP, treasure, the active mark */
-  --brass-lit: #e0b45c;
-  --verd: #35705f; /* aged copper: rest, allies, success, the near band */
-  --verd-lit: #5e9e89;
-  --violet: #6c6091; /* dusk: puzzles / events / arcane / the auto button */
-  --violet-lit: #9887c3;
+  /* ---- pigments (names are historical; the hues are madder, tallow, verdigris, orchid) ---- */
+  --oxblood: oklch(0.52 0.175 27);
+  --oxblood-lit: oklch(0.755 0.14 27);
+  --brass: oklch(0.72 0.135 82);
+  --brass-lit: oklch(0.86 0.145 88);
+  --verd: oklch(0.55 0.095 168);
+  --verd-lit: oklch(0.82 0.115 165);
+  --violet: oklch(0.52 0.13 312);
+  --violet-lit: oklch(0.8 0.105 312);
 
-  --line: #3d3425; /* hairline rules */
-  --line-lit: #5f5038; /* heavy rules */
-
-  /* ---- back-compat aliases (existing inline styles read these) ---- */
-  --bg-primary: var(--ink);
-  --bg-secondary: var(--slab);
-  --bg-tertiary: var(--pitch);
-  --bg-card: var(--slab);
-  --bg-hover: var(--slab-2);
-
-  --text-primary: var(--bone);
-  --text-secondary: var(--bone-dim);
-  --text-muted: var(--ash);
-
-  --accent-gold: var(--brass);
-  --accent-gold-bright: var(--brass-lit);
   --accent-red: var(--oxblood-lit);
-  --accent-red-bright: #d65b48;
-  --accent-blue: #cabfa0; /* allies read as carved bone, not "team blue" */
-  --accent-blue-bright: var(--bone);
-  --accent-green: var(--verd);
-  --accent-green-bright: var(--verd-lit);
-  --accent-purple: var(--violet);
+  --accent-blue: oklch(0.87 0.045 230);
+  --accent-green: var(--verd-lit);
 
-  /* Resource bars — flat poster-ink, each a two-stop ramp inside its own hue so
-   * the fill has depth without introducing a second colour. Mana is arcane
-   * *violet*, not cornflower blue: it keeps the palette's no-stray-blue rule and
-   * makes "arcane" one consistent hue across bars, events, and puzzle rooms. */
-  --health-fill: linear-gradient(90deg, #591b14, var(--oxblood));
-  --health-track: #241611;
-  --mana-fill: linear-gradient(90deg, #382f4e, var(--violet));
-  --mana-track: #17121f;
-  --xp-fill: linear-gradient(90deg, var(--brass), var(--brass-lit));
-  --xp-track: #191308;
-  /* enemy HP: a bruise — dark gilt bleeding into oxblood */
-  --enemy-hp-fill: linear-gradient(90deg, var(--line-lit), var(--oxblood));
+  --health-fill: oklch(0.66 0.19 27);
+  --health-track: var(--pitch);
+  --enemy-hp-fill: oklch(0.86 0.145 88);
 
-  /* Borders & shadows — the shadow is a hard offset block, not a blur */
-  --border-subtle: var(--line);
-  --border-medium: var(--line-lit);
-  --shadow-soft: 6px 6px 0 rgba(0, 0, 0, 0.45);
-  --shadow-glow-gold: 0 0 0 2px var(--brass);
+  --edge: oklch(0.16 0.035 var(--depth-hue)); /* the hard lower edge under raised pieces */
 
-  /* Typography */
-  --font-display: 'Barlow Condensed', 'Oswald', 'Arial Narrow', sans-serif;
-  --font-body: 'Jost', 'Century Gothic', 'Futura', system-ui, sans-serif;
-  --font-mono: 'Space Mono', 'Courier New', ui-monospace, monospace;
+  /* ---- type ---- */
+  --font-display: 'Grenze Gotisch', 'Grenze', Georgia, serif;
+  --font-body: 'Grenze', 'Iowan Old Style', Georgia, serif;
 
-  /* Spacing */
+  /* ---- spacing ---- */
   --space-xs: 0.25rem;
   --space-sm: 0.5rem;
   --space-md: 1rem;
   --space-lg: 1.5rem;
   --space-xl: 2rem;
-  --space-2xl: 3rem;
 
-  /* Hard corners everywhere */
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
+  --radius-piece: 6px; /* things you can pick up: counters, buttons */
 
   color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+  /* important: every `font:` shorthand would otherwise reset it to old-style figures */
+  font-variant-numeric: lining-nums !important;
 }
 
 html {
+  font-size: 112.5%; /* Grenze runs small */
   background: var(--ink);
+  transition: --depth-hue 1.6s ease-in-out; /* going down a floor changes the light */
 }
 
 body {
   margin: 0;
-  min-height: 100vh;
   color: var(--bone);
   font-family: var(--font-body);
-  font-size: 16px;
-  line-height: 1.5;
+  font-size: 1rem;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  background-color: var(--ink);
-  /* aged paper: a soft vignette + one faint diagonal grain band */
-  background-image:
-    radial-gradient(120% 90% at 50% -10%, rgba(185, 138, 60, 0.06), transparent 60%),
-    radial-gradient(140% 120% at 50% 120%, rgba(143, 43, 33, 0.07), transparent 55%),
-    repeating-linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 5px
-    );
-  background-attachment: fixed;
+  background: var(--ink);
 }
 
-/* ---- headings: poster gothic, shouted ---- */
 h1,
 h2,
 h3,
 h4 {
   font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  line-height: 1.05;
   text-wrap: balance;
-  color: var(--bone);
   margin: 0;
 }
-h1 {
-  font-weight: 700;
-  letter-spacing: 0.09em;
-}
 
-/* ---- controls: flat rectangles that invert on hover ---- */
+/* ---- controls ---- */
 button {
-  font-family: var(--font-display);
-  font-size: 0.9rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 600 1rem/1.2 var(--font-body);
   color: var(--bone);
-  background: transparent;
-  border: 1px solid var(--line-lit);
-  border-radius: 0;
+  background: var(--slab-2);
+  border: 0;
+  border-radius: var(--radius-piece);
   padding: 0.5rem 1rem;
   cursor: pointer;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease,
-    border-color 0.12s ease,
-    transform 0.06s ease;
-}
-button:hover:not(:disabled) {
-  background: var(--bone);
-  color: var(--ink);
-  border-color: var(--bone);
-}
-button:active:not(:disabled) {
-  transform: translate(1px, 1px);
 }
 button:disabled {
   cursor: not-allowed;
+}
+
+.gt-btn,
+.gt-chip,
+.gt-choice {
+  box-shadow: 0 3px 0 var(--edge);
+  /* no background transition on depth-tinted surfaces: it restarts on every step of --depth-hue and lags */
+  transition:
+    color 0.14s ease,
+    transform 0.07s ease,
+    box-shadow 0.07s ease;
+}
+.gt-btn:hover:not(:disabled),
+.gt-chip:hover:not(:disabled),
+.gt-choice:hover:not(:disabled) {
+  background: var(--bone);
+  color: var(--on-card);
+}
+.gt-btn:active:not(:disabled),
+.gt-chip:active:not(:disabled),
+.gt-choice:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--edge);
+}
+.gt-btn:disabled,
+.gt-chip:disabled,
+.gt-choice:disabled {
+  background: transparent;
   color: var(--ash);
-  border-color: var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.gt-btn--primary {
+  background: var(--brass-lit);
+  color: var(--on-card);
+  font-size: 1.15rem;
+  padding: 0.65rem 1.5rem;
+}
+.gt-btn--quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-lit);
+}
+.gt-btn--quiet:active:not(:disabled) {
+  transform: none;
+}
+.gt-btn--arcane {
+  background: var(--violet);
+}
+.gt-btn--item {
+  background: var(--verd);
+}
+
+.gt-chip {
+  font-size: 0.95rem;
+  padding: 0.38rem 0.75rem;
+  text-align: left;
+}
+.gt-chip small {
+  margin-left: 0.4em;
+  font-size: 0.85em;
+  font-weight: 500;
+  opacity: 0.8;
+}
+.gt-chip[aria-pressed='true'] {
+  background: var(--bone);
+  color: var(--on-card);
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--edge);
+}
+
+/* a decision in a room: a full-width card with a name and its consequence */
+.gt-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  text-align: left;
+  padding: 0.7rem 1rem;
+  font-weight: 400;
+}
+.gt-choice__name {
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+.gt-choice__desc {
+  font-size: 0.95rem;
+  color: var(--bone-dim);
+}
+.gt-choice:hover:not(:disabled) .gt-choice__desc,
+.gt-choice:hover:not(:disabled) .gt-choice__name * {
+  color: inherit !important; /* rarity tints are inline; they vanish on the bone hover face */
+}
+.gt-choice:disabled .gt-choice__desc {
+  color: var(--ash);
+}
+.gt-choice--item {
+  background: var(--verd);
+}
+
+.gt-link {
+  background: none;
+  padding: 0.35rem 0;
+  font-weight: 500;
+  color: var(--bone);
+  text-decoration: underline;
+  text-decoration-color: var(--ash);
+  text-underline-offset: 0.25em;
+}
+.gt-link:hover {
+  text-decoration-color: var(--brass-lit);
+}
+
+/* small text controls in the run header */
+.gt-tool {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-lit);
+  font-size: 0.9rem;
+  padding: 0.35rem 0.7rem;
+}
+.gt-tool:hover,
+.gt-tool[aria-pressed='true'] {
+  background: var(--bone);
+  color: var(--on-card);
+}
+.gt-tool kbd {
+  font: inherit;
+  opacity: 0.7;
+  margin-left: 0.25em;
 }
 
 input,
 select {
-  font-family: var(--font-body);
-  font-size: 0.95rem;
+  font: 500 1rem/1.3 var(--font-body);
   color: var(--bone);
   background: var(--pitch);
   border: 1px solid var(--line-lit);
-  border-radius: 0;
-  padding: 0.4rem 0.55rem;
+  border-radius: 3px;
+  padding: 0.5rem 0.7rem;
+  min-width: 0;
 }
 input::placeholder {
   color: var(--ash);
+  opacity: 1;
 }
-
 select {
   appearance: none;
+  text-overflow: ellipsis;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--bone-dim) 50%),
-    linear-gradient(135deg, var(--bone-dim) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, var(--brass-lit) 50%),
+    linear-gradient(135deg, var(--brass-lit) 50%, transparent 50%);
   background-position:
-    calc(100% - 15px) center,
+    calc(100% - 16px) center,
     calc(100% - 10px) center;
-  background-size:
-    5px 5px,
-    5px 5px;
+  background-size: 6px 6px;
   background-repeat: no-repeat;
-  padding-right: 1.75rem;
+  padding-right: 1.9rem;
+}
+option {
+  background: var(--pitch);
 }
 
 :focus-visible {
-  outline: 2px solid var(--brass-lit);
+  outline: 3px solid var(--brass-lit);
   outline-offset: 2px;
 }
-
-input[type='checkbox'] {
-  accent-color: var(--oxblood-lit);
-}
-
-hr {
-  border: none;
-  border-top: 1px solid var(--line-lit);
-  margin: var(--space-md) 0;
-}
-
 ::selection {
-  background: var(--oxblood);
-  color: var(--bone);
+  background: var(--brass-lit);
+  color: var(--on-card);
 }
-
-/* ---- scrollbars: square, quiet ---- */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--line-lit) var(--pitch);
-}
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-track {
-  background: var(--pitch);
-}
-::-webkit-scrollbar-thumb {
-  background: var(--line-lit);
-  border: 2px solid var(--pitch);
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--ash);
+  scrollbar-color: var(--line-lit) transparent;
 }
 
-/* ---- named pieces the screens opt into ---- */
-
-/* poster double-frame: a solid heavy border with an inset hairline */
-.gt-frame {
-  border: 2px solid var(--line-lit);
-  box-shadow: inset 0 0 0 1px var(--line);
-  background: var(--slab);
-}
-
-/* the run masthead rule */
-.gt-masthead {
-  border-bottom: 3px solid var(--oxblood);
-}
-
-/* the recurring lozenge mark */
-.gt-lozenge {
-  display: inline-block;
-  width: 0.55em;
-  height: 0.55em;
-  background: currentColor;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-/* combat band lanes — flat colour fields */
-.gt-lane {
-  border: 1px solid var(--line);
-  border-left-width: 3px;
-}
-.gt-lane--melee {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--oxblood) 24%, transparent),
-    color-mix(in srgb, var(--oxblood) 5%, transparent)
-  );
-  border-left-color: var(--oxblood);
-}
-.gt-lane--near {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--verd) 22%, transparent),
-    color-mix(in srgb, var(--verd) 4%, transparent)
-  );
-  border-left-color: var(--verd);
-}
-.gt-lane--far {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--violet) 20%, transparent),
-    color-mix(in srgb, var(--violet) 3%, transparent)
-  );
-  border-left-color: var(--violet);
-}
-.gt-lane--distant {
-  background: linear-gradient(90deg, rgba(14, 12, 10, 0.8), rgba(14, 12, 10, 0.35));
-  border-left-color: var(--line-lit);
-}
-
-.gt-eyebrow {
-  font-family: var(--font-display);
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: var(--ash);
-}
-
-/* ============================================================================
- * full-bleed app shell — every screen fills the viewport; scrolling happens in
- * the inner regions, not the page.
- * ==========================================================================*/
-
+/* ---- shell ---- */
 #root {
-  min-height: 100dvh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
   isolation: isolate;
 }
-
-/* faint vaulted-arch watermark behind everything, drawn once as a data-URI */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.5;
-  background:
-    radial-gradient(80% 55% at 50% 0%, rgba(224, 180, 92, 0.05), transparent 70%),
-    radial-gradient(90% 60% at 50% 100%, rgba(143, 43, 33, 0.08), transparent 70%);
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%23fff' stroke-width='2'%3E%3Cpath d='M120 12c-44 0-72 30-72 72v144h144V84c0-42-28-72-72-72z'/%3E%3Cpath d='M120 40c-30 0-48 20-48 50v128h96V90c0-30-18-50-48-50z'/%3E%3C/g%3E%3C/svg%3E");
-  mask-repeat: no-repeat;
-  mask-position: center 8%;
-  mask-size: min(70vw, 720px);
-}
-
-/* a screen that owns the full frame: column, no page scroll */
 .gt-screen {
   flex: 1;
   display: flex;
@@ -365,137 +304,390 @@ body::before {
   width: 100%;
   min-height: 0;
 }
-/* a screen whose own content may exceed the viewport (start / hub) scrolls itself */
-.gt-screen--scroll {
+.gt-screen--scroll,
+.gt-scroll {
   overflow-y: auto;
+  min-height: 0;
 }
-
-/* horizontal breathing room that grows with the viewport */
 .gt-gutter {
-  padding-inline: clamp(1rem, 4vw, 3.5rem);
+  padding-inline: clamp(1rem, 3vw, 2.5rem);
 }
-
-/* a top rule bar shared by run + hub + wizard */
 .gt-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-md);
-  border-bottom: 3px solid var(--oxblood);
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent);
-  padding-block: clamp(0.7rem, 1.6vw, 1.1rem);
+  flex-wrap: wrap;
+  gap: 0.6rem var(--space-lg);
+  padding-block: 0.7rem;
+  background: var(--pitch);
   flex: none;
 }
-
 .gt-wordmark {
   display: flex;
   align-items: center;
-  gap: 0.7rem;
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: clamp(1.1rem, 2.2vw, 1.7rem);
-  letter-spacing: 0.26em;
-  color: var(--bone);
+  gap: 0.6rem;
+  font: 600 1.7rem/1 var(--font-display);
 }
 
-/* ---- framed portrait: SRD art as a duotone poster plate ---- */
+.gt-frame {
+  background: var(--slab);
+  border-radius: 3px;
+}
+/* panel heading (the class name predates the redesign) */
+.gt-eyebrow {
+  font: 600 1.35rem/1.1 var(--font-display);
+  color: var(--bone);
+}
+.gt-lozenge {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  background: currentColor;
+  transform: rotate(45deg);
+  flex: none;
+}
+
+/* ---- counters: the die-cut pieces that stand for people ---- */
+.gt-counter {
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-piece);
+  background: var(--bone);
+  color: var(--on-card);
+  box-shadow: 0 2px 0 var(--edge);
+}
+.gt-counter--foe {
+  background: var(--oxblood);
+  color: var(--bone);
+  font: 700 1rem/1 var(--font-display);
+}
+.gt-counter[data-active='true'] {
+  background: var(--brass-lit);
+  color: var(--on-card);
+}
+
 .gt-portrait {
   position: relative;
   display: block;
-  background: var(--pitch);
-  border: 1px solid var(--line-lit);
-  box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
+  background: var(--oxblood);
 }
 .gt-portrait img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: grayscale(0.7) contrast(1.05) sepia(0.35) hue-rotate(-8deg) brightness(0.92);
-  mix-blend-mode: normal;
+  object-position: center 20%;
+  /* printed on the counter in one ink */
+  filter: grayscale(1) contrast(1.15) brightness(1.1);
+  mix-blend-mode: luminosity;
 }
-.gt-portrait::after {
-  content: '';
+
+/* wizard: one tab per adventurer */
+.gt-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  background: transparent;
+  font-size: 1.1rem;
+}
+.gt-tab:hover {
+  background: var(--slab);
+}
+.gt-tab[aria-current='true'] {
+  background: var(--slab-2);
+}
+
+/* ---- the shaft: start and end screens ---- */
+.gt-shaft {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.gt-shaft__surface {
+  flex: none;
+  background: oklch(0.89 0.05 128);
+  color: oklch(0.28 0.05 150);
+  padding: 1.4rem clamp(1.2rem, 5vw, 5rem) 0;
+}
+.gt-shaft__earth {
+  position: relative;
+  flex: 1;
+  display: grid;
+}
+.gt-shaft__strata {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 55%, rgba(14, 12, 10, 0.7));
-  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
-.gt-portrait--wound img {
-  filter: grayscale(0.55) contrast(1.1) sepia(0.5) hue-rotate(-25deg) saturate(1.3) brightness(0.85);
-}
-/* a torn-photograph silhouette for combat portraits, in place of a soft photo rectangle */
-.gt-portrait--torn {
-  clip-path: polygon(
-    2% 4%,
-    12% 0%,
-    25% 3%,
-    38% 0%,
-    52% 4%,
-    65% 1%,
-    79% 5%,
-    92% 0%,
-    100% 6%,
-    97% 18%,
-    100% 32%,
-    96% 45%,
-    100% 58%,
-    95% 71%,
-    100% 85%,
-    94% 96%,
-    82% 100%,
-    68% 97%,
-    55% 100%,
-    41% 96%,
-    27% 100%,
-    14% 97%,
-    3% 100%,
-    0% 88%,
-    4% 75%,
-    0% 61%,
-    5% 48%,
-    0% 35%,
-    4% 22%,
-    0% 10%
-  );
-  transition: transform 150ms ease-out;
-}
-
-/* ---- generic card lift: the hard offset block shadow ---- */
-.gt-lift {
-  box-shadow: var(--shadow-soft);
-}
-
-/* ---- inner scroller: the only thing that scrolls on run/hub screens ---- */
-.gt-scroll {
-  overflow-y: auto;
-  min-height: 0;
-}
-
-/* ---- corner ticks: four little brackets on a framed block ---- */
-.gt-ticked {
+.gt-stratum {
+  flex: 1;
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: clamp(0.7rem, 2vw, 2rem);
+  font: 600 clamp(0.95rem, 2.6vh, 1.6rem) / 1 var(--font-display);
+  color: oklch(0.72 0.07 var(--stratum-hue));
+  background: oklch(0.36 0.07 var(--stratum-hue));
 }
-.gt-ticked::before,
-.gt-ticked::after {
+.gt-stratum:nth-child(even) {
+  background: oklch(0.325 0.07 var(--stratum-hue));
+}
+/* each layer's broken upper edge, cut into the one above it */
+.gt-stratum::before {
   content: '';
   position: absolute;
-  width: 10px;
+  inset: -9px 0 auto;
   height: 10px;
-  border: 2px solid var(--brass);
+  background: inherit;
+  clip-path: polygon(0 60%, 6% 20%, 13% 70%, 22% 30%, 31% 85%, 40% 15%, 47% 55%, 58% 25%, 66% 80%, 74% 35%, 83% 65%, 91% 10%, 100% 50%, 100% 100%, 0 100%);
 }
-.gt-ticked::before {
-  top: -2px;
-  left: -2px;
-  border-right: none;
-  border-bottom: none;
+.gt-stratum:nth-child(3n)::before {
+  transform: scaleX(-1);
 }
-.gt-ticked::after {
-  bottom: -2px;
-  right: -2px;
-  border-left: none;
-  border-top: none;
+.gt-stratum[data-lit='true'] {
+  color: var(--brass-lit);
+}
+.gt-stratum span {
+  position: relative;
+  width: 1.4em;
+  text-align: center;
+}
+.gt-shaft__hole {
+  --hole: clamp(46px, 9vw, 130px);
+  position: absolute;
+  inset-block: 0;
+  right: clamp(2.6rem, 7vw, 7rem);
+  width: var(--hole);
+  background: oklch(0.17 0.035 200);
+}
+.gt-shaft__rope {
+  position: relative;
+  width: 3px;
+  margin: 0 auto;
+  background: oklch(0.75 0.05 90);
+  animation: gt-lower 2.2s cubic-bezier(0.3, 0, 0.15, 1);
+}
+.gt-lantern {
+  position: absolute;
+  left: 50%;
+  bottom: -22px;
+  transform: translateX(-50%);
+  color: var(--bone);
+  overflow: visible;
+  filter: drop-shadow(0 0 14px oklch(0.86 0.145 88 / 0.9)) drop-shadow(0 0 60px oklch(0.8 0.15 80 / 0.7));
+}
+.gt-lantern__glass {
+  fill: var(--brass-lit);
+}
+.gt-lantern__flame {
+  fill: oklch(0.62 0.2 40);
+}
+@keyframes gt-lower {
+  from {
+    height: 0;
+  }
+}
+.gt-shaft__content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1.1rem;
+  padding: 2rem clamp(8.2rem, 24vw, 22rem) 2rem clamp(1.2rem, 5vw, 5rem);
+}
+.gt-title {
+  font-weight: 700;
+  font-size: clamp(3.6rem, 13vw, 11rem);
+  line-height: 0.8;
+  letter-spacing: -0.015em;
+  margin-left: -0.04em;
+}
+
+/* ---- depth gauge ---- */
+.gt-run {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.gt-run > .gt-gutter {
+  flex: 1;
+  min-width: 0;
+}
+.gt-gauge {
+  flex: none;
+  width: 2.4rem;
+  display: flex;
+  flex-direction: column;
+}
+.gt-gauge__tick {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font: 600 1rem/1 var(--font-display);
+  background: oklch(0.36 0.07 var(--stratum-hue));
+  color: oklch(0.74 0.07 var(--stratum-hue));
+}
+.gt-gauge__tick[data-state='past'] {
+  background: var(--pitch);
+}
+.gt-gauge__tick[data-state='here'] {
+  flex: 1.8;
+  background: var(--brass-lit);
+  color: var(--on-card);
+  font-size: 1.5rem;
+}
+
+/* ---- run header readouts ---- */
+.gt-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.3rem;
+}
+.gt-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  color: var(--ash);
+  font-size: 0.95rem;
+}
+.gt-readout b {
+  font: 600 1.35rem/1 var(--font-display);
+  color: var(--bone);
+}
+
+/* ---- party cards ---- */
+.gt-pc {
+  background: var(--slab);
+  border-radius: 3px;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.gt-pc[data-active='true'] {
+  background: var(--slab-2);
+  box-shadow: inset 0 0 0 2px var(--brass-lit);
+}
+.gt-pc[data-down='true'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.gt-pc__hp {
+  margin-left: auto;
+  text-align: right;
+  font-size: 0.9rem;
+  color: var(--ash);
+  white-space: nowrap;
+}
+.gt-pc__hp b {
+  font: 600 1.7rem/1 var(--font-display);
+  color: var(--bone);
+}
+
+/* ---- combat: the board, with orders and log beside it when there is room ---- */
+.gt-main {
+  container-type: inline-size;
+}
+.gt-combat {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  flex-shrink: 0;
+}
+.gt-board {
+  background: var(--edge);
+  border: 3px solid var(--edge);
+  border-radius: 4px;
+}
+.gt-orders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.8rem 1.2rem;
+  padding: 0.8rem 0.9rem 1rem;
+}
+.gt-orders__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.gt-orders__group > .gt-eyebrow {
+  flex-basis: 100%;
+  font-size: 1.15rem;
+}
+.gt-auto {
+  margin-left: auto;
+}
+@container (min-width: 860px) {
+  .gt-combat {
+    grid-template-columns: minmax(0, max-content) minmax(250px, 1fr);
+    grid-template-rows: auto auto minmax(180px, 1fr);
+    align-items: start;
+  }
+  .gt-combat > .gt-initiative {
+    grid-column: 1 / -1;
+  }
+  .gt-combat > .gt-board {
+    grid-row: 2 / 4;
+  }
+  .gt-orders {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gt-auto {
+    margin-left: 0;
+  }
+}
+
+/* rolled ability scores land one after another */
+.gt-die {
+  animation: gt-roll-in 0.38s cubic-bezier(0.2, 1.3, 0.4, 1) backwards;
+}
+@keyframes gt-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-14deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .gt-run {
+    flex: none;
+    flex-direction: column;
+  }
+  .gt-gauge {
+    width: auto;
+    flex-direction: row;
+  }
+  .gt-gauge__tick {
+    padding-block: 0.3rem;
+    font-size: 0.85rem;
+  }
+  .gt-gauge__tick[data-state='here'] {
+    font-size: 1.1rem;
+  }
+  .gt-wordmark {
+    font-size: 1.4rem;
+  }
+  .gt-hud {
+    gap: 0.3rem 0.9rem;
+  }
+  /* touch targets */
+  .gt-chip,
+  .gt-tool {
+    min-height: 40px;
+  }
 }
 
 /* ============================================================================
@@ -564,10 +756,10 @@ body::before {
 @keyframes gt-pulse-border {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(224, 180, 92, 0);
+    box-shadow: 0 0 0 0 oklch(0.86 0.145 88 / 0);
   }
   50% {
-    box-shadow: 0 0 0 3px rgba(224, 180, 92, 0.32);
+    box-shadow: 0 0 0 3px oklch(0.86 0.145 88 / 0.45);
   }
 }
 
@@ -584,40 +776,35 @@ body::before {
   z-index: 6;
 }
 .gt-fx {
-  font-family: var(--font-mono);
+  font-family: var(--font-display);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 1.5rem;
   line-height: 1;
   white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 0 3px var(--edge), 0 2px 0 var(--edge);
   animation: gt-float-up 0.95s ease-out forwards;
 }
 .gt-fx--dmg {
-  color: var(--oxblood-lit);
+  color: var(--bone);
 }
 .gt-fx--crit {
   color: var(--brass-lit);
-  font-size: 1.2rem;
+  font-size: 2.1rem;
 }
 .gt-fx--heal {
   color: var(--verd-lit);
 }
 .gt-fx--xp {
-  color: var(--brass);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
+  color: var(--brass-lit);
+  font-size: 1.1rem;
 }
 .gt-fx--miss {
   color: var(--ash);
-  font-size: 0.7rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 1.1rem;
 }
 .gt-fx--down {
   color: var(--oxblood-lit);
-  font-size: 0.7rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 1.1rem;
 }
 
 .gt-shakebox {
@@ -643,10 +830,10 @@ body::before {
 @keyframes gt-pulse-target {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(189, 65, 48, 0);
+    box-shadow: 0 0 0 0 oklch(0.755 0.14 27 / 0);
   }
   50% {
-    box-shadow: 0 0 0 3px rgba(189, 65, 48, 0.45);
+    box-shadow: 0 0 0 3px oklch(0.755 0.14 27 / 0.6);
   }
 }
 /* hovering/focusing an attack or cast choice previews its exact target(s) */
@@ -707,20 +894,20 @@ body::before {
 /* ---- transition wipe: a flat panel sweeps across on screen/floor/end changes ---- */
 @keyframes gt-wipe-sweep {
   0% {
-    transform: scaleX(0);
-    transform-origin: left;
+    transform: scaleY(0);
+    transform-origin: top;
   }
   45% {
-    transform: scaleX(1);
-    transform-origin: left;
+    transform: scaleY(1);
+    transform-origin: top;
   }
   55% {
-    transform: scaleX(1);
-    transform-origin: right;
+    transform: scaleY(1);
+    transform-origin: bottom;
   }
   100% {
-    transform: scaleX(0);
-    transform-origin: right;
+    transform: scaleY(0);
+    transform-origin: bottom;
   }
 }
 .gt-wipe {
@@ -747,14 +934,11 @@ body::before {
   width: max-content;
   white-space: normal;
   text-align: center;
-  background: var(--slab);
-  border: 1px solid var(--line-lit);
-  color: var(--bone);
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  line-height: 1.35;
-  letter-spacing: 0.03em;
-  padding: 4px 7px;
+  background: var(--bone);
+  color: var(--on-card);
+  border-radius: 3px;
+  font: 500 0.9rem/1.3 var(--font-body);
+  padding: 0.35rem 0.6rem;
   pointer-events: none;
   opacity: 0;
   z-index: 60;
@@ -794,8 +978,7 @@ body::before {
   width: 6px;
   height: 6px;
   transform: translateX(-50%) rotate(45deg);
-  background: var(--slab);
-  border: 1px solid var(--line-lit);
+  background: var(--bone);
 }
 .gt-tip--end .gt-tip__bubble::before {
   left: auto;
@@ -804,13 +987,9 @@ body::before {
 }
 .gt-tip--bottom .gt-tip__bubble::before {
   top: -4px;
-  border-right: none;
-  border-bottom: none;
 }
 .gt-tip--top .gt-tip__bubble::before {
   bottom: -4px;
-  border-left: none;
-  border-top: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
