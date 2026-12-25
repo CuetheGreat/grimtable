@@ -13,7 +13,7 @@
 
 import { chebyshevFeet, type Coord } from './grid';
 import type { CombatLog } from './events';
-import type { GridEncounter } from './GridEncounter';
+import type { GridEncounter, GridSlot } from './GridEncounter';
 import type { Spellbook } from './spellbook';
 import { Monster } from './Monster';
 import { Character } from '../../engine/character';
@@ -22,6 +22,10 @@ import { featureState } from '../progression/classFeatures';
 import { GIANT_BOONS } from '../progression/speciesTraits';
 
 // --- Policy knobs (U8 formalises these) --------------------------------------------------------
+
+/** Feet between two combatants' anchor squares, or the height between them if that is more. */
+const apartFt = (enc: GridEncounter, a: GridSlot, b: GridSlot): number =>
+  Math.max(chebyshevFeet(a.pos, b.pos), enc.heightFeetBetween(a.id, b.id));
 
 /**
  * The single knob for every policy-only `decide` heuristic. U10 tunes these against the balance
@@ -330,7 +334,7 @@ const PROTECTION: ReactionKind = {
     if (!featureState(me.ref).protection) return false;
     if (!me.ref.inventory.some((i) => i.equipped && i.slot === 'shield')) return false;
     if (me.side !== ally.side) return false; // only defends allies
-    return chebyshevFeet(me.pos, ally.pos) <= 5;
+    return apartFt(ctx.enc, me, ally) <= 5;
   },
   decide: () => true, // costs no resource — always worth it while eligible
   apply: () => ({ kind: 'attackMode', mode: 'disadvantage' }),
@@ -374,7 +378,7 @@ const CUTTING_WORDS: ReactionKind = {
     if (attacker.side === me.side) return false; // never dock an ally's roll
     if (!featureState(me.ref).cuttingWords) return false;
     if ((me.ref.getResource('Bardic Inspiration')?.current ?? 0) <= 0) return false;
-    return chebyshevFeet(me.pos, attacker.pos) <= 60;
+    return apartFt(ctx.enc, me, attacker) <= 60;
   },
   decide(ctx) {
     // Worth a die when the hit is solid (beats AC by a few) — it might turn it into a miss.
@@ -425,7 +429,7 @@ const STORMS_THUNDER: ReactionKind = {
     if (!me || !attacker || !(me.ref instanceof Character) || ctx.enc.isDown(me)) return false;
     if (giantBoonKind(me.ref) !== 'storm-thunder') return false;
     if ((me.ref.getResource("Giant's Might")?.current ?? 0) <= 0) return false;
-    return chebyshevFeet(me.pos, attacker.pos) <= 10;
+    return apartFt(ctx.enc, me, attacker) <= 10;
   },
   decide: () => true,
   apply(ctx) {
@@ -511,7 +515,7 @@ const LIGHTNING_RETALIATION: ReactionKind = {
     const me = ctx.enc.slot(ctx.reactorId);
     const attacker = ctx.enc.slot(ctx.trigger.sourceId);
     if (!me || !attacker || !(me.ref instanceof Character)) return false;
-    return chebyshevFeet(me.pos, attacker.pos) <= 5; // melee attacker only
+    return apartFt(ctx.enc, me, attacker) <= 5; // melee attacker only
   },
   decide: () => true,
   apply(ctx) {

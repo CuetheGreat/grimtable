@@ -823,7 +823,7 @@ top opens the next, up to 8.
 **Heirlooms** (`meta/heirlooms.ts`) are 15 cross-run unlocks, three carried at a time. Some open
 through play, some cost Echoes. They are not the in-run Relics of the Reliquary (§12).
 
-- *High Ground Instinct* counts half cover only: boards have no elevation.
+- *High Ground Instinct* counts half cover, and standing above the target (§17).
 - *Quick-Draw Belt* covers potions only: swapping weapons already costs nothing.
 
 ## 16. Gear (2026-12)
@@ -844,3 +844,22 @@ Built from `docs/plans/2026-09-04-002-feat-slotted-equipment-system-plan.md`. Ru
 
 Differences from the plan: armor ratings are a table keyed by name (`ARMOR_AC`), not fields on the
 item, so saves needed no new data; a DEX increase now raises AC.
+
+## 17. Elevation (2026-12)
+
+`Battlefield.elevation` holds each square's ground height in 5 ft steps. About two boards in five have
+height, from three layouts: a **ledge** along one side (10 ft, two sets of steps), a **dais** between
+the lines (5 ft, then 10 ft) and a **sunken pit** (10 ft down, steps on both sides). Neighbouring
+squares never differ by more than 10 ft, so the slowest walker can always make the climb.
+Monsters climb to reach a target but do not yet seek high ground.
+
+- **Climbing** costs 5 ft extra per step, up or down. One step down is free. Creatures with a climb or
+  fly speed ignore it. Nothing is too steep to climb, so height can never cut a board in two.
+- **Falling** happens only when pushed: 1d6 bludgeoning per 10 ft, and the target lands Prone. A 5 ft
+  drop is harmless, flyers don't fall, and nothing can be shoved uphill. A hazard at the bottom
+  resolves after the fall.
+- **High ground** is +2 to hit anyone standing lower, with weapons and spell attacks.
+- **Reach**: height counts as distance. A creature is as tall as it is wide, so an ogre reaches a
+  10 ft ledge and a goblin does not.
+- **Sight**: ground that hides a target's feet gives cover; ground above its head blocks sight.
+- **Areas** fill their squares at every height.

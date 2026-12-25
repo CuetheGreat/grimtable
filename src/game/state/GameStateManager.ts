@@ -874,6 +874,8 @@ export class GameStateManager {
       halfCover: number[];
       /** Environmental hazard squares, each flattened to `y * width + x` with its kind. */
       hazards: Array<{ index: number; kind: HazardKind }>;
+      /** Ground height per square in 5-ft steps. Absent when the board is flat. */
+      elevation?: number[];
     };
     tokens: Array<{
       id: string;
@@ -992,6 +994,7 @@ export class GameStateManager {
         hazards: (bf.hazards ?? []).flatMap((z) =>
           z.squares.map((s) => ({ index: s.y * bf.width + s.x, kind: z.kind })),
         ),
+        elevation: bf.elevation && [...bf.elevation],
       },
       tokens,
     };

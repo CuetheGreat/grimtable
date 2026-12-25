@@ -30,7 +30,7 @@ export interface Battlefield {
   terrain: TerrainKind[];
   /** A low obstacle in the square: +2 AC to a creature behind it, but no block to move or sight. */
   halfCover: boolean[];
-  /** Signed height in 5-ft steps; unused until the elevation phase. */
+  /** Height of each square's ground in 5-ft steps. Absent on a flat board. */
   elevation?: Int8Array;
   zones: Zone[];
   /**
@@ -63,6 +63,12 @@ export function isWallAt(bf: Battlefield, c: Coord): boolean {
 export function terrainAt(bf: Battlefield, c: Coord): TerrainKind {
   if (c.x < 0 || c.y < 0 || c.x >= bf.width || c.y >= bf.height) return 'open';
   return bf.terrain[idx(bf, c)] ?? 'open';
+}
+
+/** Height of the ground at `c`, in 5-ft steps. */
+export function heightAt(bf: Battlefield, c: Coord): number {
+  if (c.x < 0 || c.y < 0 || c.x >= bf.width || c.y >= bf.height) return 0;
+  return bf.elevation?.[idx(bf, c)] ?? 0;
 }
 
 export function entryCostFt(bf: Battlefield, c: Coord): number {

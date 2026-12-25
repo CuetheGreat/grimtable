@@ -69,7 +69,7 @@ export const HEIRLOOMS: Heirloom[] = [
     id: 'high-ground',
     group: 'Ground',
     name: 'High Ground Instinct',
-    desc: '+1 to attack rolls while standing next to cover.',
+    desc: '+1 to attack rolls while standing next to cover or above the target.',
     unlock: { cost: 120 },
   },
   {

@@ -23,7 +23,7 @@ import {
 } from './resolveAttack';
 import { ReactionResolver, makeReactionHooks, type ReactionHooks } from './reactions';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
-import { resolveHazard } from './resolveHazard';
+import { fallDice, resolveFall, resolveHazard } from './resolveHazard';
 import { applyCondition, healTarget } from './spellDamage';
 import { resolveDeathSaveTurn } from './deathSaves';
 import {
@@ -35,7 +35,7 @@ import {
   type Coord,
   type Template,
 } from './grid';
-import { entryCostFt, halfCoverAt, isWallAt } from './battlefield';
+import { halfCoverAt, heightAt, isWallAt } from './battlefield';
 import { burstCells, planSpecial, repeatSaves, resolveSaveEffect, type SpecialPlan } from './resolveSpecial';
 import { consumeFromParty } from '../loot/consumables';
 import { MAGIC_ITEMS } from '../loot/magicItems';
@@ -630,13 +630,20 @@ export class CombatSession {
       // Melee: walk-speed reach + footprint, dilated by threatCellsOf.
       if (profiles.some((p) => !p.ranged)) {
         const reach = this.threatCellsOf(id);
-        const anchors: Coord[] = [
-          ...footprint,
-          ...[...this.enc.reachableSquares(id, this.enc.moveBudgetFt(id)).values()].map((r) => r.pos),
+        const reachableNow = this.enc.reachableSquares(id, this.enc.moveBudgetFt(id));
+        const anchors: Array<{ at: Coord; ground: number }> = [
+          ...footprint.map((at) => ({ at, ground: this.enc.groundOf(id) })),
+          ...[...reachableNow.values()].map((r) => ({
+            at: r.pos,
+            ground: this.enc.groundAt(r.pos, mon.footprint),
+          })),
         ];
-        for (const a of anchors) {
+        for (const { at, ground } of anchors) {
           for (let dy = -reach; dy <= reach; dy++) {
-            for (let dx = -reach; dx <= reach; dx++) add({ x: a.x + dx, y: a.y + dy });
+            for (let dx = -reach; dx <= reach; dx++) {
+              const c = { x: at.x + dx, y: at.y + dy };
+              if (this.enc.heightGap(ground, mon.footprint, heightAt(bf, c), 1) <= reach) add(c);
+            }
           }
         }
       }
@@ -658,7 +665,7 @@ export class CombatSession {
           for (let x = x0; x <= x1; x++) {
             const [fc, d] = nearestFootprint({ x, y });
             if (d * 5 > maxRangeFt) continue;
-            if (!this.enc.lineOfSightPos(fc, { x, y })) continue;
+            if (!this.enc.sees(id, fc, { x, y })) continue;
             add({ x, y });
           }
         }
@@ -888,12 +895,17 @@ export class CombatSession {
     const dest = this.shoveDest(targetId);
     if (dest) {
       const hazard = this.hazardUnderFootprint(dest, target.footprint);
+      const drop = this.enc.groundOf(targetId) - this.enc.groundAt(dest, target.footprint);
+      const perils = [
+        fallDice(drop) && !this.enc.flies(targetId) && `off a ${drop * 5} ft drop`,
+        hazard && `into the ${hazard.kind.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`)}`,
+      ].filter(Boolean);
       out.push({
         kind: 'shove',
         targetId,
         push: true,
         label: `Shove ${targetId} back`,
-        preview: hazard ? `into the ${hazard.kind.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`)}` : '5 ft',
+        preview: perils.join(', ') || '5 ft',
       });
     }
     if (!target.hasCondition('Prone') && !target.conditionImmunities().includes('prone')) {
@@ -902,7 +914,7 @@ export class CombatSession {
     return out;
   }
 
-  /** Where a 5-ft push from the acting PC would leave `targetId`, or null if something's there. */
+  /** Where a 5-ft push from the acting PC would leave `targetId`, or null if anything (a rise included) stops it. */
   private shoveDest(targetId: string): Coord | null {
     const from = this.enc.posOf(this.turn.actorId);
     const cells = this.enc.cellsOf(targetId);
@@ -918,7 +930,9 @@ export class CombatSession {
       .map((c) => ({ x: c.x + dx, y: c.y + dy }))
       .every((c) => !isWallAt(this.enc.battlefield, c) && !taken.has(ckey(c)));
     const pos = this.enc.posOf(targetId);
-    return free ? { x: pos.x + dx, y: pos.y + dy } : null;
+    const dest = { x: pos.x + dx, y: pos.y + dy };
+    const uphill = this.enc.groundAt(dest, this.enc.footprintOf(targetId)) > this.enc.groundOf(targetId);
+    return free && !uphill ? dest : null;
   }
 
   /** What the Arcane Battery would restore for `pc`, or null when nothing is spent. */
@@ -1048,11 +1062,11 @@ export class CombatSession {
         // Clip to what `feetLeft` actually pays for. The UI only offers reachable squares, but a
         // direct `combatChoice` call can hand us a farther `dest`; walking it for free let a PC
         // teleport across the board.
-        const cost = (c: Coord) => entryCostFt(this.enc.battlefield, c);
+        const cost = this.enc.stepCost(actorId);
         let spent = 0;
         let cut = requested.length;
         for (let i = 1; i < requested.length; i++) {
-          spent += cost(requested[i]);
+          spent += cost(requested[i], requested[i - 1]);
           if (spent > this.turn.feetLeft) {
             cut = i;
             break;
@@ -1314,7 +1328,11 @@ export class CombatSession {
       );
     const flank = () => !ranged && this.enc.flanked(targetId, actorId);
     return {
-      toHitBonus: this.heirlooms.has('high-ground') && besideCover() ? 1 : 0,
+      toHitBonus:
+        this.heirlooms.has('high-ground') &&
+        (besideCover() || this.enc.highGroundBonus(actorId, targetId) > 0)
+          ? 1
+          : 0,
       damageBonus: this.heirlooms.has('flanking-mastery') && flank() ? 2 : 0,
     };
   }
@@ -1353,7 +1371,7 @@ export class CombatSession {
     if (!dest) return;
     const path = [this.enc.posOf(targetId), dest];
     // Forced movement provokes nothing, but the ground still bites.
-    const mv = this.walkMove(targetId, path, true);
+    const mv = this.walkMove(targetId, path, true, true);
     this.log.push({ kind: 'move', actor: targetId, from: mv.from, to: mv.to, path });
   }
 
@@ -1714,8 +1732,10 @@ export class CombatSession {
     moverId: string,
     path: Coord[],
     disengaged: boolean,
+    pushed = false,
   ): { from: Coord; to: Coord; provokedBy: string[] } {
     const provokedBy: string[] = [];
+    const startGround = this.enc.groundOf(moverId);
     const isDown = () => {
       const s = this.enc.slot(moverId);
       return !s || this.enc.isDown(s) || s.ref.isIncapacitated();
@@ -1725,6 +1745,8 @@ export class CombatSession {
       disengaged,
       threatCellsOf: (eid) => this.threatCellsOf(eid),
       onEnterSquare: (sq, provokers) => {
+        // Walkers climb down and pay for it in feet; only a push ends in a fall.
+        if (pushed) resolveFall(this.enc, moverId, startGround - this.enc.groundOf(moverId), this.log);
         // A Large+ mover steps a whole n×n footprint into `sq`; resolve the first hazard under
         // any of those cells, not just the anchor.
         const zone = this.hazardUnderFootprint(sq, n);

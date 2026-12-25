@@ -23,6 +23,7 @@ import {
   IcosahedronGeometry,
   LatheGeometry,
   Mesh,
+  type Material,
   MeshToonMaterial,
   NearestFilter,
   Object3D,
@@ -765,7 +766,7 @@ export function discard(root: Object3D): void {
   root.traverse((o) => {
     if (!(o instanceof Mesh)) return;
     o.geometry.dispose();
-    if (o.material !== INK) (o.material as MeshToonMaterial).dispose();
+    for (const m of [o.material as Material | Material[]].flat()) if (m !== INK) m.dispose();
   });
 }
 

@@ -964,12 +964,12 @@ function CombatView() {
   const actingId = (playing && turnsSeen.at(-1)) || actorId;
   const describe = (sq: Coord | null, id: string | null) => {
     const t = id ? byId.get(id) : undefined;
-    if (t) return `${t.id}, ${t.hp}/${t.maxHp} HP`;
     const i = sq ? sq.y * bf.width + sq.x : -1;
+    if (t) return [`${t.id}, ${t.hp}/${t.maxHp} HP`, heightLabel(bf.elevation?.[i])].filter(Boolean).join(', ');
     const kind = wallSet.has(i)
       ? 'wall'
       : (hazardMap.get(i) ?? (diffSet.has(i) ? 'difficult' : coverSet.has(i) ? 'cover' : null));
-    return kind ? terrainLabel(kind) : '';
+    return [kind && terrainLabel(kind), heightLabel(bf.elevation?.[i])].filter(Boolean).join('. ');
   };
 
   return (
@@ -1144,6 +1144,7 @@ function CombatView() {
                     ? 'color-mix(in srgb, var(--ash) 34%, var(--slab))'
                     : 'color-mix(in srgb, var(--brass) 22%, var(--verd) 12%)' // briar
               : null;
+          const relief = reliefAt(bf.elevation, bf.width, i);
           const bg = isWall
             ? 'var(--line-lit)'
             : inZone
@@ -1173,14 +1174,14 @@ function CombatView() {
             <div
               key={i}
               onClick={isReach ? () => moveTo(x, y) : undefined}
-              title={hazKind ? terrainLabel(hazKind) : terrain ? terrainLabel(terrain) : undefined}
+              title={describe({ x, y }, null) || undefined}
               style={{
                 width: CELL,
                 height: CELL,
                 // Fold the overlay hatch into the shorthand so it can't be dropped by a later
                 // key reorder (a bare `backgroundImage` after `background` only survives by
                 // React's insertion order).
-                background: ovStyle.backgroundImage ? `${ovStyle.backgroundImage}, ${bg}` : bg,
+                background: [ovStyle.backgroundImage, relief?.background, bg].filter(Boolean).join(', '),
                 outline:
                   ovStyle.outline ??
                   (isReach
@@ -1205,6 +1206,11 @@ function CombatView() {
                 position: 'relative',
               }}
             >
+              {relief?.label && !tok && (
+                <span aria-hidden="true" style={S.heightMark}>
+                  {relief.label}
+                </span>
+              )}
               {chipAnchor && headCostFt != null && (
                 <span
                   style={{
@@ -1632,6 +1638,50 @@ export function tokenCenterPx(
 ): { x: number; y: number } {
   const foot = t.size * cell + (t.size - 1);
   return { x: t.x * stride + foot / 2, y: t.y * stride + foot / 2 };
+}
+
+/** A square's height in words, or '' on the level. */
+export const heightLabel = (steps = 0): string =>
+  steps ? `${Math.abs(steps) * 5} ft ${steps > 0 ? 'up' : 'down'}` : '';
+
+/**
+ * How the flat board shows a square's height: lighter up, darker down, a line along every edge it
+ * drops from, and the height in feet once per region (on its first square, reading order).
+ */
+export function reliefAt(
+  heights: readonly number[] | undefined,
+  width: number,
+  i: number,
+): { background: string; label: string | null } | null {
+  if (!heights) return null;
+  const up = heights[i];
+  const x = i % width;
+  const near = (j: number, onBoard: boolean) => (onBoard ? heights[j] : up);
+  const left = near(i - 1, x > 0);
+  const above = near(i - width, i >= width);
+  const lines = [
+    [left, '0 0 / 2px 100%'],
+    [near(i + 1, x < width - 1), '100% 0 / 2px 100%'],
+    [above, '0 0 / 100% 2px'],
+    [near(i + width, i + width < heights.length), '0 100% / 100% 2px'],
+  ] as const;
+  const solid = (c: string) => `linear-gradient(${c}, ${c})`;
+  const layers = lines
+    .filter(([h]) => h < up)
+    .map(([, place]) => `${solid('var(--bone-dim)')} ${place} no-repeat`);
+  if (up)
+    layers.push(
+      solid(
+        up > 0
+          ? `color-mix(in srgb, var(--bone) ${up * 7}%, transparent)`
+          : `color-mix(in srgb, var(--pitch) ${up * -24}%, transparent)`,
+      ),
+    );
+  const first = (x === 0 || left !== up) && (i < width || above !== up);
+  return {
+    background: layers.join(', '),
+    label: up && first ? `${up > 0 ? '+' : '−'}${Math.abs(up) * 5}` : null,
+  };
 }
 
 /**
@@ -3880,9 +3930,11 @@ function formatEvent(e: CombatEvent): string {
     case 'turn':
       return `${e.actor}'s turn`;
     case 'attack':
+      // The ground has no attack roll to show.
+      if (e.attacker === e.weapon) return `${e.weapon} → ${e.target}: ${e.damage} ${e.damageType}`;
       return `${e.attacker} → ${e.target}: ${e.weapon} [${e.natural}] ${e.outcome}${
         e.damage ? ` ${e.damage} ${e.damageType}` : ''
-      }${e.cover ? ` (${e.cover} cover)` : ''}${e.mode !== 'normal' ? ` (${e.mode})` : ''}`;
+      }${e.cover ? ` (${e.cover} cover)` : ''}${e.highGround ? ' (high ground)' : ''}${e.mode !== 'normal' ? ` (${e.mode})` : ''}`;
     case 'save':
       return `${e.who} ${e.ability} ${e.dc ? `vs ${e.dc} ` : ''}[${e.natural || ''}] ${
         e.success ? 'ok' : 'fail'
@@ -4152,6 +4204,14 @@ const S: Record<string, React.CSSProperties> = {
     paddingTop: 12,
     fontSize: '0.95rem',
     color: 'var(--bone-dim)',
+  },
+  heightMark: {
+    position: 'absolute',
+    top: 3,
+    left: 4,
+    font: '700 11px/1 var(--font-body)',
+    color: 'var(--bone)',
+    pointerEvents: 'none',
   },
   legendItem: { display: 'flex', alignItems: 'center', gap: 4 },
   endTitle: { fontSize: 'clamp(3rem, 9vw, 7.5rem)', maxWidth: '9ch' },

@@ -223,7 +223,9 @@ function runAttack(
     r.chosen >= critRange
       ? !r.isCriticalMiss
       : r.isCriticalHit || (!r.isCriticalMiss && r.total >= targetAC);
-  let roll = rollD20({ modifier: shape.toHit, advantage, disadvantage });
+  const above = enc.highGroundBonus(attackerId, targetId);
+  const toHit = shape.toHit + above;
+  let roll = rollD20({ modifier: toHit, advantage, disadvantage });
   // Halfling Luck / Heroic Inspiration: PC attacker rerolls a natural 1 or a miss.
   if (attackerSlot.ref instanceof Character) {
     roll = attackerSlot.ref.applyLuck(roll, { failed: !wouldHit(roll) });
@@ -468,6 +470,7 @@ function runAttack(
     damageType: shape.damageType,
     mode: roll.mode,
     ...(cover === 'none' ? {} : { cover }),
+    ...(above ? { highGround: true } : {}),
   };
   // The blow comes before what it caused, so the log (and the 3D board) tell it in order.
   log.events.splice(landed ?? log.events.length, 0, ev);

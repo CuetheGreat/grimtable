@@ -179,6 +179,7 @@ export function resolveSpell(
     if (!place.legal && place.reason === 'blast centre out of range') {
       return { cast: false, reason: place.reason };
     }
+    // shortcut: a blast fills its squares at every height, fine until boards rise past about 20 ft.
     area = { origin: place.origin, squares: place.zone };
     const hit = new Set(place.zone.map((c) => `${c.x},${c.y}`));
     targets = enc
@@ -275,7 +276,9 @@ export function resolveSpell(
         // Spell attack rolls honour the target's / caster's conditions and casting in melee,
         // exactly as weapon attacks do (previously this roll was always flat).
         const advDis = spellAttackAdvDis(enc, casterId, targetId);
-        let roll = rollD20({ modifier: spellAttackBonus(caster), ...advDis });
+        const above = enc.highGroundBonus(casterId, targetId);
+        const modifier = spellAttackBonus(caster) + above;
+        let roll = rollD20({ modifier, ...advDis });
         roll = caster.applyLuck(roll, {
           failed: !(roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac)),
         });
@@ -297,6 +300,7 @@ export function resolveSpell(
           damage: dmg,
           damageType: effect.damageTypes[0] ?? 'force',
           mode: roll.mode,
+          ...(above ? { highGround: true } : {}),
         });
         if (hit && dice) dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         break;

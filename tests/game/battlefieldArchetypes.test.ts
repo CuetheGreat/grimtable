@@ -14,7 +14,8 @@ import {
   type Archetype,
   type EncounterFeatures,
 } from '../../src/game/combat/battlefieldArchetypes';
-import { blankBattlefield, isWallAt } from '../../src/game/combat/battlefield';
+import { blankBattlefield, heightAt, isWallAt } from '../../src/game/combat/battlefield';
+import { inBounds, neighbors8 } from '../../src/game/combat/grid';
 import { Seed } from '../../src/game/rng/seed';
 
 beforeAll(() => {
@@ -85,10 +86,34 @@ const wallCells = (bf: ReturnType<typeof blankBattlefield>): { x: number; y: num
 };
 
 describe('structural archetypes', () => {
-  test('registry holds the four v1 archetypes', () => {
-    expect(Object.keys(ARCHETYPES).sort()).toEqual(
-      ['chasmSplit', 'chokepointCorridor', 'openCavern', 'pillaredHall'].sort(),
-    );
+  test('height: some layouts have it, never in a step too tall for a slow walker', () => {
+    const tall = new Set<string>();
+    for (const id of Object.keys(ARCHETYPES)) {
+      for (let s = 0; s < 40; s++) {
+        const bf = blankBattlefield();
+        ARCHETYPES[id].stamp(bf, new Seed(`h-${id}-${s}`), FEATURES);
+        if (!bf.elevation) continue;
+        tall.add(id);
+        let gentle = 0;
+        let steepest = 0;
+        for (let i = 0; i < bf.elevation.length; i++) {
+          const c = { x: i % bf.width, y: Math.floor(i / bf.width) };
+          for (const nb of neighbors8(c)) {
+            if (!inBounds(nb, bf)) continue;
+            const rise = Math.abs(heightAt(bf, nb) - heightAt(bf, c));
+            steepest = Math.max(steepest, rise);
+            if (rise === 1) gentle++;
+          }
+        }
+        expect(steepest).toBeLessThanOrEqual(2);
+        expect(gentle).toBeGreaterThan(0); // there are always steps up
+        const { party, monsters } = ARCHETYPES[id].startBands(bf);
+        // Whoever fills the front of the band starts on the level.
+        for (const c of [...party.slice(0, 8), ...monsters.slice(0, 8)])
+          expect(heightAt(bf, c)).toBe(0);
+      }
+    }
+    expect([...tall].sort()).toEqual(['dais', 'ledge', 'sunkenPit']);
   });
 
   test('open cavern lays no walls and some cover', () => {
