@@ -1,6 +1,6 @@
 /**
  * A small static table of SRD weapon stats for the weapons that show up in starting equipment,
- * plus a resolver that picks a Character's primary weapon from their inventory. Kept static (not
+ * plus a resolver that picks a Character's primary weapon from what they have equipped. Kept static (not
  * an async SRD fetch) so attack resolution stays synchronous.
  *
  * @module game/combat/weapons
@@ -120,11 +120,16 @@ export interface ResolvedWeapon {
   wieldedTwoHanded: boolean;
 }
 
-/** Every inventory item that maps to a known SRD weapon, best (martial) tier first. */
+/** The SRD weapon an item name stands for ("8 Javelins" is a Javelin), if it is one. */
+export function weaponStatsFor(itemName: string): WeaponStats | undefined {
+  return WEAPON_STATS[normaliseItemName(itemName)];
+}
+
+/** Every equipped item that maps to a known SRD weapon, best (martial) tier first. */
 function weaponCandidates(character: Character): WeaponStats[] {
   const candidates: WeaponStats[] = [];
   for (const item of character.inventory) {
-    const stats = WEAPON_STATS[normaliseItemName(item.name)];
+    const stats = item.equipped && weaponStatsFor(item.name);
     if (stats) candidates.push(stats);
   }
   return candidates.sort((a, b) => Number(b.martial ?? false) - Number(a.martial ?? false));
@@ -159,7 +164,7 @@ function unarmedStats(character: Character): WeaponStats {
 }
 
 /**
- * Picks a Character's primary weapon: the best-tier melee weapon in their inventory that resolves
+ * Picks a Character's primary weapon: the best-tier melee weapon they have equipped that resolves
  * to a known SRD weapon, then a ranged one, then an unarmed strike. Chooses DEX for finesse/ranged weapons
  * when DEX exceeds STR.
  */
@@ -176,9 +181,9 @@ export function resolveUnarmedStrike(character: Character): ResolvedWeapon {
 }
 
 export interface ResolvedWeapons {
-  /** Always present — the primary weapon, unarmed strike if the inventory holds none. */
+  /** Always present — the primary weapon, unarmed strike if none is equipped. */
   melee: ResolvedWeapon;
-  /** The best ranged weapon (bow / crossbow / sling), if the inventory holds one. Ammo not modelled. */
+  /** The best ranged weapon (bow / crossbow / sling), if one is equipped. Ammo not modelled. */
   ranged?: ResolvedWeapon;
 }
 

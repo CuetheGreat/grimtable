@@ -98,6 +98,7 @@ export function parseHPIncreaseTrait(desc: string): { atCreation: number; perLev
 /** Splits an equipment option's comma-joined text into individual item strings. */
 export function splitEquipmentItems(text: string): string[] {
   return text
+    .replace(/\bAr (?=mor|rows|cane)/g, 'Ar') // the SRD text has stray spaces: "Leather Ar mor"
     .split(/,\s*(?:and\s+)?/)
     .map((s) => s.trim())
     .filter(Boolean);

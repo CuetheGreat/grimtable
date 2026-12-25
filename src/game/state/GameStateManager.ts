@@ -24,6 +24,16 @@ import {
 } from '../loot/generate';
 import { consumeFromParty, applyConsumable } from '../loot/consumables';
 import { MAGIC_ITEMS, type MagicItem, type Rarity } from '../loot/magicItems';
+import {
+  armorClass,
+  equipBlocker,
+  equipGear,
+  gearSlot,
+  giveGear,
+  settleGear,
+  unequipGear,
+  withArmorClass,
+} from '../loot/equipment';
 import type { Ability, Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
 import {
@@ -100,7 +110,7 @@ import {
   type MonsterIntent,
 } from '../combat/CombatSession';
 import { loadSpellbook } from '../combat/spellbook';
-import type { ActionResult, GameAction, GamePhase } from './actions';
+import { GEAR_PHASES, type ActionResult, type GameAction, type GamePhase } from './actions';
 
 /** One of the three things on offer after an elite. */
 export type Spoil =
@@ -310,6 +320,23 @@ const OATH_LABELS: Record<OathKind, string> = {
   'melee-only': 'melee only, next battle',
 };
 
+/** What a creature looks like, for a UI that draws it: read straight off its stat block. */
+export interface CreatureLook {
+  name: string;
+  type: string;
+  size: string;
+  flies: boolean;
+  /** Its action names; some are weapons it should be holding. */
+  actions: string[];
+}
+const lookOf = (b: SrdStatBlock): CreatureLook => ({
+  name: b.name,
+  type: b.type,
+  size: b.size ?? 'Medium',
+  flies: !!b.speed?.fly,
+  actions: (b.actions ?? []).map((a) => a.name),
+});
+
 /** A synthetic fallback ally when an SRD slug isn't in the vendored cache. */
 function fallbackAllyBlock(name: string): SrdStatBlock {
   return {
@@ -467,6 +494,7 @@ export class GameStateManager {
 
   constructor(party: Party, map: DungeonMap, seed: string, opts?: RunOptions) {
     this.party = party;
+    party.members.forEach(settleGear);
     this.map = map;
     this.seed = seed;
     this.shortRestsPerFloor = opts?.shortRestsPerFloor ?? SHORT_RESTS_PER_FLOOR;
@@ -859,6 +887,8 @@ export class GameStateManager {
       down: boolean;
       /** Class (party) or monster stat-block slug — used to resolve art. */
       art?: string;
+      /** Body and build, for everything that has a stat block. */
+      look?: CreatureLook;
       /** Raw stat-block `image` path, monsters only. */
       img?: string;
       /** Active condition names (5e conditions + engine riders like "Raging", "Blessed"). */
@@ -890,6 +920,7 @@ export class GameStateManager {
         maxHp: m.maxHP,
         down: m.hp <= 0,
         art: m.characterClass,
+        look: undefined as CreatureLook | undefined,
         img: undefined as string | undefined,
         conditions: m.conditions.map((c) => c.name),
       })),
@@ -902,6 +933,7 @@ export class GameStateManager {
         maxHp: ally.maxHp,
         down: ally.isDown(),
         art: ally.block.index,
+        look: lookOf(ally.block),
         img: ally.block.image,
         conditions: ally.conditions.map((c) => c.name),
       })),
@@ -914,6 +946,7 @@ export class GameStateManager {
         maxHp: mon.maxHp,
         down: mon.isDown(),
         art: mon.block.index,
+        look: lookOf(mon.block),
         img: mon.block.image,
         conditions: mon.conditions.map((c) => c.name),
         traits: this.combat!.foeTraits(mon),
@@ -998,6 +1031,7 @@ export class GameStateManager {
           ...this.heldConsumables()
             .filter((c) => c.kind !== 'bypass')
             .map((c) => ({ type: 'useConsumable' as const, itemName: c.name })),
+          ...this.gearActions(),
         ];
       }
       case 'combat': {
@@ -1008,7 +1042,12 @@ export class GameStateManager {
         ];
       }
       case 'rest':
-        return [{ type: 'longRest' }, { type: 'shortRest' }, { type: 'leaveRest' }];
+        return [
+          { type: 'longRest' },
+          { type: 'shortRest' },
+          { type: 'leaveRest' },
+          ...this.gearActions(),
+        ];
       case 'shop':
         return [
           ...this.shopStock
@@ -1283,6 +1322,10 @@ export class GameStateManager {
         return this.puzzleBypass(action.itemName);
       case 'leavePuzzle':
         return this.leavePuzzle();
+      case 'equipItem':
+      case 'unequipItem':
+      case 'giveItem':
+        return this.changeGear(action);
       case 'useConsumable':
         return this.doUseConsumable(action.itemName, action.pcName);
       case 'gateUnlock':
@@ -2016,13 +2059,10 @@ export class GameStateManager {
       `${this.seed}:${this.currentRoomId}:forge:reforge:${this.forgeOps}`,
     ).choice(pool);
     const wasEquipped = item.equipped;
-    member.removeItem(item.name);
-    member.addItem({
-      name: pick.name,
-      slot: pick.slot,
-      equipped: wasEquipped,
-      ...magicItemToInventoryFields(pick),
-    });
+    withArmorClass(member, () => member.removeItem(item.name));
+    member.addItem({ name: pick.name, ...magicItemToInventoryFields(pick) });
+    const reforged = member.inventory[member.inventory.length - 1];
+    if (wasEquipped && !equipBlocker(this.party, member, reforged)) equipGear(member, pick.name);
     this.emberstone -= cost;
     this.forgeOps += 1;
     return {
@@ -2305,6 +2345,54 @@ export class GameStateManager {
       }
     }
     return regenPerRound || attackBonusRound1 ? { regenPerRound, attackBonusRound1 } : undefined;
+  }
+
+  /* -- worn gear (see game/loot/equipment) -- */
+
+  private gearActions(): GameAction[] {
+    return this.party.members.flatMap((pc) =>
+      pc.inventory
+        .filter((it) => gearSlot(it) && (it.equipped || !equipBlocker(this.party, pc, it)))
+        .map((it) => ({
+          type: it.equipped ? ('unequipItem' as const) : ('equipItem' as const),
+          pcName: pc.name,
+          itemName: it.name,
+        })),
+    );
+  }
+
+  private changeGear(
+    a: Extract<GameAction, { type: 'equipItem' | 'unequipItem' | 'giveItem' }>,
+  ): ActionResult {
+    if (!GEAR_PHASES.includes(this.phase)) {
+      return { ok: false, error: 'Gear can only be changed between rooms or at rest.' };
+    }
+    const pc = this.party.member(a.pcName);
+    const copies = pc?.inventory.filter((i) => i.name === a.itemName) ?? [];
+    if (!pc || copies.length === 0) {
+      return { ok: false, error: `${a.pcName} is not carrying ${a.itemName}.` };
+    }
+    if (a.type === 'giveItem') {
+      const to = this.party.member(a.toName);
+      if (!to || to === pc) return { ok: false, error: `${a.toName} cannot take that.` };
+      if (to.isDead()) return { ok: false, error: `${to.name} is dead.` };
+      giveGear(pc, to, a.itemName);
+      return { ok: true, notes: [`${pc.name} hands ${a.itemName} to ${to.name}.`] };
+    }
+    const item = copies.find((i) => i.equipped === (a.type === 'unequipItem'));
+    if (!item) {
+      const state = a.type === 'equipItem' ? 'already on' : 'not on';
+      return { ok: false, error: `${a.itemName} is ${state}.` };
+    }
+    if (a.type === 'unequipItem') {
+      unequipGear(pc, a.itemName);
+      return { ok: true, notes: [`${pc.name} takes off ${a.itemName}.`] };
+    }
+    const blocked = equipBlocker(this.party, pc, item);
+    if (blocked) return { ok: false, error: blocked };
+    const off = equipGear(pc, a.itemName);
+    const setAside = off.length > 0 ? ` ${off.join(' and ')} went back in the pack.` : '';
+    return { ok: true, notes: [`${pc.name} equips ${a.itemName}.${setAside}`] };
   }
 
   /* -- consumables (see game/loot/consumables) -- */
@@ -2955,9 +3043,13 @@ export class GameStateManager {
     return this.phase === 'shop' ? this.shopStock : [];
   }
 
+  /** The final state of the fight a player's order just ended, for a UI that still has its last blow to show. */
+  lastFight: ReturnType<GameStateManager['combatView']> = null;
+
   private async combatChoice(choice: CombatChoice): Promise<ActionResult> {
     if (this.phase !== 'combat' || !this.combat) return { ok: false, error: 'not in combat' };
     this.combat.act(choice);
+    if (this.combat.isOver()) this.lastFight = this.combatView();
     return (await this.settleCombatIfOver()) ?? { ok: true };
   }
 
@@ -3195,7 +3287,9 @@ export class GameStateManager {
         const wasDown = member.hp <= 0;
         const failures = member.deathSaveFailures;
         const successes = member.deathSaveSuccesses;
+        const gearAC = armorClass(member);
         await resolveLevelUp(member, { roll: false }, srdFinders);
+        member.ac += armorClass(member) - gearAC; // a DEX increase counts toward AC
         if (wasDown) {
           member.hp = 0;
           member.deathSaveFailures = failures;

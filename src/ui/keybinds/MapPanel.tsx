@@ -51,10 +51,23 @@ export function MapPanel({
  * current-overlay slot.
  */
 export function MapButton({ openerRef }: { openerRef: RefObject<HTMLButtonElement | null> }) {
+  return <OverlayButton bindKey="m" overlayId={MAP_OVERLAY_ID} openerRef={openerRef} />;
+}
+
+/** The same masthead entry for any overlay opened by a single key. */
+export function OverlayButton({
+  bindKey,
+  overlayId,
+  openerRef,
+}: {
+  bindKey: string;
+  overlayId: string;
+  openerRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const binds = useKeybinds();
   const { openOverlay } = useOverlay();
-  const bind = binds.get('m');
-  const isOpen = openOverlay?.id === MAP_OVERLAY_ID;
+  const bind = binds.get(bindKey);
+  const isOpen = openOverlay?.id === overlayId;
   return (
     <button
       ref={openerRef}
@@ -62,7 +75,7 @@ export function MapButton({ openerRef }: { openerRef: RefObject<HTMLButtonElemen
       aria-pressed={isOpen}
       onClick={() => bind?.action()}
     >
-      {bind?.label ?? 'Map'} <kbd>{(bind?.key ?? 'm').toUpperCase()}</kbd>
+      {bind?.label} <kbd>{bindKey.toUpperCase()}</kbd>
     </button>
   );
 }

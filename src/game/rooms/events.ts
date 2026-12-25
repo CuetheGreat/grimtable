@@ -11,6 +11,7 @@
  * @module game/rooms/events
  */
 
+import { withArmorClass } from '../loot/equipment';
 import type { Ability } from '../../engine/character';
 import type { Party } from '../party/Party';
 import { Seed } from '../rng/seed';
@@ -831,7 +832,7 @@ function salvage(party: Party): { name: string; amount: number } | null {
   if (owned.length === 0) return null;
   owned.sort((a, b) => a.value - b.value || a.name.localeCompare(b.name));
   const pick = owned[0];
-  pick.member.removeItem(pick.name);
+  withArmorClass(pick.member, () => pick.member.removeItem(pick.name));
   return { name: pick.name, amount: pick.amount };
 }
 

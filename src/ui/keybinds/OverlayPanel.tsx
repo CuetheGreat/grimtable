@@ -29,10 +29,20 @@ export interface OverlayPanelProps {
   /** Element focus returns to on close — the "Map (M)" masthead button. Falls back to whatever
    *  had focus at open time (never `document.body`). */
   openerRef?: RefObject<HTMLElement | null>;
+  /** Room for two columns. */
+  wide?: boolean;
   children: ReactNode;
 }
 
-export function OverlayPanel({ open, onClose, id, title, openerRef, children }: OverlayPanelProps) {
+export function OverlayPanel({
+  open,
+  onClose,
+  id,
+  title,
+  openerRef,
+  wide,
+  children,
+}: OverlayPanelProps) {
   const { setOverlay, clearOverlay } = useOverlay();
   const panelRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -107,7 +117,7 @@ export function OverlayPanel({ open, onClose, id, title, openerRef, children }: 
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        style={styles.panel}
+        style={wide ? { ...styles.panel, maxWidth: 'min(1120px, 96vw)' } : styles.panel}
       >
         <div style={styles.header}>
           <h2 id={titleId} style={styles.title}>

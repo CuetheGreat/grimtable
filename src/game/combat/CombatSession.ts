@@ -1555,7 +1555,17 @@ export class CombatSession {
 
   private performSpecial(mon: Monster, monId: string, plan: SpecialPlan): void {
     mon.useSpecial(plan.special);
-    this.log.push({ kind: 'note', who: monId, text: `uses ${plan.special.name}` });
+    const shape = plan.special.template?.shape;
+    this.log.push({
+      kind: 'cast',
+      caster: monId,
+      name: plan.special.name,
+      spell: false,
+      form: !shape ? 'targets' : shape === 'cone' || shape === 'line' ? shape : 'burst',
+      area: shape && { origin: this.enc.posOf(monId), squares: plan.zone },
+      targets: plan.targetIds,
+      damageType: plan.special.damageType,
+    });
     for (const id of plan.targetIds) {
       resolveSaveEffect(this.enc, id, plan.special, plan.special.name, this.log, {
         scale: TUNING.MONSTER_SPECIAL_SCALE * mon.damageMult,
@@ -1670,12 +1680,24 @@ export class CombatSession {
       const radius = mon.affix?.deathBurstFt;
       if (!radius || !mon.isDown() || this.burst.has(id)) continue;
       this.burst.add(id);
-      this.log.push({ kind: 'note', who: id, text: 'bursts' });
-      const cells = new Set(burstCells(this.enc, id, radius).map(ckey));
+      const squares = burstCells(this.enc, id, radius);
+      const cells = new Set(squares.map(ckey));
+      const caught = [...this.enc.enemiesOf(id), ...this.enc.alliesOf(id)].filter((s) =>
+        this.enc.cellsOf(s.id).some((c) => cells.has(ckey(c))),
+      );
+      this.log.push({
+        kind: 'cast',
+        caster: id,
+        name: 'Death burst',
+        spell: false,
+        form: 'burst',
+        area: { origin: this.enc.posOf(id), squares },
+        targets: caught.map((s) => s.id),
+        damageType: 'fire',
+      });
       const dc = 8 + mon.proficiencyBonus + mon.abilityMod('con');
       const dice = `${2 + Math.floor(mon.cr / 2)}d6`;
-      for (const s of [...this.enc.enemiesOf(id), ...this.enc.alliesOf(id)]) {
-        if (!this.enc.cellsOf(s.id).some((c) => cells.has(ckey(c)))) continue;
+      for (const s of caught) {
         const effect = { ability: 'dex' as const, dc, dice, damageType: 'fire', half: true };
         resolveSaveEffect(this.enc, s.id, effect, 'Death burst', this.log, { scale: 1 });
       }
