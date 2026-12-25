@@ -12,7 +12,7 @@
  * @module ui/keybinds/MapPanel
  */
 
-import { useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import { useKeybind, useKeybinds, useOverlay } from './KeybindProvider';
 import { OverlayPanel } from './OverlayPanel';
 
@@ -58,32 +58,11 @@ export function MapButton({ openerRef }: { openerRef: RefObject<HTMLButtonElemen
   return (
     <button
       ref={openerRef}
-      style={{ ...buttonStyle, ...(isOpen ? buttonOnStyle : null) }}
+      className="gt-tool"
       aria-pressed={isOpen}
       onClick={() => bind?.action()}
     >
-      {bind?.label ?? 'Map'} <kbd style={kbdStyle}>{(bind?.key ?? 'm').toUpperCase()}</kbd>
+      {bind?.label ?? 'Map'} <kbd>{(bind?.key ?? 'm').toUpperCase()}</kbd>
     </button>
   );
 }
-
-const buttonStyle: CSSProperties = {
-  background: 'transparent',
-  border: 'none',
-  color: 'var(--ash)',
-  padding: 0,
-  fontFamily: 'var(--font-mono)',
-  fontSize: '0.62rem',
-  letterSpacing: '0.1em',
-  textTransform: 'uppercase',
-  cursor: 'pointer',
-};
-const buttonOnStyle: CSSProperties = { color: 'var(--brass-lit)' };
-const kbdStyle: CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: '0.9em',
-  border: '1px solid var(--line-lit)',
-  borderRadius: 2,
-  padding: '0 3px',
-  marginLeft: 1,
-};

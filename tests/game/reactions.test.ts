@@ -15,7 +15,7 @@ import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { enableSeededDice, disableSeededDice } from '../helpers/seededDice';
-import { scenario } from '../helpers/combatScenario';
+import { levelParty, scenario } from '../helpers/combatScenario';
 import { createParty } from '../../src/game/progression/createParty';
 import { rollAndAssignAbilityScores } from '../../src/game/progression/rollScores';
 import { srdFinders } from '../../src/data/srdFinders';
@@ -563,7 +563,7 @@ describe('reaction policy and the auto-player', () => {
       choices.map((c, i) => rollAndAssignAbilityScores('cw', i, 0, { name: c.class, saving_throws: [] }).scores),
       srdFinders,
     );
-    await (await import('../helpers/combatScenario')).levelParty(party, 3); // Lore + inspiration pool
+    await levelParty(party, 3); // Lore + inspiration pool
     const { enc } = await scenario({
       seed: 'cw',
       party,
@@ -584,6 +584,61 @@ describe('reaction policy and the auto-player', () => {
       targetAC: 16,
     });
     expect(out).toEqual([]); // incapacitated ⇒ no reaction
+  });
+
+  test('Cutting Words docks an enemy hit but never an ally’s', async () => {
+    const choices = [
+      {
+        name: 'Lyric',
+        species: 'Human',
+        class: 'Bard',
+        background: 'Entertainer',
+        skillProficiencies: ['Performance', 'Persuasion', 'Acrobatics'],
+        abilityScoreIncrease: { cha: 2, dex: 1 },
+        classEquipmentChoice: 'A',
+        backgroundEquipmentChoice: 'A',
+      },
+      {
+        name: 'Mate',
+        species: 'Human',
+        class: 'Fighter',
+        background: 'Soldier',
+        skillProficiencies: ['Athletics', 'Perception'],
+        abilityScoreIncrease: { str: 2, con: 1 },
+        classEquipmentChoice: 'A',
+        backgroundEquipmentChoice: 'A',
+      },
+    ];
+    const party = await createParty(
+      choices,
+      choices.map(
+        (c, i) =>
+          rollAndAssignAbilityScores('cw', i, 0, { name: c.class, saving_throws: [] }).scores,
+      ),
+      srdFinders,
+    );
+    await levelParty(party, 3);
+    const { enc } = await scenario({
+      seed: 'cw',
+      party,
+      monsters: [{ slug: 'goblin', label: 'Goblin 1', at: { x: 5, y: 5 } }],
+      partyAt: { Lyric: { x: 4, y: 5 }, Mate: { x: 5, y: 4 } },
+    });
+    const lyric = enc.slot('Lyric')!.ref as Character;
+    const uses = () => lyric.getResource('Bardic Inspiration')?.current ?? 0;
+    const before = uses();
+    const hooks = makeReactionHooks(
+      new ReactionResolver({ enc, log: new CombatLog(), reactionSpent: new Set<string>() }),
+    );
+    const hit = { kind: 'attack-hit' as const, natural: 15, total: 18, targetAC: 16 };
+
+    expect(hooks.onAttackHit({ ...hit, attackerId: 'Mate', defenderId: 'Goblin 1' })).toEqual([]);
+    expect(uses()).toBe(before);
+
+    expect(hooks.onAttackHit({ ...hit, attackerId: 'Goblin 1', defenderId: 'Mate' })).toEqual([
+      { kind: 'rollDelta', dice: 'd6' },
+    ]);
+    expect(uses()).toBe(before - 1);
   });
 
   test('Stone’s Endurance reduces a hit by 1d12 + CON and spends a Giant’s Might charge', async () => {

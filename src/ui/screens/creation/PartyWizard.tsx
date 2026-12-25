@@ -50,6 +50,13 @@ import type {
   Open5eFeat,
   Open5eSpecies,
 } from '../../../engine/srdTypes';
+import {
+  HEIRLOOMS,
+  applyHeirloomPicks,
+  heirloomOptions,
+  type CreationHeirloom,
+  type HeirloomPicks,
+} from '../../../game/meta/heirlooms';
 import { sanitizeName } from '../../../game/textUtils';
 import { Sigil } from '../../art/Sigil';
 import { Crest } from '../../art/Crest';
@@ -346,12 +353,20 @@ export interface PartyWizardProps {
   runSeed: string;
   /** Extra rerolls per PC granted by the Auspicious Start meta boon. */
   bonusRerolls?: number;
+  /** Heirlooms packed for this run; some are assigned to one adventurer on the review page. */
+  carried?: string[];
   /** Back out of creation to the start screen. */
   onCancel: () => void;
   onComplete: (party: Party) => void;
 }
 
-export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }: PartyWizardProps) {
+export function PartyWizard({
+  runSeed,
+  bonusRerolls = 0,
+  carried = [],
+  onCancel,
+  onComplete,
+}: PartyWizardProps) {
   const maxRerolls = BASE_REROLLS + bonusRerolls;
   const { data: index, loading, error } = useSrdIndex();
   const narrow = useIsNarrow();
@@ -554,7 +569,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                         : draft.magicInitiateCantrips,
                   })
                 }
-                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                className="gt-chip"
               >
                 {s.name}
               </button>
@@ -572,7 +587,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                 key={s.slug}
                 aria-pressed={on}
                 onClick={() => patch(active, { magicInitiateLevel1Spell: on ? '' : s.slug })}
-                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                className="gt-chip"
               >
                 {s.name}
               </button>
@@ -587,7 +602,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
               type="button"
               aria-pressed={draft.magicInitiateAbility === a}
               onClick={() => patch(active, { magicInitiateAbility: a })}
-              style={{ ...S.chip, ...(draft.magicInitiateAbility === a ? S.chipOn : null) }}
+              className="gt-chip"
             >
               {ABILITY_LABEL[a]}
             </button>
@@ -621,7 +636,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                         : draft.featToolChoices,
                   })
                 }
-                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                className="gt-chip"
               >
                 {tool}
               </button>
@@ -723,6 +738,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       <PartyReview
         party={review}
         seed={runSeed}
+        carried={carried}
         onEdit={() => setReview(null)}
         onDescend={() => onComplete(review)}
       />
@@ -733,14 +749,19 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
         <span className="gt-wordmark">
-          <button onClick={onCancel} style={S.backBtn} title="Back to start">
+          <button
+            onClick={onCancel}
+            className="gt-tool"
+            aria-label="Back to start"
+            title="Back to start"
+          >
             ‹
           </button>
-          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
+          <Crest size={32} rays={false} />
           Assemble your party
         </span>
         <span style={S.readyPill}>
-          <span style={{ color: 'var(--ash)' }}>seed {runSeed} · </span>
+          <span style={{ color: 'var(--ash)' }}>Seed {runSeed}</span>
           {drafts.filter((pc, i) => pcValid(pc, contexts[i], i)).length}/4 ready
         </span>
       </header>
@@ -757,17 +778,13 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                 <button
                   key={i}
                   onClick={() => setActive(i)}
-                  style={{
-                    ...S.tab,
-                    ...(i === active ? S.tabActive : null),
-                    borderColor: ok ? 'var(--accent-green)' : 'var(--line-lit)',
-                  }}
+                  className="gt-tab"
+                  aria-current={i === active}
                 >
                   <span
-                    style={{
-                      ...S.tabSigil,
-                      color: i === active ? 'var(--brass-lit)' : 'var(--bone-dim)',
-                    }}
+                    className="gt-counter"
+                    data-active={i === active}
+                    style={{ width: 42, height: 42 }}
                   >
                     <Sigil cls={pc.className} size={28} />
                   </span>
@@ -777,7 +794,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       {pc.species} {pc.className}
                     </span>
                   </span>
-                  {ok && <span className="gt-lozenge" style={{ color: 'var(--accent-green)' }} />}
+                  {ok && <span style={{ color: 'var(--verd-lit)' }}>Ready</span>}
                 </button>
               );
             })}
@@ -788,13 +805,13 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
 
         <div style={S.panelCol}>
           <div style={S.panelHead}>
-            <span style={S.panelSigil}>
+            <span className="gt-counter" style={{ width: 60, height: 60 }}>
               <Sigil cls={draft.className} size={44} />
             </span>
             <div>
               <h2 style={S.panelTitle}>{draft.name || `PC ${active + 1}`}</h2>
               <span style={S.panelSub}>
-                {draft.species} {draft.className} · {draft.background}
+                {draft.species} {draft.className}, {draft.background}
               </span>
             </div>
           </div>
@@ -873,10 +890,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                               type="button"
                               aria-pressed={draft.lineageSpellAbility === a}
                               onClick={() => patch(active, { lineageSpellAbility: a })}
-                              style={{
-                                ...S.chip,
-                                ...(draft.lineageSpellAbility === a ? S.chipOn : null),
-                              }}
+                              className="gt-chip"
                             >
                               {ABILITY_LABEL[a]}
                             </button>
@@ -898,10 +912,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                           key={skill}
                           aria-pressed={draft.speciesSkillChoice === skill}
                           onClick={() => patch(active, { speciesSkillChoice: skill })}
-                          style={{
-                            ...S.chip,
-                            ...(draft.speciesSkillChoice === skill ? S.chipOn : null),
-                          }}
+                          className="gt-chip"
                         >
                           {skill}
                         </button>
@@ -979,7 +990,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                                         : draft.versatileSkillChoices,
                                   })
                                 }
-                                style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                                className="gt-chip"
                               >
                                 {skill}
                               </button>
@@ -996,7 +1007,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
             {ctx && (
               <section style={S.section}>
                 <h3 style={S.h3}>
-                  Origin feat <span style={S.dim}>· {draft.background}</span>
+                  Origin feat <span style={S.dim}>from {draft.background}</span>
                 </h3>
                 <p style={S.traitName}>{ctx.originFeatName}</p>
                 <p style={S.traitDesc}>{ctx.originFeatDesc}</p>
@@ -1030,7 +1041,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                                   });
                                 }
                               }}
-                              style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                              className="gt-chip"
                             >
                               {skill}
                             </button>
@@ -1046,7 +1057,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
               <div style={S.sectionHead}>
                 <h3 style={S.h3}>Ability scores</h3>
                 <button
-                  style={{ ...S.btn, opacity: draft.scores && rerollsLeft <= 0 ? 0.4 : 1 }}
+                  className="gt-btn gt-btn--primary"
                   onClick={roll}
                   disabled={!!draft.scores && rerollsLeft <= 0}
                 >
@@ -1059,8 +1070,13 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
               </div>
               {draft.scores ? (
                 <div style={S.scores}>
-                  {(Object.keys(ABILITY_LABEL) as Ability[]).map((a) => (
-                    <div key={a} style={S.scoreCell}>
+                  {(Object.keys(ABILITY_LABEL) as Ability[]).map((a, i) => (
+                    <div
+                      // keyed on the array so a reroll replays the landing
+                      key={`${active}-${rerollsLeft}-${a}`}
+                      className="gt-die"
+                      style={{ ...S.scoreCell, animationDelay: `${i * 60}ms` }}
+                    >
                       <span style={S.scoreLabel}>{ABILITY_LABEL[a]}</span>
                       <span style={S.scoreVal}>{draft.scores![a]}</span>
                       <span style={S.scoreMod}>
@@ -1091,7 +1107,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                     onChange={(asi) => patch(active, { asi })}
                   />
                   <p style={{ ...S.dim, color: asiTotal === 3 ? undefined : 'var(--accent-red)' }}>
-                    current total: +{asiTotal}
+                    Current total: +{asiTotal}
                   </p>
                 </section>
 
@@ -1115,7 +1131,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                           key={skill}
                           aria-pressed={on}
                           onClick={() => toggleSkill(skill)}
-                          style={{ ...S.chip, ...(on ? S.chipOn : null) }}
+                          className="gt-chip"
                         >
                           {skill}
                         </button>
@@ -1166,13 +1182,10 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
                       type="button"
                       aria-pressed={draft.shield}
                       onClick={() => patch(active, { shield: !draft.shield })}
-                      style={{
-                        ...S.chip,
-                        ...(draft.shield ? S.chipOn : null),
-                        alignSelf: 'flex-start',
-                      }}
+                      className="gt-chip"
+                      style={{ alignSelf: 'flex-start' }}
                     >
-                      {draft.shield ? '✦ Shield' : 'Carry a shield'}
+                      {draft.shield ? 'Shield carried' : 'Carry a shield'}
                     </button>
                   </div>
                 </section>
@@ -1189,7 +1202,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
               {drafts.filter((pc, i) => pcValid(pc, contexts[i], i)).length}/4 ready
             </span>
             <button
-              style={{ ...S.btnPrimary, opacity: allValid && !building ? 1 : 0.5 }}
+              className="gt-btn gt-btn--primary"
               disabled={!allValid || building}
               onClick={buildAndReview}
             >
@@ -1222,26 +1235,43 @@ function fmtMod(m: number): string {
 }
 
 /** Final check before committing: the four built sheets, headline numbers only. */
+const CREATION_HEIRLOOMS: CreationHeirloom[] = [
+  'cross-class',
+  'expanded-armory',
+  'veterans-background',
+];
+
 function PartyReview({
   party,
   seed,
+  carried,
   onEdit,
   onDescend,
 }: {
   party: Party;
   seed: string;
+  carried: string[];
   onEdit: () => void;
   onDescend: () => void;
 }) {
+  const [picks, setPicks] = useState<HeirloomPicks>(() => {
+    const first = party.members[0];
+    return Object.fromEntries(
+      CREATION_HEIRLOOMS.filter((id) => carried.includes(id)).map((id) => [
+        id,
+        { pc: first.name, option: heirloomOptions(id, first)[0].value },
+      ]),
+    );
+  });
   return (
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
         <span className="gt-wordmark">
-          <Crest size={30} rays={false} style={{ color: 'var(--oxblood-lit)' }} />
+          <Crest size={32} rays={false} />
           Review your party
         </span>
         <span style={S.readyPill}>
-          <span style={{ color: 'var(--ash)' }}>seed {seed} · </span>
+          <span style={{ color: 'var(--ash)' }}>Seed {seed}</span>
           {party.gold} gp
         </span>
       </header>
@@ -1253,11 +1283,56 @@ function PartyReview({
           ))}
         </div>
 
+        {CREATION_HEIRLOOMS.map((id) => {
+          const pick = picks[id];
+          const pc = pick && party.member(pick.pc);
+          if (!pick || !pc) return null;
+          const heirloom = HEIRLOOMS.find((h) => h.id === id)!;
+          const set = (next: { pc: string; option: string }) =>
+            setPicks((prev) => ({ ...prev, [id]: next }));
+          return (
+            <fieldset key={id} style={S.heirloom}>
+              <legend style={S.label}>{heirloom.name}</legend>
+              <p style={{ ...S.dim, margin: 0 }}>{heirloom.desc}</p>
+              <div style={S.row3}>
+                <Select
+                  label="Adventurer"
+                  value={pick.pc}
+                  options={party.members.map((m) => m.name)}
+                  onChange={(name) =>
+                    set({ pc: name, option: heirloomOptions(id, party.member(name)!)[0].value })
+                  }
+                />
+                <label style={S.field}>
+                  <span style={S.label}>Takes</span>
+                  <select
+                    value={pick.option}
+                    onChange={(e) => set({ ...pick, option: e.target.value })}
+                    style={S.input}
+                  >
+                    {heirloomOptions(id, pc).map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+          );
+        })}
+
         <div style={{ ...S.footer, marginTop: 'var(--space-xl)' }}>
-          <button style={S.btn} onClick={onEdit}>
+          <button className="gt-btn gt-btn--quiet" onClick={onEdit}>
             ‹ Keep editing
           </button>
-          <button style={S.btnPrimary} onClick={onDescend}>
+          <button
+            className="gt-btn gt-btn--primary"
+            onClick={() => {
+              applyHeirloomPicks(party, picks);
+              onDescend();
+            }}
+          >
             Descend
           </button>
         </div>
@@ -1304,13 +1379,13 @@ function ReviewCard({ c }: { c: Character }) {
   return (
     <div style={S.reviewCard}>
       <div style={S.panelHead}>
-        <span style={S.panelSigil}>
+        <span className="gt-counter" style={{ width: 60, height: 60 }}>
           <Sigil cls={c.characterClass ?? ''} size={40} />
         </span>
         <div>
           <h3 style={{ ...S.panelTitle, fontSize: '1.3rem' }}>{c.name}</h3>
           <span style={S.panelSub}>
-            {c.race} {c.characterClass} · {c.background}
+            {c.race} {c.characterClass}, {c.background}
           </span>
         </div>
       </div>
@@ -1376,10 +1451,7 @@ function WizardStatus({ children, tone }: { children: React.ReactNode; tone?: st
       }}
     >
       <Crest size={120} style={{ color: 'var(--bone)' }} />
-      <p
-        className="gt-eyebrow"
-        style={{ color: tone ?? 'var(--bone-dim)', fontSize: '0.8rem', maxWidth: '32ch' }}
-      >
+      <p className="gt-eyebrow" style={{ color: tone, maxWidth: '32ch' }}>
         {children}
       </p>
     </div>
@@ -1433,7 +1505,7 @@ function LetterPick({
             key={l}
             aria-pressed={value === l}
             onClick={() => onChange(l)}
-            style={{ ...S.chip, ...(value === l ? S.chipOn : null) }}
+            className="gt-chip"
           >
             {l}
           </button>
@@ -1469,7 +1541,7 @@ function AsiRow({
             type="button"
             aria-pressed={picked === v}
             onClick={() => onPick(v)}
-            style={{ ...S.chip, ...(picked === v ? S.chipOn : null) }}
+            className="gt-chip"
           >
             {ABILITY_LABEL[v]}
           </button>
@@ -1522,7 +1594,7 @@ function AsiPicker({
               type="button"
               aria-pressed={mode === mo}
               onClick={() => setMode(mo)}
-              style={{ ...S.chip, ...(mode === mo ? S.chipOn : null) }}
+              className="gt-chip"
             >
               {mo === '2-1' ? '+2 / +1' : '+1 / +1 / +1'}
             </button>
@@ -1553,24 +1625,13 @@ function AsiPicker({
 }
 
 const S: Record<string, React.CSSProperties> = {
-  pad: { paddingBlock: 'var(--space-xl)' },
-  readyPill: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.75rem',
-    color: 'var(--brass-lit)',
-    letterSpacing: '0.08em',
-  },
-  h3: {
-    fontSize: '0.95rem',
-    letterSpacing: '0.12em',
-    margin: '0 0 var(--space-sm)',
-    color: 'var(--brass-lit)',
-  },
+  readyPill: { display: 'flex', gap: '1rem', fontWeight: 600 },
+  h3: { fontSize: '1.5rem', margin: '0 0 var(--space-sm)' },
   layout: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(190px, 240px) minmax(0, 1fr) minmax(250px, 340px)',
-    gap: 'clamp(1rem, 2.5vw, 2rem)',
-    paddingBlock: 'var(--space-xl)',
+    gridTemplateColumns: 'minmax(200px, 250px) minmax(0, 1fr) minmax(270px, 350px)',
+    gap: 'clamp(1rem, 2vw, 1.8rem)',
+    paddingBlock: 'var(--space-lg)',
     alignItems: 'start',
   },
   layoutNarrow: { gridTemplateColumns: '1fr', gap: 'var(--space-md)' },
@@ -1582,18 +1643,8 @@ const S: Record<string, React.CSSProperties> = {
     top: 'var(--space-md)',
   },
   leftColNarrow: { position: 'static' },
-  rail: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 0,
-    borderBottom: '1px solid var(--line-lit)',
-  },
-  railNarrow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    borderBottom: 'none',
-    gap: 4,
-  },
+  rail: { display: 'flex', flexDirection: 'column', gap: 6 },
+  railNarrow: { display: 'grid', gridTemplateColumns: '1fr 1fr' },
   sheetAside: {
     position: 'sticky',
     top: 'var(--space-md)',
@@ -1603,185 +1654,85 @@ const S: Record<string, React.CSSProperties> = {
   },
   sheetAsideNarrow: { position: 'static' },
   invPanel: {
-    background: 'var(--slab)',
-    border: '1px solid var(--line-lit)',
+    background: 'var(--pitch)',
+    borderRadius: 3,
     padding: 'var(--space-md)',
     display: 'flex',
     flexDirection: 'column',
     gap: 4,
   },
   invItem: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.75rem',
+    fontSize: '1rem',
     color: 'var(--bone-dim)',
     display: 'flex',
     justifyContent: 'space-between',
     gap: 8,
   },
-  tab: {
-    padding: '0.7rem 0.9rem',
-    background: 'var(--slab)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'var(--line-lit)',
-    borderBottomWidth: 0,
-    color: 'var(--bone)',
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-    textAlign: 'left',
-  },
-  tabActive: { background: 'var(--slab-2)', boxShadow: 'inset 3px 0 0 var(--brass)' },
-  tabSigil: { display: 'grid', placeItems: 'center', width: 30, flex: 'none' },
-  tabText: { display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 },
-  tabSub: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.68rem',
-    letterSpacing: '0.02em',
-    textTransform: 'none',
-    color: 'var(--ash)',
-  },
+  tabText: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, lineHeight: 1.15 },
+  tabSub: { fontSize: '0.92rem', fontWeight: 400, opacity: 0.85 },
   panelCol: { display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', minWidth: 0 },
   panelHead: { display: 'flex', alignItems: 'center', gap: '0.9rem' },
-  panelSigil: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 56,
-    height: 56,
-    color: 'var(--brass-lit)',
-    border: '1px solid var(--line-lit)',
-    background: 'var(--pitch)',
-    flex: 'none',
-  },
-  panelTitle: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 700,
-    fontSize: 'clamp(1.4rem, 3vw, 2rem)',
-    letterSpacing: '0.08em',
-    color: 'var(--bone)',
-    margin: 0,
-    textShadow: '3px 3px 0 var(--oxblood)',
-  },
+  panelTitle: { fontSize: 'clamp(2rem, 4vw, 3rem)', lineHeight: 0.95 },
   panelSub: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.72rem',
+    fontSize: '1rem',
     color: 'var(--bone-dim)',
-    letterSpacing: '0.04em',
   },
   panel: {
     background: 'var(--slab)',
-    border: '2px solid var(--line-lit)',
-    boxShadow: 'inset 0 0 0 1px var(--line)',
+    borderRadius: 3,
     padding: 'var(--space-lg)',
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-lg)',
   },
-  section: { borderTop: '1px solid var(--line-lit)', paddingTop: 'var(--space-md)' },
-  sectionHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  field: { display: 'flex', flexDirection: 'column', gap: 4, flex: 1 },
-  label: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.7rem',
-    fontWeight: 600,
-    letterSpacing: '0.16em',
-    textTransform: 'uppercase',
-    color: 'var(--ash)',
+  section: { borderTop: '1px solid var(--line)', paddingTop: 'var(--space-md)' },
+  sectionHead: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '0.5rem 1rem',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: '0.9rem',
   },
-  input: {
-    background: 'var(--pitch)',
+  field: { display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 150px', minWidth: 0 },
+  label: { fontWeight: 600, fontSize: '0.98rem' },
+  input: { width: '100%' },
+  heirloom: {
     border: '1px solid var(--line-lit)',
-    color: 'var(--bone)',
-    padding: '0.45rem 0.6rem',
-    fontFamily: 'var(--font-body)',
-    fontSize: '0.9rem',
+    borderRadius: 6,
+    margin: 'var(--space-md) 0 0',
+    padding: '0.8rem 1rem 1rem',
+    display: 'grid',
+    gap: '0.6rem',
   },
   row3: { display: 'flex', gap: 'var(--space-md)', flexWrap: 'wrap' },
-  scores: { display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' },
+  scores: { display: 'flex', gap: 6, paddingBottom: 3 },
   scoreCell: {
-    background: 'var(--pitch)',
-    border: '1px solid var(--line)',
-    borderTop: '3px solid var(--line-lit)',
-    padding: 'var(--space-sm)',
+    background: 'var(--bone)',
+    color: 'var(--on-card)',
+    borderRadius: 6,
+    boxShadow: '0 3px 0 var(--edge)',
+    padding: '0.4rem 0.2rem',
     textAlign: 'center',
-    minWidth: 68,
+    flex: '1 1 0',
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
-    gap: 2,
+    lineHeight: 1.1,
   },
-  scoreLabel: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.7rem',
-    fontWeight: 600,
-    letterSpacing: '0.1em',
-    color: 'var(--ash)',
-  },
-  scoreVal: {
-    fontFamily: 'var(--font-mono)',
-    fontWeight: 700,
-    fontSize: '1.5rem',
-    color: 'var(--brass-lit)',
-  },
-  scoreMod: { fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--bone-dim)' },
+  scoreLabel: { fontWeight: 600, fontSize: '0.85rem' },
+  scoreVal: { font: '700 1.9rem/1 var(--font-display)' },
+  scoreMod: { fontSize: '0.95rem' },
   skillGrid: { display: 'flex', flexWrap: 'wrap', gap: 6 },
   asiRow: { display: 'flex', alignItems: 'center', gap: '0.7rem', flexWrap: 'wrap' },
-  asiWeight: {
-    width: 42,
-    flex: 'none',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.8rem',
-    fontWeight: 700,
-    color: 'var(--brass-lit)',
-    textAlign: 'right',
-  },
-  chip: {
-    background: 'var(--pitch)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'var(--line-lit)',
-    color: 'var(--bone-dim)',
-    padding: '0.3rem 0.7rem',
-    cursor: 'pointer',
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
-    fontSize: '0.74rem',
-  },
-  chipOn: { background: 'var(--oxblood)', color: 'var(--bone)', borderColor: 'var(--oxblood)' },
-  checkRow: {
-    display: 'flex',
-    gap: 8,
-    alignItems: 'center',
-    marginTop: 'var(--space-sm)',
-    color: 'var(--bone-dim)',
-    fontSize: '0.9rem',
-  },
-  btn: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone)',
-    padding: '0.45rem 0.9rem',
-  },
-  btnPrimary: {
-    background: 'var(--oxblood)',
-    border: '1px solid var(--oxblood)',
-    color: 'var(--bone)',
-    padding: '0.7rem 1.8rem',
-    fontSize: '1rem',
-  },
+  asiWeight: { width: 42, flex: 'none', fontWeight: 600 },
   footer: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 'var(--space-lg)',
   },
-  dim: { color: 'var(--ash)', fontSize: '0.82rem' },
+  dim: { color: 'var(--ash)', fontSize: '1rem' },
   traitList: {
     listStyle: 'none',
     margin: 0,
@@ -1791,33 +1742,8 @@ const S: Record<string, React.CSSProperties> = {
     gap: 'var(--space-sm)',
   },
   traitItem: { display: 'flex', flexDirection: 'column', gap: 2 },
-  traitName: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    fontSize: '0.82rem',
-    letterSpacing: '0.06em',
-    color: 'var(--brass-lit)',
-    margin: 0,
-  },
-  traitDesc: {
-    fontSize: '0.8rem',
-    color: 'var(--bone-dim)',
-    lineHeight: 1.45,
-    margin: 0,
-    whiteSpace: 'pre-line',
-  },
-  backBtn: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone-dim)',
-    width: 26,
-    height: 26,
-    lineHeight: '22px',
-    padding: 0,
-    marginRight: 6,
-    fontSize: '1.1rem',
-    cursor: 'pointer',
-  },
+  traitName: { fontWeight: 600, fontSize: '1.05rem', margin: 0 },
+  traitDesc: { color: 'var(--bone-dim)', margin: 0, whiteSpace: 'pre-line', maxWidth: '72ch' },
   reviewGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
@@ -1825,37 +1751,19 @@ const S: Record<string, React.CSSProperties> = {
   },
   reviewCard: {
     background: 'var(--slab)',
-    border: '2px solid var(--line-lit)',
-    boxShadow: 'inset 0 0 0 1px var(--line)',
-    padding: 'var(--space-lg)',
+    borderRadius: 3,
+    padding: '1.2rem',
     display: 'flex',
     flexDirection: 'column',
-    gap: 'var(--space-sm)',
+    gap: '0.7rem',
   },
   reviewStatRow: {
     display: 'flex',
-    gap: 'var(--space-md)',
+    gap: '0.3rem 1.1rem',
     flexWrap: 'wrap',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.82rem',
     color: 'var(--bone-dim)',
-    borderTop: '1px solid var(--line-lit)',
-    paddingTop: 'var(--space-sm)',
   },
-  reviewScores: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-  reviewLine: {
-    fontSize: '0.8rem',
-    color: 'var(--bone-dim)',
-    lineHeight: 1.4,
-    margin: 0,
-  },
-  reviewKey: {
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.68rem',
-    fontWeight: 600,
-    letterSpacing: '0.12em',
-    textTransform: 'uppercase',
-    color: 'var(--ash)',
-    marginRight: 6,
-  },
+  reviewScores: { display: 'flex', gap: 5, paddingBottom: 3 },
+  reviewLine: { color: 'var(--bone-dim)', margin: 0 },
+  reviewKey: { fontWeight: 600, color: 'var(--bone)', marginRight: 6 },
 };

@@ -42,6 +42,8 @@ export interface SpellEffect {
   baseDice?: string;
   damageTypes: string[];
   concentration: boolean;
+  /** Cast with a bonus action, leaving the action free (Healing Word, Shield of Faith). */
+  bonusAction: boolean;
   /** Base number of creatures affected. */
   targetCount: number;
   /** Per-slot-level upcast: slotLevel -> { dice?, targetCount? }. Empty for a non-upcasting spell. */
@@ -114,6 +116,7 @@ export function parseSpell(spell: Srd2024Spell): SpellEffect {
     baseDice: overlay.healing || kind === 'heal' || kind === 'attack-damage' || kind === 'save-damage' || kind === 'auto-damage' ? baseDice : undefined,
     damageTypes: spell.damage_types ?? [],
     concentration: spell.concentration,
+    bonusAction: spell.casting_time === 'bonus-action',
     targetCount: spell.target_count ?? 1,
     upcast,
     cantripScaling,

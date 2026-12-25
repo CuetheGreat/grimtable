@@ -147,3 +147,52 @@ describe('groupByAction — AoE zone preview', () => {
     expect(action.zone).toEqual([{ x: 5, y: 5 }, { x: 6, y: 6 }]);
   });
 });
+
+describe('groupByAction — the two halves of a turn', () => {
+  const names = (choices: CombatChoice[]) =>
+    groupByAction(choices).map((g) => [g.title, g.actions.map((a) => a.label)]);
+
+  test('anything that spends the bonus action is grouped together', () => {
+    expect(
+      names([
+        { kind: 'dash', label: 'Dash (double move)' },
+        { kind: 'dash', bonus: true, label: 'Dash (bonus)' },
+        { kind: 'rage', bonus: true, label: 'Rage' },
+        { kind: 'battery', bonus: true, label: 'Arcane Battery (Rage)' },
+        // Free with a Quick-Draw Belt, but it belongs with the other quick things.
+        {
+          kind: 'potion',
+          bonus: false,
+          targetId: 'Bram',
+          itemName: 'Potion of Healing',
+          label: 'Potion of Healing → Bram',
+        },
+      ]),
+    ).toEqual([
+      ['Bonus action', ['Dash (bonus)', 'Rage', 'Arcane Battery (Rage)', 'Potion of Healing']],
+      ['Move', ['Dash (double move)']],
+    ]);
+  });
+
+  test('Shove and Trip stay apart, so picking a target cannot fire the wrong one', () => {
+    const push: CombatChoice = { kind: 'shove', targetId: 'Ogre', push: true, label: 'Shove' };
+    const trip: CombatChoice = { kind: 'shove', targetId: 'Ogre', push: false, label: 'Trip' };
+    const actions = groupByAction([push, trip])[0].actions;
+    expect(actions.map((a) => [a.label, a.subChoices, a.targetIds])).toEqual([
+      ['Shove', [push], ['Ogre']],
+      ['Trip', [trip], ['Ogre']],
+    ]);
+  });
+
+  test('Action Surge and the ally swap are reachable', () => {
+    expect(
+      names([
+        { kind: 'actionSurge', label: 'Action Surge (act again)' },
+        { kind: 'reposition', targetId: 'Wren', label: 'Swap places with Wren' },
+      ]),
+    ).toEqual([
+      ['Attack', ['Action Surge (act again)']],
+      ['Move', ['Swap places with an ally']],
+    ]);
+  });
+});

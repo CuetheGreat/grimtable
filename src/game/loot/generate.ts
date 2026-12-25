@@ -72,12 +72,13 @@ export function rollTreasure(
 /**
  * Roll a single magic item for a party of `avgLevel` — used by event / puzzle rewards.
  * `rarityStep` bumps the eligible pool up ~one DMG tier per step (clamped to level 20);
- * `consumable` restricts to potions (falling back to the full pool if none qualify).
+ * `consumable` restricts to potions, `gear` to equipment better than common (each falling back
+ * to the full pool if none qualify).
  */
 export function rollOneItem(
   seed: string,
   avgLevel: number,
-  opts?: { rarityStep?: number; consumable?: boolean },
+  opts?: { rarityStep?: number; consumable?: boolean; gear?: boolean },
 ): MagicItem {
   const rng = new Seed(`${seed}:item`);
   const step = opts?.rarityStep ?? 0;
@@ -86,6 +87,10 @@ export function rollOneItem(
   if (opts?.consumable) {
     const consumables = pool.filter(isConsumable);
     if (consumables.length > 0) pool = consumables;
+  }
+  if (opts?.gear) {
+    const gear = pool.filter((i) => i.slot && i.rarity !== 'common' && !isConsumable(i));
+    if (gear.length > 0) pool = gear;
   }
   return weightedPick(
     pool.map((it) => [it, rarityWeight(it.rarity)] as [MagicItem, number]),

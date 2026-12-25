@@ -187,9 +187,9 @@ describe('saveSystem', () => {
         type: 'move';
         roomId: string;
       }>;
-      const combatRoom = moves.find((m) =>
-        ['combat', 'elite', 'boss'].includes(gsm.map.rooms[m.roomId].kind),
-      );
+      const combatRoom =
+        moves.find((m) => ['combat', 'elite', 'boss'].includes(gsm.map.rooms[m.roomId].kind)) ??
+        moves.find((m) => !gsm.map.rooms[m.roomId].lock);
       // eslint-disable-next-line no-await-in-loop
       await gsm.execute(combatRoom ?? moves[0]);
       // Skip through any non-combat room we land on (leave whatever interactive phase it is).
@@ -204,6 +204,7 @@ describe('saveSystem', () => {
         'gateLeave',
         'tollLeave',
         'leaveAltar',
+        'spoilsChoose',
       ];
       // eslint-disable-next-line no-await-in-loop
       while (

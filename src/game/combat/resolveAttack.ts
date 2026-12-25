@@ -70,6 +70,7 @@ function selfAdvDis(conds: Condition[]): AdvState {
     if (c.name === 'Invisible') advantage = true;
     if (
       c.name === 'Poisoned' ||
+      c.name === 'Frightened' ||
       c.name === 'Prone' ||
       c.name === 'Restrained' ||
       c.name === 'Blinded'
@@ -123,6 +124,8 @@ interface AttackShape {
   critRange?: number;
   /** Extra damage dice added on a hit and doubled on a crit (e.g. Sneak Attack "3d6"). */
   bonusDamageDice?: string;
+  /** Extra dice of other damage types, each resisted on its own ("plus 2d6 fire"). */
+  extraDamage?: Array<{ dice: string; type: string }>;
   /** Final damage is multiplied by this (monster attacks use TUNING.MONSTER_DAMAGE_SCALE). */
   damageScale?: number;
   /** Savage Attacker: roll the weapon's damage dice twice on a hit and keep the higher total. */
@@ -333,6 +336,10 @@ function runAttack(
         if (targetSlot.ref.resistsDamageType(shape.damageType)) {
           damage = Math.floor(damage / 2);
         }
+        for (const x of shape.extraDamage ?? []) {
+          const extra = Math.round(rollDamage(x.dice, isCrit).total * (shape.damageScale ?? 1));
+          damage += targetSlot.ref.resistsDamageType(x.type) ? Math.floor(extra / 2) : extra;
+        }
         // Reaction window: damage-pending — Uncanny Dodge / Stone's Endurance may reduce it.
         if (hooks) {
           for (const o of hooks.onDamagePending({
@@ -371,7 +378,7 @@ function runAttack(
         // Honour the monster's damage resistance / immunity / vulnerability (parsed from the
         // stat block but, before this, never applied).
         damage = Math.floor(damage * mon.damageMultiplier(shape.damageType));
-        mon.takeDamage(damage);
+        mon.takeDamage(damage, shape.damageType);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
       }
       // Paladin Divine Smite: expend a spell slot on a confirmed hit for bonus radiant damage.
@@ -490,6 +497,8 @@ export function resolvePcAttack(
     sneakDice?: string;
     weapon?: ResolvedWeapon;
     smiteSlotLevel?: number;
+    toHitBonus?: number;
+    damageBonus?: number;
     hooks?: ReactionHooks;
   },
 ): CombatEvent {
@@ -510,8 +519,17 @@ export function resolvePcAttack(
   const greatWeaponFighting =
     !weapon.stats.ranged && feat.fightingStyle === 'great-weapon' && weapon.wieldedTwoHanded;
 
-  const toHit = abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery + inspiration;
-  const damageDice = withMod(weapon.dice, abilityMod + pc.equipmentDamageBonus() + dueling + rage);
+  const toHit =
+    abilityMod +
+    pc.proficiencyBonus +
+    pc.equipmentAttackBonus() +
+    archery +
+    inspiration +
+    (opts?.toHitBonus ?? 0);
+  const damageDice = withMod(
+    weapon.dice,
+    abilityMod + pc.equipmentDamageBonus() + dueling + rage + (opts?.damageBonus ?? 0),
+  );
 
   // Ranger Hunter — Hunter's Prey (Colossus Slayer): +1d8 against a creature already below its
   // HP maximum. Approximated as once per attack (like Savage Attacker), not strictly per turn.
@@ -625,7 +643,8 @@ export function resolveMonsterAttack(
       ranged: profile.ranged,
       rangeFeet: profile.rangeFeet,
       attackerConds: mon.conditions,
-      damageScale: TUNING.MONSTER_DAMAGE_SCALE,
+      extraDamage: profile.extraDamage,
+      damageScale: TUNING.MONSTER_DAMAGE_SCALE * mon.damageMult,
     },
     log,
     opts,

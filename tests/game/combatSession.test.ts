@@ -1357,16 +1357,15 @@ describe('CombatSession — move choice tactical-overlay fields (U2)', () => {
     // A wall cell on the straight line between (10,7) and (10,2).
     bf.wall[5 * bf.width + 10] = true;
     const giantB = (await loadStatBlock('hill-giant')) as SrdStatBlock;
+    const rockOnly = { ...giantB, actions: giantB.actions!.filter((a) => a.name === 'Rock') };
     const enc = new GridEncounter({
       party: p,
-      monsters: [new Monster(giantB, { instanceLabel: 'Giant 1' })],
+      monsters: [new Monster(rockOnly, { instanceLabel: 'Giant 1' })],
       battlefield: bf,
       partyStart: { Bram: { x: 1, y: 1 } },
       monsterStart: { 'Giant 1': { x: 10, y: 7 } },
     });
     const s = new CombatSession(enc, { spellbook: await loadSpellbook(p) });
-    // The classifier flags the Giant's reach-10 Greatclub as ranged, so this exercises the
-    // ranged-only branch.
     expect((enc.slot('Giant 1')!.ref as Monster).attackProfiles().some((pr) => !pr.ranged)).toBe(false);
 
     const env = s.threatEnvelopes().find((e) => e.id === 'Giant 1')!;

@@ -6,19 +6,26 @@
 
 import { useGame } from '../context/GameContext';
 import { BOONS, boonRank } from '../../game/meta/metaStore';
+import {
+  HEIRLOOMS,
+  HEIRLOOM_SLOTS,
+  heirloomUnlocked,
+  type Heirloom,
+} from '../../game/meta/heirlooms';
 import { Crest } from '../art/Crest';
 
 export function HubScreen({ onBack }: { onBack: () => void }) {
-  const { meta, buyBoon } = useGame();
+  const { meta, buyBoon, buyHeirloom, toggleCarried } = useGame();
+  const packFull = meta.carried.length >= HEIRLOOM_SLOTS;
 
   return (
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
         <span className="gt-wordmark">
-          <Crest size={30} rays={false} style={{ color: 'var(--brass-lit)' }} />
+          <Crest size={32} rays={false} />
           The Waystone
         </span>
-        <button style={S.btn} onClick={onBack}>
+        <button className="gt-tool" onClick={onBack}>
           Back
         </button>
       </header>
@@ -26,13 +33,20 @@ export function HubScreen({ onBack }: { onBack: () => void }) {
       <div className="gt-gutter gt-scroll" style={S.body}>
         <div style={S.hgroup}>
           <h1 style={S.h1}>Spend what the dark gave back</h1>
-          <p style={S.dim}>
-            <strong style={S.echoes}>{meta.currency}</strong> Echoes
-            <span style={S.sep}>·</span>
-            {meta.runsWon}/{meta.runsCompleted} runs won
-            <span style={S.sep}>·</span>
-            deepest floor {meta.bestFloor}
-          </p>
+          <div className="gt-hud">
+            <span className="gt-readout">
+              <b style={S.echoes}>{meta.currency}</b> Echoes
+            </span>
+            <span className="gt-readout">
+              <b>
+                {meta.runsWon}/{meta.runsCompleted}
+              </b>{' '}
+              runs won
+            </span>
+            <span className="gt-readout">
+              <b>{meta.bestFloor}</b> deepest floor
+            </span>
+          </div>
         </div>
 
         <div style={S.grid}>
@@ -41,9 +55,9 @@ export function HubScreen({ onBack }: { onBack: () => void }) {
             const maxed = rank >= b.max;
             const affordable = meta.currency >= b.cost;
             return (
-              <div key={b.id} className="gt-ticked" style={S.card}>
+              <div key={b.id} className="gt-frame" style={S.card}>
                 <div style={S.cardTop}>
-                  <strong>{b.name}</strong>
+                  <h2 style={S.name}>{b.name}</h2>
                   <span style={S.rank}>
                     {rank}/{b.max}
                   </span>
@@ -59,73 +73,98 @@ export function HubScreen({ onBack }: { onBack: () => void }) {
                 </div>
                 <p style={S.desc}>{b.desc}</p>
                 <button
-                  style={{ ...S.buy, opacity: maxed || !affordable ? 0.4 : 1 }}
+                  className="gt-btn"
                   disabled={maxed || !affordable}
                   onClick={() => buyBoon(b.id)}
                 >
-                  {maxed ? 'Maxed' : `Buy — ${b.cost} Echoes`}
+                  {maxed ? 'Maxed' : `Buy for ${b.cost} Echoes`}
                 </button>
               </div>
             );
           })}
         </div>
+
+        <div style={S.section}>
+          <h2 style={S.h2}>Heirlooms</h2>
+          <p style={S.desc}>
+            Carry up to {HEIRLOOM_SLOTS} into each run. {meta.carried.length} packed.
+          </p>
+        </div>
+        {GROUPS.map((group) => (
+          <section key={group} style={S.group} aria-label={group}>
+            <h3 style={S.name}>{group}</h3>
+            <div style={S.grid}>
+              {HEIRLOOMS.filter((h) => h.group === group).map((h) => {
+                const open = heirloomUnlocked(meta, h);
+                const carried = meta.carried.includes(h.id);
+                return (
+                  <div
+                    key={h.id}
+                    className="gt-frame"
+                    style={{ ...S.card, ...(carried ? S.carried : null) }}
+                  >
+                    <h4 style={{ ...S.name, color: open ? undefined : 'var(--ash)' }}>{h.name}</h4>
+                    <p style={S.desc}>{h.desc}</p>
+                    {open ? (
+                      <button
+                        className="gt-btn"
+                        aria-pressed={carried}
+                        disabled={!carried && packFull}
+                        onClick={() => toggleCarried(h.id)}
+                      >
+                        {carried ? 'Unpack' : packFull ? 'Pack is full' : 'Carry'}
+                      </button>
+                    ) : 'cost' in h.unlock ? (
+                      <button
+                        className="gt-btn"
+                        disabled={meta.currency < h.unlock.cost}
+                        onClick={() => buyHeirloom(h.id)}
+                      >
+                        Buy for {h.unlock.cost} Echoes
+                      </button>
+                    ) : (
+                      <span style={S.locked}>
+                        {h.unlock.text}
+                        {h.unlock.at > 1 && ` (${meta[h.unlock.tally]}/${h.unlock.at})`}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
   );
 }
 
+const GROUPS: Array<Heirloom['group']> = ['Ground', 'Reserves', 'Training', 'Fortune'];
+
 const S: Record<string, React.CSSProperties> = {
   body: { paddingBlock: 'var(--space-xl)', flex: 1 },
-  hgroup: { maxWidth: 1100, margin: '0 auto var(--space-lg)' },
-  h1: {
-    fontSize: 'clamp(1.8rem, 5vw, 3rem)',
-    color: 'var(--bone)',
-    letterSpacing: '0.08em',
-    margin: '0 0 var(--space-sm)',
-    textShadow: '3px 3px 0 var(--oxblood)',
-  },
-  dim: { color: 'var(--bone-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.82rem' },
-  echoes: { color: 'var(--brass-lit)', fontWeight: 700 },
-  sep: { color: 'var(--line-lit)', margin: '0 0.55rem' },
+  hgroup: { marginBottom: 'var(--space-xl)', display: 'grid', gap: '1rem' },
+  h1: { fontSize: 'clamp(2.4rem, 6vw, 4.6rem)', lineHeight: 0.9, maxWidth: '14ch' },
+  echoes: { color: 'var(--brass-lit)' },
   grid: {
-    maxWidth: 1100,
-    margin: '0 auto',
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-    gap: 'var(--space-lg)',
+    gap: '0.9rem',
   },
   card: {
-    background: 'var(--slab)',
-    border: '1px solid var(--line)',
-    borderLeft: '3px solid var(--brass)',
-    padding: 'var(--space-md)',
+    padding: '1.1rem 1.2rem 1.3rem',
     display: 'flex',
     flexDirection: 'column',
     gap: 'var(--space-sm)',
   },
-  cardTop: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
-  },
-  rank: { fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--bone-dim)' },
-  pips: { display: 'flex', gap: 6, alignItems: 'center', height: '0.7rem' },
-  desc: { color: 'var(--bone-dim)', fontSize: '0.85rem', lineHeight: 1.5, margin: 0, flex: 1 },
-  btn: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone)',
-    padding: '0.45rem 1rem',
-  },
-  buy: {
-    background: 'var(--oxblood)',
-    border: '1px solid var(--oxblood)',
-    color: 'var(--bone)',
-    padding: '0.45rem 0.8rem',
-    fontSize: '0.76rem',
-  },
+  cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 },
+  name: { fontSize: '1.6rem' },
+  section: { marginBlock: 'var(--space-2xl, 3.5rem) var(--space-md)' },
+  h2: { fontSize: 'clamp(2rem, 4vw, 3rem)', lineHeight: 1 },
+  group: { display: 'grid', gap: '0.6rem', marginBottom: 'var(--space-xl)' },
+  carried: { boxShadow: 'inset 0 0 0 2px var(--brass-lit)' },
+  locked: { color: 'var(--bone-dim)', fontWeight: 600 },
+  rank: { color: 'var(--bone-dim)' },
+  pips: { display: 'flex', gap: 8, alignItems: 'center', height: '0.8rem' },
+  desc: { color: 'var(--bone-dim)', margin: '0 0 0.4rem', flex: 1 },
 };

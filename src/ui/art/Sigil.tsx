@@ -1,5 +1,5 @@
 /**
- * Class sigils — flat, two-tone poster glyphs in the house "midcentury gothic" style. One 32×32
+ * Class sigils — flat, two-tone poster glyphs cut like woodblock stamps. One 32×32
  * viewBox each, drawn with `currentColor` so a caller sets the ink with `color`. Used on party
  * cards, the party-wizard tabs, and the landing hero.
  *

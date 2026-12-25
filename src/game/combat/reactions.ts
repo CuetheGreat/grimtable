@@ -371,6 +371,7 @@ const CUTTING_WORDS: ReactionKind = {
     const attacker = ctx.enc.slot(ctx.trigger.attackerId);
     if (!me || !attacker || ctx.enc.isDown(me) || !(me.ref instanceof Character)) return false;
     if (me.ref.isIncapacitated()) return false;
+    if (attacker.side === me.side) return false; // never dock an ally's roll
     if (!featureState(me.ref).cuttingWords) return false;
     if ((me.ref.getResource('Bardic Inspiration')?.current ?? 0) <= 0) return false;
     return chebyshevFeet(me.pos, attacker.pos) <= 60;

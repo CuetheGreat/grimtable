@@ -10,10 +10,10 @@
  */
 
 import { Character } from '../../engine/character';
-import { parseNotation, rollDamage } from '../../engine/dice';
+import { parseNotation, rollDamage, rollNotation } from '../../engine/dice';
 import { TUNING } from '../config/tuning';
 import type { GridEncounter } from './GridEncounter';
-import { Monster } from './Monster';
+import { Monster, type AttackProfile } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
 import {
   resolveBreathWeapon,
@@ -24,6 +24,7 @@ import {
 import { ReactionResolver, makeReactionHooks, type ReactionHooks } from './reactions';
 import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
 import { resolveHazard } from './resolveHazard';
+import { applyCondition, healTarget } from './spellDamage';
 import { resolveDeathSaveTurn } from './deathSaves';
 import {
   chebyshev,
@@ -34,7 +35,10 @@ import {
   type Coord,
   type Template,
 } from './grid';
-import { entryCostFt, isWallAt } from './battlefield';
+import { entryCostFt, halfCoverAt, isWallAt } from './battlefield';
+import { burstCells, planSpecial, repeatSaves, resolveSaveEffect, type SpecialPlan } from './resolveSpecial';
+import { consumeFromParty } from '../loot/consumables';
+import { MAGIC_ITEMS } from '../loot/magicItems';
 import { resolveWeapons, resolveUnarmedStrike, weaponRange } from './weapons';
 import type { Spellbook } from './spellbook';
 import { diceForCast, type SpellEffect } from '../../data/spellParser';
@@ -55,7 +59,8 @@ export interface ReachableSquare {
   provokeSteps: number[];
 }
 
-export type CombatChoice =
+/** `bonus` marks a choice that spends the turn's bonus action and leaves the action alone. */
+export type CombatChoice = { bonus?: boolean } & (
   | {
       kind: 'attack';
       targetId: string;
@@ -101,7 +106,18 @@ export type CombatChoice =
   | { kind: 'bardicInspiration'; targetId: string; label: string }
   | { kind: 'divineSpark'; targetId: string; heal: boolean; label: string }
   | { kind: 'flurryOfBlows'; targetId: string; label: string }
-  | { kind: 'endTurn'; label: string };
+  /** Fighter: take the action again this turn. */
+  | { kind: 'actionSurge'; label: string }
+  /** Drink (or pour into an adjacent ally) a healing potion from anyone's pack. */
+  | { kind: 'potion'; targetId: string; itemName: string; label: string; preview?: string }
+  /** Replaces one attack: a failed save moves the target 5 ft away or knocks it prone. */
+  | { kind: 'shove'; targetId: string; push: boolean; label: string; preview?: string }
+  /** Heirloom: trade squares with an adjacent ally, free. */
+  | { kind: 'reposition'; targetId: string; label: string }
+  /** Heirloom: get back a level 1 slot, a Focus Point or a Rage. */
+  | { kind: 'battery'; label: string }
+  | { kind: 'endTurn'; label: string }
+);
 
 /**
  * A read-only preview of what a monster would do if its turn came right now — the same
@@ -121,6 +137,18 @@ export interface MonsterIntent {
   ranged: boolean;
   /** True if it must close/open distance before it can land a hit this turn. */
   willMove: boolean;
+  /** The save-based action it will take instead of (or, when `free`, before) attacking. */
+  special?: {
+    name: string;
+    zone: Coord[];
+    targetIds: string[];
+    ability: string;
+    dc: number;
+    condition?: string;
+    free: boolean;
+  };
+  /** A recharging area attack that is ready but has no worthwhile target yet. */
+  charged?: string;
 }
 
 /** Result of a live AoE aim query (see {@link CombatSession.aoePreview}). */
@@ -152,7 +180,17 @@ export interface TurnState {
   tookAttackAction: boolean;
   /** Flurry of Blows already used this turn. */
   flurryUsed: boolean;
+  /** The bonus action has been spent. */
+  bonusUsed: boolean;
+  /** A spell slot has been spent this turn; only cantrips remain castable. */
+  slotCast: boolean;
+  /** Action Surge already used this turn. */
+  surged: boolean;
 }
+
+/** Heirlooms with a limited number of uses per run. */
+export type HeirloomCharge = 'gambit' | 'reposition' | 'battery' | 'fate';
+export type HeirloomCharges = Record<HeirloomCharge, number>;
 
 export interface CombatOptions {
   spellbook?: Spellbook;
@@ -176,6 +214,10 @@ export interface CombatOptions {
   autoStabilizeCharges?: number;
   /** Active budget-exempt reaction auras from blessings/items (e.g. 'lightning-retaliation'). */
   reactionAuras?: string[];
+  /** Heirloom ids carried this run (see `game/meta/heirlooms`). */
+  heirlooms?: string[];
+  /** Shared with the run and mutated in place, so a use here is spent for the whole run. */
+  charges?: HeirloomCharges;
 }
 
 /** Synthetic trait carrying a party aura's round-1 attack bonus; stripped once round 2 opens. */
@@ -201,6 +243,15 @@ export class CombatSession {
   private pcRangedOrSpell = false;
   /** Combatants currently Poisoned by a noxious-gas hazard — cleared when they leave the gas. */
   private gasPoisoned = new Set<string>();
+  /** Out-of-turn actions the boss has left before its next turn. */
+  private legendaryLeft = 0;
+  private enraged = false;
+  private heirlooms: ReadonlySet<string>;
+  private charges: HeirloomCharges;
+  /** Quick-Draw Belt: this fight's free potion is still in it. */
+  private freePotion: boolean;
+  /** Volatile elites that have already gone off. */
+  private burst = new Set<string>();
 
   /** How many Shrine-of-the-Fallen charges this fight consumed. */
   autoStabilizeUsed(): number {
@@ -217,6 +268,9 @@ export class CombatSession {
     this.enc = enc;
     this.book = opts.spellbook;
     this.aura = opts.aura;
+    this.heirlooms = new Set(opts.heirlooms ?? []);
+    this.charges = opts.charges ?? { gambit: 0, reposition: 0, battery: 0, fate: 0 };
+    this.freePotion = this.heirlooms.has('quick-draw');
     this.autoStabilizeLeft = opts.autoStabilizeCharges ?? 0;
     this.reactions = new ReactionResolver({
       enc: this.enc,
@@ -226,6 +280,7 @@ export class CombatSession {
       activeAuras: new Set(opts.reactionAuras ?? []),
     });
     this.hooks = makeReactionHooks(this.reactions);
+    this.legendaryLeft = this.legendaryBudget();
     this.turn = this.beginTurn(enc.currentActorName());
     this.log.push({ kind: 'round', round: enc.round });
     this.log.push({ kind: 'turn', actor: this.turn.actorId, pos: enc.posOf(this.turn.actorId) });
@@ -305,7 +360,10 @@ export class CombatSession {
       const extraLeft = this.turn.hasActed ? this.turn.attacksLeft : this.turn.attacksLeft - 1;
       const suffix = extraLeft > 0 ? ` [+${extraLeft}]` : '';
       const smiteSlot =
-        pc.characterClass === 'Paladin' && featureState(pc).divineSmite
+        pc.characterClass === 'Paladin' &&
+        featureState(pc).divineSmite &&
+        !this.turn.bonusUsed &&
+        !this.turn.slotCast
           ? pc.lowestAvailableSlot(1)
           : 0;
       for (const weapon of ranged ? [melee, ranged] : [melee]) {
@@ -341,20 +399,66 @@ export class CombatSession {
       }
     }
 
-    if (!this.turn.hasActed) {
-      // Class actions.
+    if (canAttack) {
+      for (const e of this.enc.adjacentEnemies(actorId)) out.push(...this.shoveChoices(e.id));
+    }
+
+    if (!this.turn.bonusUsed) {
       const rage = pc.getResource('Rage');
       if (
         pc.characterClass === 'Barbarian' &&
         !pc.hasCondition('Raging') &&
         (rage?.current ?? 0) > 0
       ) {
-        out.push({ kind: 'rage', label: 'Rage' });
+        out.push({ kind: 'rage', bonus: true, label: 'Rage' });
       }
       const sw = pc.getResource('Second Wind');
       if (pc.characterClass === 'Fighter' && (sw?.current ?? 0) > 0) {
-        out.push({ kind: 'secondWind', label: 'Second Wind (heal)' });
+        out.push({ kind: 'secondWind', bonus: true, label: 'Second Wind (heal)' });
       }
+      // Bard Bardic Inspiration: grant a die to any other conscious ally in reach.
+      const inspiration = pc.getResource('Bardic Inspiration');
+      if (pc.characterClass === 'Bard' && (inspiration?.current ?? 0) > 0) {
+        for (const m of this.enc.party.members) {
+          if (m.name === pc.name || m.isDead() || m.isUnconscious()) continue;
+          if (!canReach(m.name, 60)) continue;
+          out.push({
+            kind: 'bardicInspiration',
+            bonus: true,
+            targetId: m.name,
+            label: `Bardic Inspiration → ${m.name}`,
+          });
+        }
+      }
+      // Rogue Cunning Action / Monk Step of the Wind.
+      if (['Rogue', 'Monk'].includes(pc.characterClass ?? '') && (pc.level ?? 1) >= 2) {
+        out.push({ kind: 'dash', bonus: true, label: 'Dash (bonus)' });
+        if (this.enc.adjacentEnemies(actorId).length > 0) {
+          out.push({ kind: 'disengage', bonus: true, label: 'Disengage (bonus)' });
+        }
+      }
+      if (this.charges.battery > 0 && this.batteryTarget(pc)) {
+        out.push({
+          kind: 'battery',
+          bonus: true,
+          label: `Arcane Battery (${this.batteryTarget(pc)})`,
+        });
+      }
+    }
+    if (!this.turn.bonusUsed || this.freePotion) out.push(...this.potionChoices(pc));
+    if (this.charges.reposition > 0) {
+      for (const a of this.enc.alliesOf(actorId)) {
+        if (!(a.ref instanceof Character) || !this.enc.isAdjacent(actorId, a.id)) continue;
+        out.push({ kind: 'reposition', targetId: a.id, label: `Swap places with ${a.id}` });
+      }
+    }
+
+    const surge = pc.getResource('Action Surge');
+    if (this.turn.hasActed && !this.turn.surged && (surge?.current ?? 0) > 0) {
+      out.push({ kind: 'actionSurge', label: 'Action Surge (act again)' });
+    }
+
+    if (!this.turn.hasActed) {
       const breath = pc.getResource('Breath Weapon');
       const breathTargets = enemies.filter((e) => canReach(e.id, 15));
       if ((breath?.current ?? 0) > 0 && breathTargets.length > 0) {
@@ -384,19 +488,6 @@ export class CombatSession {
           out.push({ kind: 'healKit', targetId: m.name, label: `Healer's Kit → ${m.name}` });
         }
       }
-      // Bard Bardic Inspiration: grant a die to any other conscious ally in reach.
-      const inspiration = pc.getResource('Bardic Inspiration');
-      if (pc.characterClass === 'Bard' && (inspiration?.current ?? 0) > 0) {
-        for (const m of this.enc.party.members) {
-          if (m.name === pc.name || m.isDead() || m.isUnconscious()) continue;
-          if (!canReach(m.name, 60)) continue;
-          out.push({
-            kind: 'bardicInspiration',
-            targetId: m.name,
-            label: `Bardic Inspiration → ${m.name}`,
-          });
-        }
-      }
       // Cleric Channel Divinity: Divine Spark, heal an ally or damage an enemy in reach.
       // Explicit class check -- Paladin shares the same "Channel Divinity" resource name, and
       // Divine Sense (Paladin's own base-class option) has no combat action here.
@@ -423,16 +514,15 @@ export class CombatSession {
           });
         }
       }
-      // Spells.
-      if (this.book) {
-        for (const c of this.castChoices(pc, enemies)) out.push(c);
-      }
       out.push({ kind: 'dodge', label: 'Dodge' });
       out.push({ kind: 'dash', label: 'Dash (double move)' });
       if (this.enc.adjacentEnemies(actorId).length > 0) {
         out.push({ kind: 'disengage', label: 'Disengage' });
       }
     }
+
+    // Spells: `castChoices` checks each one's casting time against what is left of the turn.
+    out.push(...this.castChoices(pc, enemies));
 
     // Monk Flurry of Blows: offered *after* the Attack action specifically (not gated by
     // hasActed generally -- a Monk who cast a spell or Dodged instead never gets it), once per
@@ -443,11 +533,12 @@ export class CombatSession {
       pc.characterClass === 'Monk' &&
       this.turn.tookAttackAction &&
       !this.turn.flurryUsed &&
+      !this.turn.bonusUsed &&
       (focusPoints?.current ?? 0) > 0
     ) {
       for (const e of enemies) {
         if (!canReach(e.id, 5)) continue;
-        out.push({ kind: 'flurryOfBlows', targetId: e.id, label: `Flurry of Blows → ${e.id}` });
+        out.push({ kind: 'flurryOfBlows', bonus: true, targetId: e.id, label: `Flurry of Blows → ${e.id}` });
       }
     }
 
@@ -582,10 +673,39 @@ export class CombatSession {
   intents(): MonsterIntent[] {
     const out: MonsterIntent[] = [];
     for (const mon of this.enc.monsters) {
-      if (mon.isDown() || mon.hasCondition('Stunned') || mon.hasCondition('Paralyzed')) continue;
+      if (mon.isDown() || mon.isIncapacitated()) continue;
       const monId = mon.name;
       const enemies = this.enc.enemiesOf(monId);
       if (enemies.length === 0) continue;
+      const action = planSpecial(this.enc, monId, false);
+      const plan = action ?? planSpecial(this.enc, monId, true);
+      const special = plan && {
+        name: plan.special.name,
+        zone: plan.zone,
+        targetIds: plan.targetIds,
+        ability: plan.special.ability,
+        dc: plan.special.dc,
+        condition: plan.special.condition,
+        free: plan.special.free,
+      };
+      if (action) {
+        const { lo, hi } = diceRange(action.special.dice ?? '');
+        const scale = TUNING.MONSTER_SPECIAL_SCALE * mon.damageMult;
+        out.push({
+          monsterId: monId,
+          targetId: action.targetIds[0],
+          attacks: 1,
+          dmgLo: Math.round(lo * scale),
+          dmgHi: Math.round(hi * scale),
+          ranged: true,
+          willMove: false,
+          special: special!,
+        });
+        continue;
+      }
+      const charged = mon.specials.find(
+        (s) => s.rechargeOn && s.template && mon.specialReady(s),
+      )?.name;
 
       const profiles = mon.attackProfiles();
       if (profiles.length === 0) {
@@ -597,6 +717,7 @@ export class CombatSession {
           dmgHi: 0,
           ranged: false,
           willMove: false,
+          charged,
         });
         continue;
       }
@@ -608,17 +729,22 @@ export class CombatSession {
       const pool = willMove ? enemies : reachable;
       const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
       const ranged = !this.enc.isAdjacent(monId, target.id);
-      const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
       const attacks = mon.multiattackCount();
-      const { lo, hi } = diceRange(profile.damageDice);
+      const swings = Array.from({ length: attacks }, (_, i) => mon.profileFor(i, ranged)!);
+      const dice = swings.flatMap((p) => [p.damageDice, ...p.extraDamage.map((x) => x.dice)]);
+      const scale = TUNING.MONSTER_DAMAGE_SCALE * mon.damageMult;
+      const total = (end: 'lo' | 'hi') =>
+        Math.round(dice.reduce((n, d) => n + diceRange(d)[end], 0) * scale);
       out.push({
         monsterId: monId,
         targetId: target.id,
         attacks,
-        dmgLo: lo * attacks,
-        dmgHi: hi * attacks,
-        ranged: profile.ranged,
+        dmgLo: total('lo'),
+        dmgHi: total('hi'),
+        ranged: swings[0].ranged,
         willMove,
+        special: special ?? undefined,
+        charged,
       });
     }
     return out;
@@ -639,6 +765,8 @@ export class CombatSession {
       if (!eff) continue;
       // Non-combat "utility long tail" spells have no resolvable effect here — hide them.
       if (eff.kind === 'narrative') continue;
+      if (eff.bonusAction ? this.turn.bonusUsed : this.turn.hasActed) continue;
+      if (!eff.isCantrip && this.turn.slotCast) continue;
       const slot = eff.isCantrip ? 0 : pc.lowestAvailableSlot(eff.level);
       if (!eff.isCantrip && slot === 0) continue;
 
@@ -663,6 +791,7 @@ export class CombatSession {
           if (!canReach(m.name)) continue;
           out.push({
             kind: 'cast',
+            bonus: eff.bonusAction,
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [m.name],
@@ -676,6 +805,7 @@ export class CombatSession {
           if (!canReach(a.id)) continue;
           out.push({
             kind: 'cast',
+            bonus: eff.bonusAction,
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [a.id],
@@ -720,6 +850,7 @@ export class CombatSession {
           seen.add(key);
           out.push({
             kind: 'cast',
+            bonus: eff.bonusAction,
             spellSlug: slug,
             slotLevel: slot,
             targetIds: ids,
@@ -735,6 +866,7 @@ export class CombatSession {
           if (!canReach(e.id)) continue;
           out.push({
             kind: 'cast',
+            bonus: eff.bonusAction,
             spellSlug: slug,
             slotLevel: slot,
             targetIds: [e.id],
@@ -746,6 +878,75 @@ export class CombatSession {
       }
     }
     return out;
+  }
+
+  private shoveChoices(targetId: string): CombatChoice[] {
+    const target = this.enc.slot(targetId)?.ref;
+    // A Medium creature can't shove anything more than one size larger.
+    if (!(target instanceof Monster) || target.footprint > 2) return [];
+    const out: CombatChoice[] = [];
+    const dest = this.shoveDest(targetId);
+    if (dest) {
+      const hazard = this.hazardUnderFootprint(dest, target.footprint);
+      out.push({
+        kind: 'shove',
+        targetId,
+        push: true,
+        label: `Shove ${targetId} back`,
+        preview: hazard ? `into the ${hazard.kind.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`)}` : '5 ft',
+      });
+    }
+    if (!target.hasCondition('Prone') && !target.conditionImmunities().includes('prone')) {
+      out.push({ kind: 'shove', targetId, push: false, label: `Trip ${targetId}`, preview: 'prone' });
+    }
+    return out;
+  }
+
+  /** Where a 5-ft push from the acting PC would leave `targetId`, or null if something's there. */
+  private shoveDest(targetId: string): Coord | null {
+    const from = this.enc.posOf(this.turn.actorId);
+    const cells = this.enc.cellsOf(targetId);
+    const near = cells.reduce((a, b) => (chebyshev(b, from) < chebyshev(a, from) ? b : a));
+    const dx = Math.sign(near.x - from.x);
+    const dy = Math.sign(near.y - from.y);
+    const taken = new Set(
+      [...this.enc.enemiesOf(targetId), ...this.enc.alliesOf(targetId)].flatMap((s) =>
+        this.enc.cellsOf(s.id).map(ckey),
+      ),
+    );
+    const free = cells
+      .map((c) => ({ x: c.x + dx, y: c.y + dy }))
+      .every((c) => !isWallAt(this.enc.battlefield, c) && !taken.has(ckey(c)));
+    const pos = this.enc.posOf(targetId);
+    return free ? { x: pos.x + dx, y: pos.y + dy } : null;
+  }
+
+  /** What the Arcane Battery would restore for `pc`, or null when nothing is spent. */
+  private batteryTarget(pc: Character): string | null {
+    if ((pc.spellSlots[1] ?? 0) < (pc.spellSlotsMax[1] ?? 0)) return 'level 1 slot';
+    for (const name of ['Focus Points', 'Rage']) {
+      const r = pc.getResource(name);
+      if (r && r.current < r.max) return name === 'Rage' ? 'Rage' : 'Focus Point';
+    }
+    return null;
+  }
+
+  /** The weakest healing potion in the party's packs, for the actor or a hurt adjacent ally. */
+  private potionChoices(pc: Character): CombatChoice[] {
+    const held = new Set(this.enc.party.members.flatMap((m) => m.inventory.map((i) => i.name)));
+    const potion = MAGIC_ITEMS.find((m) => m.consumable === 'heal' && held.has(m.name));
+    if (!potion) return [];
+    return this.enc.party.members
+      .filter((m) => !m.isDead() && m.hp < m.maxHP)
+      .filter((m) => m.name === pc.name || this.enc.isAdjacent(pc.name, m.name))
+      .map((m) => ({
+        kind: 'potion',
+        bonus: !this.freePotion,
+        targetId: m.name,
+        itemName: potion.name,
+        label: `${potion.name} → ${m.name}`,
+        preview: `${potion.potionHeal} healing`,
+      }));
   }
 
   /* -- aim previews (read-only; for the UI's free-aim reticle) -- */
@@ -795,15 +996,24 @@ export class CombatSession {
         if (choice.ranged || !this.enc.isAdjacent(actorId, choice.targetId)) {
           this.pcRangedOrSpell = true; // a bow shot or any non-adjacent swing is a ranged attack
         }
-        resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
+        const swing = resolvePcAttack(this.enc, actorId, choice.targetId, this.log, {
           ...this.dodgeMod(choice.targetId),
           sneakDice,
           weapon,
           smiteSlotLevel: choice.smiteSlotLevel,
+          ...this.heirloomAttackBonus(actorId, choice.targetId, choice.ranged),
           hooks: this.hooks,
         });
         this.runRetaliations();
         if (sneakDice) this.turn.sneakUsed = true;
+        if (
+          choice.smiteSlotLevel &&
+          swing.kind === 'attack' &&
+          (swing.outcome === 'hit' || swing.outcome === 'crit')
+        ) {
+          this.turn.bonusUsed = true;
+          this.turn.slotCast = true;
+        }
         this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
         this.turn.hasActed = true;
         this.turn.tookAttackAction = true;
@@ -821,8 +1031,9 @@ export class CombatSession {
             this.log,
           );
         }
-        this.turn.hasActed = true;
-        this.turn.attacksLeft = 0; // casting a spell spends the Action — no weapon attack this turn
+        if (eff && !eff.isCantrip) this.turn.slotCast = true;
+        // Casting with the action leaves no weapon attack this turn; a bonus-action spell does.
+        this.spend(!!eff?.bonusAction);
         break;
       }
       case 'move':
@@ -872,15 +1083,15 @@ export class CombatSession {
         const pc = this.enc.slot(actorId)!.ref as Character;
         pc.useResource('Rage');
         pc.addCondition('Raging', { roundsRemaining: TUNING.RAGE_ROUNDS });
-        this.turn.hasActed = true;
+        this.turn.bonusUsed = true;
         this.log.push({ kind: 'condition', who: actorId, condition: 'Raging', applied: true });
         break;
       }
       case 'secondWind': {
         const pc = this.enc.slot(actorId)!.ref as Character;
         pc.useResource('Second Wind');
-        const healed = pc.heal(rollDamage('1d10').total + (pc.level ?? 1));
-        this.turn.hasActed = true;
+        const healed = healTarget(this.enc, actorId, rollDamage('1d10').total + (pc.level ?? 1));
+        this.turn.bonusUsed = true;
         this.log.push({
           kind: 'save',
           who: pc.name,
@@ -904,7 +1115,11 @@ export class CombatSession {
         const patient = this.enc.slot(choice.targetId)?.ref;
         if (medic.useResource("Healer's Kit") && patient instanceof Character) {
           // SRD Healer: 1d6 + 4 + the target's Hit Dice (≈ character level here).
-          const healed = patient.heal(rollDamage('1d6').total + 4 + (patient.level ?? 1));
+          const healed = healTarget(
+            this.enc,
+            choice.targetId,
+            rollDamage('1d6').total + 4 + (patient.level ?? 1),
+          );
           this.log.push({
             kind: 'save',
             who: patient.name,
@@ -935,8 +1150,7 @@ export class CombatSession {
             applied: true,
           });
         }
-        this.turn.hasActed = true;
-        this.turn.attacksLeft = 0;
+        this.turn.bonusUsed = true;
         break;
       }
       case 'divineSpark': {
@@ -950,7 +1164,7 @@ export class CombatSession {
             rollDamage(`${diceCount}d8`).total + cleric.abilityModifier('wis'),
           );
           if (choice.heal) {
-            const healed = target instanceof Character ? target.heal(roll) : 0;
+            const healed = target instanceof Character ? healTarget(this.enc, choice.targetId, roll) : 0;
             this.log.push({
               kind: 'save',
               who: target.name,
@@ -995,14 +1209,14 @@ export class CombatSession {
           this.runRetaliations();
         }
         this.turn.flurryUsed = true;
+        this.turn.bonusUsed = true;
         // Flurry is a bonus action -- it doesn't spend the Action, so hasActed/attacksLeft are
         // left as they were (already spent by the Attack action that unlocked this choice).
         break;
       }
       case 'dash': {
         this.turn.feetLeft += this.pcSpeed(actorId);
-        this.turn.hasActed = true;
-        this.turn.attacksLeft = 0;
+        this.spend(!!choice.bonus);
         // Orc Adrenaline Rush: Dashing grants temp HP equal to Proficiency Bonus.
         const dasher = this.enc.slot(actorId)!.ref as Character;
         if (dasher.traits.some((t) => t.name === 'Adrenaline Rush')) {
@@ -1022,15 +1236,125 @@ export class CombatSession {
       }
       case 'disengage':
         this.dodgers.add(`disengage:${actorId}`);
-        this.turn.hasActed = true;
-        this.turn.attacksLeft = 0;
+        this.spend(!!choice.bonus);
         this.log.push({ kind: 'condition', who: actorId, condition: 'Disengaging', applied: true });
+        break;
+      case 'actionSurge': {
+        const pc = this.enc.slot(actorId)!.ref as Character;
+        if (!pc.useResource('Action Surge')) break;
+        this.turn.surged = true;
+        this.turn.hasActed = false;
+        this.turn.attacksLeft += this.attacksPerAction(pc);
+        this.log.push({ kind: 'note', who: pc.name, text: 'surges and acts again' });
+        break;
+      }
+      case 'potion': {
+        const target = this.enc.slot(choice.targetId)?.ref;
+        const dice = MAGIC_ITEMS.find((m) => m.name === choice.itemName)?.potionHeal;
+        if (!(target instanceof Character) || !dice) break;
+        if (!consumeFromParty(this.enc.party, choice.itemName)) break;
+        const healed = healTarget(this.enc, choice.targetId, rollNotation(dice).total);
+        if (this.freePotion) this.freePotion = false;
+        else this.turn.bonusUsed = true;
+        this.log.push({
+          kind: 'save',
+          who: target.name,
+          ability: 'heal',
+          dc: 0,
+          natural: 0,
+          total: healed,
+          success: true,
+          effect: `${choice.itemName} (+${healed} HP)`,
+        });
+        break;
+      }
+      case 'reposition': {
+        if (this.charges.reposition <= 0) break;
+        this.charges.reposition--;
+        const here = this.enc.posOf(actorId);
+        this.enc.setPos(actorId, this.enc.posOf(choice.targetId));
+        this.enc.setPos(choice.targetId, here);
+        this.log.push({ kind: 'note', who: actorId, text: `trades places with ${choice.targetId}` });
+        break;
+      }
+      case 'battery': {
+        const pc = this.enc.slot(actorId)!.ref as Character;
+        const what = this.batteryTarget(pc);
+        if (!what || this.charges.battery <= 0) break;
+        this.charges.battery--;
+        this.turn.bonusUsed = true;
+        if (what === 'level 1 slot') pc.spellSlots[1]++;
+        else pc.getResource(what === 'Rage' ? 'Rage' : 'Focus Points')!.current++;
+        this.log.push({ kind: 'note', who: pc.name, text: `recovers a ${what}` });
+        break;
+      }
+      case 'shove':
+        this.resolveShove(actorId, choice.targetId, choice.push);
+        this.turn.attacksLeft = Math.max(0, this.turn.attacksLeft - 1);
+        this.turn.hasActed = true;
+        this.turn.tookAttackAction = true;
         break;
       case 'endTurn':
         this.endTurn();
         break;
     }
+    this.checkMonsterThresholds();
     return this.log.events.slice(before);
+  }
+
+  private heirloomAttackBonus(
+    actorId: string,
+    targetId: string,
+    ranged: boolean,
+  ): { toHitBonus: number; damageBonus: number } {
+    const { x, y } = this.enc.posOf(actorId);
+    const besideCover = () =>
+      [-1, 0, 1].some((dx) =>
+        [-1, 0, 1].some((dy) => halfCoverAt(this.enc.battlefield, { x: x + dx, y: y + dy })),
+      );
+    const flank = () => !ranged && this.enc.flanked(targetId, actorId);
+    return {
+      toHitBonus: this.heirlooms.has('high-ground') && besideCover() ? 1 : 0,
+      damageBonus: this.heirlooms.has('flanking-mastery') && flank() ? 2 : 0,
+    };
+  }
+
+  /** Spend the bonus action, or the action along with any attacks it had left. */
+  private spend(bonus: boolean): void {
+    if (bonus) {
+      this.turn.bonusUsed = true;
+      return;
+    }
+    this.turn.hasActed = true;
+    this.turn.attacksLeft = 0;
+  }
+
+  private resolveShove(actorId: string, targetId: string, push: boolean): void {
+    const pc = this.enc.slot(actorId)!.ref as Character;
+    const target = this.enc.slot(targetId)?.ref;
+    if (!(target instanceof Monster)) return;
+    const ability = target.saveModifier('str') >= target.saveModifier('dex') ? 'str' : 'dex';
+    const dc = 8 + pc.proficiencyBonus + pc.abilityModifier('str');
+    const save = targetSave(target, ability, dc);
+    this.log.push({
+      kind: 'save',
+      who: target.name,
+      ability,
+      dc,
+      ...save,
+      effect: push ? 'Shove' : 'Trip',
+    });
+    if (save.success) return;
+    if (!push) {
+      applyCondition(this.enc, targetId, 'Prone', this.log, { roundsRemaining: 1 });
+      return;
+    }
+    const dest = this.shoveDest(targetId);
+    if (!dest) return;
+    const path = [this.enc.posOf(targetId), dest];
+    // Forced movement provokes nothing, but the ground still bites.
+    const mv = this.walkMove(targetId, path, true);
+    this.log.push({ kind: 'move', actor: targetId, from: mv.from, to: mv.to, path });
   }
 
   /** End the current PC turn; run monster turns / death saves until the next conscious PC turn. */
@@ -1051,6 +1375,9 @@ export class CombatSession {
       // Tick timed conditions at the end of the actor's turn: Rage duration, a stun that
       // began before this turn ("until the end of your next turn"), rounds-based temp HP.
       leaving.tickConditions();
+      if (!leaving.isUnconscious()) repeatSaves(this.enc, this.turn.actorId, this.log);
+      this.checkMonsterThresholds();
+      this.legendaryAction();
     }
     this.advanceOne();
     this.advanceThroughNonPlayers();
@@ -1067,16 +1394,9 @@ export class CombatSession {
     // pre-attack close-in step in `runMonsterTurn`, taken when nothing is already in reach.
     // A monster in reach of one PC deliberately does not reposition to a lower-HP target or
     // spread out of a party AoE — the naive-play balance sim is tuned against this behaviour.
-    const feet = isPC ? this.pcSpeed(actorId) : 0;
-    // Barbarian Path of the Berserker — Frenzy: an extra attack each turn while Raging (a
-    // stand-in for the SRD bonus-action attack).
-    const frenzy =
-      isPC &&
-      (slot.ref as Character).subclass === 'Path of the Berserker' &&
-      (slot.ref as Character).hasCondition('Raging');
-    const attacks = isPC
-      ? featureState(slot.ref as Character).extraAttacks + 1 + (frenzy ? 1 : 0)
-      : 0;
+    const stride = this.heirlooms.has('vanguards-stride') && this.enc.round === 1 ? 10 : 0;
+    const feet = isPC ? this.pcSpeed(actorId) + stride : 0;
+    const attacks = isPC ? this.attacksPerAction(slot.ref as Character) : 0;
     return {
       actorId,
       isPC,
@@ -1088,7 +1408,17 @@ export class CombatSession {
       sneakUsed: false,
       tookAttackAction: false,
       flurryUsed: false,
+      bonusUsed: false,
+      slotCast: false,
+      surged: false,
     };
+  }
+
+  private attacksPerAction(pc: Character): number {
+    // Barbarian Path of the Berserker — Frenzy: an extra attack each turn while Raging (a
+    // stand-in for the SRD bonus-action attack).
+    const frenzy = pc.subclass === 'Path of the Berserker' && pc.hasCondition('Raging');
+    return featureState(pc).extraAttacks + 1 + (frenzy ? 1 : 0);
   }
 
   private advanceOne(): void {
@@ -1152,6 +1482,7 @@ export class CombatSession {
       }
       // Monster turn.
       this.runMonsterTurn(slot.ref as Monster, this.turn.actorId);
+      this.checkMonsterThresholds();
       this.advanceOne();
     }
   }
@@ -1162,16 +1493,29 @@ export class CombatSession {
     // then still count it down (the pre-fix code returned before ticking → permanent stun).
     const wasIncapacitated = mon.isIncapacitated();
     mon.tickConditions();
-    if (wasIncapacitated) return;
-    const profiles = mon.attackProfiles();
-    if (profiles.length === 0) return;
+    if (mon.boss) this.legendaryLeft = this.legendaryBudget();
+    const regained = mon.regenerate();
+    if (regained > 0) {
+      this.log.push({ kind: 'note', who: monId, text: `regenerates ${regained} HP` });
+    }
+    if (!wasIncapacitated) this.monsterActs(mon, monId);
+    if (this.isOver() || mon.isDown()) return;
+    repeatSaves(this.enc, monId, this.log);
+    // Rolled now rather than at the start of its next turn, so the party sees it coming.
+    if (mon.rechargeSpecials()) this.log.push({ kind: 'note', who: monId, text: 'recharges' });
+  }
 
+  private monsterActs(mon: Monster, monId: string): void {
+    const profiles = mon.attackProfiles();
     const enemies = this.enc.enemiesOf(monId);
     if (enemies.length === 0) return;
+    const opener = planSpecial(this.enc, monId, true);
+    if (opener) this.performSpecial(mon, monId, opener);
+    let plan = planSpecial(this.enc, monId, false);
     const canHitNow = (e: (typeof enemies)[number]) =>
       profiles.some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1]));
 
-    if (!enemies.some(canHitNow)) {
+    if (!plan && !enemies.some(canHitNow)) {
       // Close on the nearest enemy, as far as this turn's speed allows.
       const myPos = this.enc.posOf(monId);
       const nearest = [...enemies].sort(
@@ -1189,7 +1533,12 @@ export class CombatSession {
           provokedFrom: mv.provokedBy,
         });
         if (this.isOver() || mon.isDown() || mon.isIncapacitated()) return;
+        plan = planSpecial(this.enc, monId, false);
       }
+    }
+    if (plan) {
+      this.performSpecial(mon, monId, plan);
+      return;
     }
 
     const attacks = mon.multiattackCount();
@@ -1198,13 +1547,138 @@ export class CombatSession {
       const pool = this.enc.enemiesOf(monId).filter(canHitNow);
       if (pool.length === 0) break;
       const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
-      const ranged = !this.enc.isAdjacent(monId, target.id);
-      const profile = profiles.find((p) => p.ranged === ranged) ?? profiles[0];
-      resolveMonsterAttack(this.enc, monId, target.id, profile, this.log, {
-        ...this.dodgeMod(target.id),
-        hooks: this.hooks,
-      });
+      this.monsterStrike(mon, monId, target.id, i);
       this.runRetaliations();
+      if (mon.isDown() || mon.isIncapacitated()) break;
+    }
+  }
+
+  private performSpecial(mon: Monster, monId: string, plan: SpecialPlan): void {
+    mon.useSpecial(plan.special);
+    this.log.push({ kind: 'note', who: monId, text: `uses ${plan.special.name}` });
+    for (const id of plan.targetIds) {
+      resolveSaveEffect(this.enc, id, plan.special, plan.special.name, this.log, {
+        scale: TUNING.MONSTER_SPECIAL_SCALE * mon.damageMult,
+        dodging: this.dodgers.has(id),
+      });
+    }
+  }
+
+  /** The profile for its `i`th swing against `targetId`: melee when it can reach, else ranged. */
+  private profileAgainst(mon: Monster, monId: string, targetId: string, i: number): AttackProfile | undefined {
+    const melee = mon.profileFor(i, false);
+    const inReach =
+      this.enc.isAdjacent(monId, targetId) ||
+      (!!melee && !melee.ranged && this.enc.canReach(monId, targetId, melee.rangeFeet[0]));
+    return mon.profileFor(i, !inReach);
+  }
+
+  /** One monster swing with everything that hangs off it: pack tactics, on-hit saves, lifesteal. */
+  private monsterStrike(mon: Monster, monId: string, targetId: string, i = 0): void {
+    const profile = this.profileAgainst(mon, monId, targetId, i);
+    if (!profile) return;
+    const packed =
+      mon.traits.packTactics &&
+      this.enc.alliesOf(monId).some(
+        (a) => !a.ref.isIncapacitated() && this.enc.isAdjacent(a.id, targetId),
+      );
+    const ev = resolveMonsterAttack(this.enc, monId, targetId, profile, this.log, {
+      ...this.dodgeMod(targetId),
+      advantage: packed,
+      hooks: this.hooks,
+    });
+    if (ev.kind !== 'attack' || (ev.outcome !== 'hit' && ev.outcome !== 'crit')) return;
+    if (mon.affix?.lifesteal) mon.heal(Math.floor(ev.damage * mon.affix.lifesteal));
+    if (profile.rider) {
+      resolveSaveEffect(this.enc, targetId, profile.rider, profile.name, this.log, {
+        scale: TUNING.MONSTER_SPECIAL_SCALE * mon.damageMult,
+      });
+    }
+  }
+
+  /* -- bosses and elites -- */
+
+  private legendaryBudget(): number {
+    const boss = this.enc.monsters.find((m) => m.boss);
+    if (!boss) return 0;
+    return TUNING.BOSS.LEGENDARY[boss.block.legendary_actions?.length ? 0 : 1] + (this.enraged ? 1 : 0);
+  }
+
+  /** After a PC's turn the boss may act: strike someone in reach, or stalk closer. */
+  private legendaryAction(): void {
+    const boss = this.enc.monsters.find((m) => m.boss && !m.isDown());
+    if (!boss || this.legendaryLeft <= 0 || boss.isIncapacitated() || this.isOver()) return;
+    const id = boss.name;
+    const foes = this.enc.enemiesOf(id);
+    if (foes.length === 0) return;
+    const reach = this.threatCellsOf(id) * 5;
+    const target = foes
+      .filter((f) => this.enc.canReach(id, f.id, reach))
+      .sort((a, b) => a.ref.hp - b.ref.hp)[0];
+    if (target) {
+      this.legendaryLeft--;
+      this.log.push({ kind: 'note', who: id, text: 'strikes out of turn' });
+      this.monsterStrike(boss, id, target.id);
+      this.runRetaliations();
+      return;
+    }
+    const here = this.enc.posOf(id);
+    const nearest = foes.sort((a, b) => chebyshev(here, a.pos) - chebyshev(here, b.pos))[0];
+    const half = Math.floor(this.enc.moveBudgetFt(id) / 2);
+    const { path } = this.enc.stepToward(id, nearest.pos, half);
+    if (path.length < 2) return;
+    this.legendaryLeft--;
+    this.log.push({ kind: 'note', who: id, text: 'stalks closer out of turn' });
+    const mv = this.walkMove(id, path, true);
+    this.log.push({ kind: 'move', actor: id, from: mv.from, to: mv.to, path });
+  }
+
+  /** What sets a foe apart from its plain attacks, in the player's words. */
+  foeTraits(mon: Monster): string[] {
+    const out: string[] = [];
+    if (mon.boss) {
+      const n = this.legendaryLeft;
+      out.push(
+        this.enraged
+          ? 'Enraged: acts more often between your turns.'
+          : 'Enrages at half its hit points.',
+      );
+      if (n > 0) out.push(`Can still act ${n === 1 ? 'once' : `${n} times`} before its next turn.`);
+    }
+    if (mon.affix) out.push(mon.affix.desc);
+    if (mon.legendaryResistLeft > 0) {
+      out.push(`Can shrug off ${mon.legendaryResistLeft} more failed saves.`);
+    }
+    if (mon.traits.magicResistance) out.push('Advantage on saves against spells.');
+    if (mon.traits.regeneration > 0) out.push(`Regenerates ${mon.traits.regeneration} HP a turn.`);
+    if (mon.traits.packTactics) out.push('Advantage when an ally of its stands beside you.');
+    return out;
+  }
+
+  /** Things that trigger on a monster's HP: the boss's second phase, a Volatile elite's burst. */
+  private checkMonsterThresholds(): void {
+    // Not `isOver()`: a Volatile elite that dies last still goes off.
+    if (this.outcome() === 'party-defeat') return;
+    for (const mon of this.enc.monsters) {
+      const id = mon.name;
+      if (mon.boss && !this.enraged && !mon.isDown() && mon.hp <= mon.maxHp / 2) {
+        this.enraged = true;
+        this.legendaryLeft++;
+        mon.rechargeSpecials(true);
+        this.log.push({ kind: 'note', who: id, text: 'is bloodied and enraged. It acts faster now' });
+      }
+      const radius = mon.affix?.deathBurstFt;
+      if (!radius || !mon.isDown() || this.burst.has(id)) continue;
+      this.burst.add(id);
+      this.log.push({ kind: 'note', who: id, text: 'bursts' });
+      const cells = new Set(burstCells(this.enc, id, radius).map(ckey));
+      const dc = 8 + mon.proficiencyBonus + mon.abilityMod('con');
+      const dice = `${2 + Math.floor(mon.cr / 2)}d6`;
+      for (const s of [...this.enc.enemiesOf(id), ...this.enc.alliesOf(id)]) {
+        if (!this.enc.cellsOf(s.id).some((c) => cells.has(ckey(c)))) continue;
+        const effect = { ability: 'dex' as const, dc, dice, damageType: 'fire', half: true };
+        resolveSaveEffect(this.enc, s.id, effect, 'Death burst', this.log, { scale: 1 });
+      }
     }
   }
 
@@ -1307,6 +1781,10 @@ export class CombatSession {
       }
     }
     this.gasPoisoned.clear();
+    // Nothing a fight inflicted that the victim could have saved out of outlives the fight.
+    for (const pc of this.enc.party.members) {
+      pc.conditions = pc.conditions.filter((c) => !c.save && c.name !== 'Prone');
+    }
   }
 
   /**
@@ -1351,13 +1829,7 @@ export class CombatSession {
     const slot = this.enc.slot(pid);
     if (!slot || this.enc.isDown(slot) || slot.ref.isIncapacitated()) return;
     if (slot.ref instanceof Monster) {
-      const profile =
-        slot.ref.attackProfiles().find((p) => !p.ranged) ?? slot.ref.attackProfiles()[0];
-      if (profile)
-        resolveMonsterAttack(this.enc, pid, moverId, profile, this.log, {
-          ...this.dodgeMod(moverId),
-          hooks: this.hooks,
-        });
+      this.monsterStrike(slot.ref, pid, moverId);
     } else {
       const { melee } = resolveWeapons(slot.ref);
       resolvePcAttack(this.enc, pid, moverId, this.log, { weapon: melee, hooks: this.hooks });
@@ -1511,13 +1983,21 @@ export class CombatSession {
       return { kind: 'moveTo', dest: end, path, label };
     };
 
-    if (!this.turn.hasActed) {
-      // Barbarian: rage up front.
-      const rage = choices.find((c) => c.kind === 'rage');
-      if (rage) return rage;
-      // Fighter: Second Wind when bloodied.
-      const sw = choices.find((c) => c.kind === 'secondWind');
-      if (sw && bloodied) return sw;
+    // Barbarian: rage up front. Fighter: Second Wind when bloodied.
+    const rage = choices.find((c) => c.kind === 'rage');
+    if (rage) return rage;
+    const sw = choices.find((c) => c.kind === 'secondWind');
+    if (sw && bloodied) return sw;
+    // A potion for whoever is on the floor beside us, then for ourselves.
+    const potions = choices.filter((c) => c.kind === 'potion');
+    const potion =
+      potions.find((c) => this.enc.party.member(c.targetId)?.isUnconscious()) ??
+      (bloodied ? potions.find((c) => c.targetId === pc.name) : undefined);
+    if (potion) return potion;
+    // Bard: open the fight by handing an inspiration die to an ally.
+    if (this.enc.round <= 1) {
+      const insp = choices.find((c) => c.kind === 'bardicInspiration');
+      if (insp) return insp;
     }
 
     // A caster caught in reach of an enemy backs off to the reachable square farthest from all
@@ -1547,13 +2027,6 @@ export class CombatSession {
           .filter((e) => this.enc.canReach(this.turn.actorId, e.id, 15)).length >= 2
       ) {
         return breath;
-      }
-
-      // Bard: open the fight by handing an inspiration die to an ally (it costs the action, so
-      // only worth it early, before the Bard's own damage matters much).
-      if (this.enc.round <= 1) {
-        const insp = choices.find((c) => c.kind === 'bardicInspiration');
-        if (insp) return insp;
       }
 
       // AoE: the templated placement that catches the most creatures without clipping an ally
@@ -1606,6 +2079,10 @@ export class CombatSession {
     // bonus action, so it never costs the main attack. Keep one point back for Stunning Strike.
     const flurry = choices.find((c) => c.kind === 'flurryOfBlows');
     if (flurry && (pc.getResource('Focus Points')?.current ?? 0) > 1) return flurry;
+
+    // Fighter: the action is spent; surge if there is still something in reach to hit.
+    const surge = choices.find((c) => c.kind === 'actionSurge');
+    if (surge && enemyInReach) return surge;
 
     // Non-caster with nothing in reach, or a caster out of everything: try a cantrip anyway.
     if (!this.turn.hasActed) {
@@ -1687,9 +2164,7 @@ export class CombatSession {
       }
       // End the turn once the action is spent AND there's no Extra Attack or worthwhile move left.
       const next = this.suggest();
-      const productiveFollowUp =
-        next.kind === 'attack' || (this.turn.feetLeft > 0 && next.kind === 'moveTo');
-      if (this.turn.hasActed && !productiveFollowUp) this.endTurn();
+      if (this.turn.hasActed && next.kind === 'endTurn') this.endTurn();
     }
     return this.isOver();
   }

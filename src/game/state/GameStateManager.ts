@@ -23,7 +23,7 @@ import {
   type ShopEntry,
 } from '../loot/generate';
 import { consumeFromParty, applyConsumable } from '../loot/consumables';
-import { MAGIC_ITEMS, type Rarity } from '../loot/magicItems';
+import { MAGIC_ITEMS, type MagicItem, type Rarity } from '../loot/magicItems';
 import type { Ability, Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
 import {
@@ -95,14 +95,29 @@ import {
   CombatSession,
   type CombatChoice,
   type CombatOptions,
+  type HeirloomCharge,
+  type HeirloomCharges,
   type MonsterIntent,
 } from '../combat/CombatSession';
 import { loadSpellbook } from '../combat/spellbook';
 import type { ActionResult, GameAction, GamePhase } from './actions';
 
+/** One of the three things on offer after an elite. */
+export type Spoil =
+  | { kind: 'item'; item: MagicItem }
+  | { kind: 'purse'; gold: number; emberstone: number };
+
+export interface RunOptions {
+  shortRestsPerFloor?: number;
+  burden?: number;
+  heirlooms?: string[];
+}
+
 export interface RunStats {
   roomsCleared: number;
   monstersDefeated: number;
+  /** Absent on saves from before it was counted. */
+  elitesDefeated?: number;
   xpEarned: number;
   floorsCleared: number;
 }
@@ -149,6 +164,11 @@ export interface RunSnapshot {
   stash: StashView | null;
   /** The Reliquary's 3-relic offer (null unless `phase === 'reliquary'`). */
   reliquary: ReliquaryView | null;
+  /** The pick-one-of-three after an elite (null unless `phase === 'spoils'`). */
+  spoils: Spoil[] | null;
+  /** A Fate Token is still unspent. */
+  canReroll: boolean;
+  burden: number;
   /** The temp ally travelling with the party, if any. */
   ally: AllyView | null;
   /** The Bound Ally room's captive (null unless `phase === 'boundAlly'`). */
@@ -438,12 +458,26 @@ export class GameStateManager {
   private xpBanked = 0;
 
   private shortRestsPerFloor: number;
+  /** Opt-in difficulty level for this run (see `TUNING.BURDEN`). */
+  private burden: number;
+  /** Heirlooms carried into this run, and what is left of their once-per-run uses. */
+  private heirlooms: string[];
+  private charges: HeirloomCharges;
+  private pendingSpoils: Spoil[] = [];
 
-  constructor(party: Party, map: DungeonMap, seed: string, opts?: { shortRestsPerFloor?: number }) {
+  constructor(party: Party, map: DungeonMap, seed: string, opts?: RunOptions) {
     this.party = party;
     this.map = map;
     this.seed = seed;
     this.shortRestsPerFloor = opts?.shortRestsPerFloor ?? SHORT_RESTS_PER_FLOOR;
+    this.burden = opts?.burden ?? 0;
+    this.heirlooms = opts?.heirlooms ?? [];
+    this.charges = {
+      gambit: this.heirlooms.includes('opening-gambit') ? 1 : 0,
+      reposition: this.heirlooms.includes('tactical-reposition') ? 1 : 0,
+      battery: this.heirlooms.includes('arcane-battery') ? 1 : 0,
+      fate: this.heirlooms.includes('fate-token') ? 1 : 0,
+    };
     this.currentRoomId = map.entranceId;
     map.rooms[this.currentRoomId].state = 'active';
     this.unlockExits(map.rooms[this.currentRoomId]);
@@ -496,6 +530,9 @@ export class GameStateManager {
                 .map(relicView),
             }
           : null,
+      spoils: this.phase === 'spoils' ? this.pendingSpoils : null,
+      canReroll: this.charges.fate > 0,
+      burden: this.burden,
       ally: this.pendingAlly
         ? { name: this.pendingAlly.label, floorsLeft: this.pendingAlly.floorsLeft }
         : null,
@@ -778,7 +815,14 @@ export class GameStateManager {
   /** Combat-view data for the UI: whose turn, the running log, the battlefield, and every token's square. */
   combatView(): {
     events: CombatEvent[];
-    turn: { actorId: string; isPC: boolean; round: number } | null;
+    turn: {
+      actorId: string;
+      isPC: boolean;
+      round: number;
+      actionLeft: boolean;
+      bonusLeft: boolean;
+      feetLeft: number;
+    } | null;
     choices: CombatChoice[];
     intents: MonsterIntent[];
     /** Per standing enemy, the squares it could reach and strike next turn at full walk speed
@@ -819,6 +863,8 @@ export class GameStateManager {
       img?: string;
       /** Active condition names (5e conditions + engine riders like "Raging", "Blessed"). */
       conditions: string[];
+      /** What makes this foe more than its attacks, one sentence each. Monsters only. */
+      traits?: string[];
     }>;
   } | null {
     if (!this.combat) return null;
@@ -870,6 +916,7 @@ export class GameStateManager {
         art: mon.block.index,
         img: mon.block.image,
         conditions: mon.conditions.map((c) => c.name),
+        traits: this.combat!.foeTraits(mon),
       })),
     ];
     const byId = new Map(tokens.map((b) => [b.id, b]));
@@ -886,7 +933,16 @@ export class GameStateManager {
     };
     return {
       events: [...this.combat.log.events],
-      turn: this.combat.isOver() ? null : { actorId: t.actorId, isPC: t.isPC, round: t.round },
+      turn: this.combat.isOver()
+        ? null
+        : {
+            actorId: t.actorId,
+            isPC: t.isPC,
+            round: t.round,
+            actionLeft: !t.hasActed || t.attacksLeft > 0,
+            bonusLeft: !t.bonusUsed,
+            feetLeft: t.feetLeft,
+          },
       choices: this.combat.choices(),
       intents: this.combat.intents(),
       threats: this.combat.threatEnvelopes().map((e) => ({
@@ -1103,6 +1159,11 @@ export class GameStateManager {
         acts.push({ type: 'leaveStash' });
         return acts;
       }
+      case 'spoils':
+        return [
+          ...this.pendingSpoils.map((_, index) => ({ type: 'spoilsChoose' as const, index })),
+          ...(this.charges.fate > 0 ? [{ type: 'fateReroll' as const }] : []),
+        ];
       case 'reliquary': {
         const acts: GameAction[] = this.pendingReliquary.map((_, index) => ({
           type: 'reliquaryChoose' as const,
@@ -1254,6 +1315,10 @@ export class GameStateManager {
       case 'leaveStash':
         this.phase = 'exploration';
         return { ok: true, notes: ['You lock the strongbox and move on.'] };
+      case 'spoilsChoose':
+        return this.spoilsChoose(action.index);
+      case 'fateReroll':
+        return this.fateReroll();
       case 'reliquaryChoose':
         return this.reliquaryChoose(action.index);
       case 'leaveReliquary':
@@ -1377,40 +1442,15 @@ export class GameStateManager {
     // Room content.
     if (next.kind === 'combat' || next.kind === 'elite' || next.kind === 'boss') {
       const target = floorDifficulty(this.partyLevel(), next.kind);
-      this.pendingEncounter = await buildEncounter(
-        this.party.members.map((m) => m.level ?? 1),
+      this.pendingEncounter = await this.buildFoes(
         target,
         { seed: `${this.seed}:${roomId}`, kind: next.kind },
       );
       next.hydrated = true;
-      const encSeed = `${this.seed}:${roomId}`;
-      const enc = new GridEncounter({
-        party: this.party,
-        monsters: this.pendingEncounter.monsters,
-        initiativeBonus: this.mods.partyInitiativeBonus,
-        allies: this.pendingAlly
-          ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
-          : undefined,
-        seed: encSeed,
-        battlefield: makeBattlefield(next.kind, encSeed, {
-          monsters: this.pendingEncounter.monsters,
-          partyLevel: this.partyLevel(),
-        }),
+      const settled = await this.startCombat(this.pendingEncounter, {
+        kind: next.kind,
+        seed: `${this.seed}:${roomId}`,
       });
-      const spellbook = await loadSpellbook(this.party);
-      this.combat = new CombatSession(enc, {
-        spellbook,
-        startOfCombat: {
-          tempHpPerLevel: this.mods.startOfCombatTempHpPerLevel,
-          freeRerolls: this.mods.freeRerollPerCombat,
-        },
-        aura: this.combatAura(),
-        autoStabilizeCharges: this.autoStabilizeCharges,
-        reactionAuras: this.mods.meleeRetaliationLightning ? ['lightning-retaliation'] : [],
-      });
-      this.phase = 'combat';
-      // The session may have already ended (e.g. a one-sided open); settle immediately.
-      const settled = await this.settleCombatIfOver();
       if (settled) return { ok: true, notes: [...notes, ...(settled.notes ?? [])] };
       notes.push(
         `${next.kind === 'boss' ? 'The boss chamber' : 'A hostile room'}: ${this.pendingEncounter.monsters
@@ -2416,8 +2456,7 @@ export class GameStateManager {
     const gid = this.pendingTollRoomId;
     this.pendingTollRoomId = null;
     this.tollTarget = gid; // so the post-fight re-entry into move() walks straight through
-    const enc = await buildEncounter(
-      this.party.members.map((m) => m.level ?? 1),
+    const enc = await this.buildFoes(
       'hard',
       { seed: `${this.seed}:${gid}:toll`, kind: 'elite' },
     );
@@ -2608,19 +2647,20 @@ export class GameStateManager {
    * and any temp ally. Sets `phase = 'combat'` and settles a one-sided open. */
   private async startCombat(
     enc: BuiltEncounter,
-    opts?: { initiativeBonus?: number },
+    opts: { initiativeBonus?: number; kind?: 'combat' | 'elite' | 'boss'; seed?: string } = {},
   ): Promise<ActionResult | null> {
     this.pendingEncounter = enc;
-    const encSeed = `${this.seed}:${this.currentRoomId}:variant`;
+    const encSeed = opts.seed ?? `${this.seed}:${this.currentRoomId}:variant`;
     const grid = new GridEncounter({
       party: this.party,
       monsters: enc.monsters,
-      initiativeBonus: (this.mods.partyInitiativeBonus ?? 0) + (opts?.initiativeBonus ?? 0),
+      initiativeBonus: (this.mods.partyInitiativeBonus ?? 0) + (opts.initiativeBonus ?? 0),
+      initiativeAdvantage: this.spendCharge('gambit'),
       allies: this.pendingAlly
         ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
         : undefined,
       seed: encSeed,
-      battlefield: makeBattlefield('combat', encSeed, {
+      battlefield: makeBattlefield(opts.kind ?? 'combat', encSeed, {
         monsters: enc.monsters,
         partyLevel: this.partyLevel(),
       }),
@@ -2635,9 +2675,87 @@ export class GameStateManager {
       aura: this.combatAura(),
       autoStabilizeCharges: this.autoStabilizeCharges,
       reactionAuras: this.mods.meleeRetaliationLightning ? ['lightning-retaliation'] : [],
+      heirlooms: this.heirlooms,
+      charges: this.charges,
     });
     this.phase = 'combat';
     return this.settleCombatIfOver();
+  }
+
+  /** Draw monsters for the live party, with the run's difficulty applied. */
+  private buildFoes(
+    target: BuiltEncounter['targetDifficulty'],
+    opts: { seed: string; kind: 'combat' | 'elite' | 'boss' },
+  ): Promise<BuiltEncounter> {
+    return buildEncounter(
+      this.party.members.map((m) => m.level ?? 1),
+      target,
+      {
+        ...opts,
+        budgetMult: 1 + this.burden * TUNING.BURDEN.BUDGET,
+        damageMult: 1 + this.burden * TUNING.BURDEN.DAMAGE,
+        hpMult: this.heirlooms.includes('mercenary-contract') ? 1.1 : 1,
+      },
+    );
+  }
+
+  /* -- elite spoils and heirloom charges -- */
+
+  private spendCharge(id: HeirloomCharge): boolean {
+    if (this.charges[id] <= 0) return false;
+    this.charges[id]--;
+    return true;
+  }
+
+  private rollSpoils(seed: string): Spoil[] {
+    const level = this.avgLevel();
+    const first = rollOneItem(`${seed}:a`, level, { rarityStep: 1, gear: true });
+    // Reseed past a duplicate so the choice is always between two different things.
+    let second = first;
+    for (let i = 0; second.name === first.name && i < 10; i++) {
+      second = rollOneItem(`${seed}:b${i}`, level);
+    }
+    const { GOLD_BASE, GOLD_PER_LEVEL_SQ, SCAVENGER_GOLD } = TUNING.SPOILS;
+    const gold =
+      (GOLD_BASE + GOLD_PER_LEVEL_SQ * level * level) *
+      this.mods.goldMult *
+      (this.heirlooms.includes('scavengers-eye') ? SCAVENGER_GOLD : 1);
+    return [
+      { kind: 'item', item: first },
+      { kind: 'item', item: second },
+      { kind: 'purse', gold: Math.round(gold), emberstone: 1 },
+    ];
+  }
+
+  private spoilsChoose(index: number): ActionResult {
+    if (this.phase !== 'spoils') return { ok: false, error: 'nothing to claim' };
+    const pick = this.pendingSpoils[index];
+    if (!pick) return { ok: false, error: 'no such spoil' };
+    this.pendingSpoils = [];
+    this.phase = 'exploration';
+    if (pick.kind === 'purse') {
+      this.party.addGold(pick.gold);
+      this.emberstone += pick.emberstone;
+      return { ok: true, notes: [`${pick.gold} gp and ${pick.emberstone} Emberstone.`] };
+    }
+    const { recipient, equipped } = awardItem(this.party, pick.item);
+    return {
+      ok: true,
+      notes: [
+        `${pick.item.name} (${pick.item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`,
+      ],
+    };
+  }
+
+  private fateReroll(): ActionResult {
+    if (this.phase !== 'spoils' && this.phase !== 'shop') {
+      return { ok: false, error: 'nothing here to reroll' };
+    }
+    if (!this.spendCharge('fate')) return { ok: false, error: 'the token is spent' };
+    const seed = `${this.seed}:${this.currentRoomId}:fate`;
+    if (this.phase === 'spoils') this.pendingSpoils = this.rollSpoils(seed);
+    else this.shopStock = crafterDiscount(rollShop(seed, this.avgLevel()), this.party);
+    return { ok: true, notes: ['The token turns. Something else was here all along.'] };
   }
 
   private async gauntletFight(): Promise<ActionResult> {
@@ -2647,8 +2765,7 @@ export class GameStateManager {
     const wave = this.pendingGauntlet.wave;
     const diff = (['medium', 'hard', 'deadly'] as const)[wave] ?? 'deadly';
     this.gauntletActive = true;
-    const enc = await buildEncounter(
-      this.party.members.map((m) => m.level ?? 1),
+    const enc = await this.buildFoes(
       diff,
       {
         seed: `${this.seed}:${this.currentRoomId}:gauntlet:${wave}`,
@@ -2677,8 +2794,7 @@ export class GameStateManager {
       notes.push('You barrel straight in.');
     }
     this.trappedTreasurePending = true;
-    const enc = await buildEncounter(
-      this.party.members.map((m) => m.level ?? 1),
+    const enc = await this.buildFoes(
       floorDifficulty(this.partyLevel(), 'combat'),
       { seed: `${this.seed}:${this.currentRoomId}:trapfight`, kind: 'combat' },
     );
@@ -2939,6 +3055,20 @@ export class GameStateManager {
       return { ok: true, notes: [`The dungeon is cleared. ${xp} XP.`, ...levelNotes] };
     }
     this.phase = 'exploration';
+    if (rk === 'elite') {
+      const seed = `${this.seed}:${this.currentRoomId}:spoils`;
+      this.stats.elitesDefeated = (this.stats.elitesDefeated ?? 0) + 1;
+      this.pendingSpoils = this.rollSpoils(seed);
+      this.phase = 'spoils';
+      if (
+        this.heirlooms.includes('scavengers-eye') &&
+        new Seed(`${seed}:scavenge`).chance(TUNING.SPOILS.SCAVENGER_DROP)
+      ) {
+        const find = rollOneItem(`${seed}:find`, this.avgLevel(), { consumable: true });
+        awardItem(this.party, find);
+        levelNotes.push(`Your eye catches something else: ${find.name}.`);
+      }
+    }
     const shortcutNote = this.maybeRevealShortcut(this.currentRoomId);
     return {
       ok: true,
@@ -3150,6 +3280,7 @@ export class GameStateManager {
       this.phase === 'quietRoom' ||
       this.phase === 'stash' ||
       this.phase === 'reliquary' ||
+      this.phase === 'spoils' ||
       this.phase === 'mercCamp' ||
       this.phase === 'cartographer'
     );
@@ -3183,6 +3314,11 @@ export class GameStateManager {
         relicIds: this.relicIds,
         stashedGold: this.stashedGold,
         pendingReliquary: this.pendingReliquary,
+        pendingSpoils: this.pendingSpoils,
+        burden: this.burden,
+        heirlooms: this.heirlooms,
+        charges: this.charges,
+        shortRestsPerFloor: this.shortRestsPerFloor,
         pendingAlly: this.pendingAlly,
         oath: this.oath,
       },
@@ -3191,7 +3327,9 @@ export class GameStateManager {
 
   static restore(save: RunSave): GameStateManager {
     const party = Party.fromJSON(save.party);
-    const gsm = new GameStateManager(party, save.map, save.seed);
+    const gsm = new GameStateManager(party, save.map, save.seed, save.run);
+    if (save.run.charges) gsm.charges = { ...save.run.charges };
+    gsm.pendingSpoils = save.run.pendingSpoils ?? [];
     gsm.phase = save.run.phase;
     gsm.floor = save.run.floor;
     gsm.currentRoomId = save.run.currentRoomId;
@@ -3252,6 +3390,11 @@ export interface RunSave {
     relicIds?: string[];
     stashedGold?: number;
     pendingReliquary?: string[];
+    pendingSpoils?: Spoil[];
+    burden?: number;
+    heirlooms?: string[];
+    charges?: HeirloomCharges;
+    shortRestsPerFloor?: number;
     pendingAlly?: { block: SrdStatBlock; label: string; floorsLeft: number } | null;
     oath?: OathState | null;
   };

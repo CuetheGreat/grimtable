@@ -9,11 +9,11 @@ import { HubScreen } from './ui/screens/HubScreen';
 import { AboutScreen } from './ui/screens/AboutScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
 import { boonRank } from './game/meta/metaStore';
-import { Crest } from './ui/art/Crest';
+import { TUNING } from './game/config/tuning';
 import { Sigil } from './ui/art/Sigil';
 import { Tip } from './ui/art/Tip';
 import { Wipe } from './ui/art/Wipe';
-import { SceneBackdrop } from './ui/art/SceneBackdrop';
+import { Shaft } from './ui/art/Shaft';
 import { unlockAudio } from './ui/audio/sfx';
 
 type Screen =
@@ -38,10 +38,15 @@ const ROSTER = [
   'Wizard',
 ];
 
+const { DAMAGE, BUDGET, ECHOES } = TUNING.BURDEN;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
 function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
+  const [burdenInput, setBurden] = useState(0);
   const { startRun, continueRun, snapshot, saveMeta, meta, lastReward } = useGame();
+  const burden = Math.min(burdenInput, meta.maxBurden);
 
   // When the run context is cleared (RunScreen's end-screen buttons null out `snapshot`), leave
   // the run screen. This genuinely syncs to state cleared elsewhere, so the effect is the right
@@ -62,7 +67,7 @@ function Shell() {
   if (screen.name === 'hub') {
     return (
       <>
-        <Wipe key={screen.name} tone="var(--brass)" />
+        <Wipe key={screen.name} tone="var(--pitch)" />
         <HubScreen onBack={() => setScreen({ name: 'start' })} />
       </>
     );
@@ -71,7 +76,7 @@ function Shell() {
   if (screen.name === 'about') {
     return (
       <>
-        <Wipe key={screen.name} tone="var(--brass)" />
+        <Wipe key={screen.name} tone="var(--pitch)" />
         <AboutScreen onBack={() => setScreen({ name: 'start' })} />
       </>
     );
@@ -79,21 +84,26 @@ function Shell() {
 
   if (screen.name === 'start') {
     return (
-      <div className="gt-screen gt-screen--scroll" style={{ ...S.start, position: 'relative' }}>
-        <SceneBackdrop name="hero" scrim="center" opacity={0.4} />
-        <Wipe key={screen.name} tone="var(--oxblood)" />
-        <div style={{ ...S.hero, position: 'relative', zIndex: 1 }}>
-          <Crest size={168} style={S.crest} />
-
-          <div style={S.masthead}>
-            <p style={S.kicker}>
-              <span className="gt-lozenge" /> A faithful 5e-SRD party roguelike{' '}
-              <span className="gt-lozenge" />
-            </p>
-            <h1 style={S.title}>GRIMTABLE</h1>
-            <div style={S.rule} />
-            <p style={S.tag}>If you know 5e, you already know how to play.</p>
-            <p style={S.tag}>Four souls. Fifteen floors. One way down.</p>
+      <>
+        <Wipe key={screen.name} tone="var(--pitch)" />
+        <Shaft
+          floor={saveMeta?.floor ?? 1}
+          surface={
+            <div style={S.roster}>
+              {ROSTER.map((c) => (
+                <Tip key={c} content={c}>
+                  <span className="gt-counter" style={S.pawn}>
+                    <Sigil cls={c} size={28} />
+                  </span>
+                </Tip>
+              ))}
+            </div>
+          }
+        >
+          <h1 className="gt-title">Grimtable</h1>
+          <div style={S.lede}>
+            <p style={S.hook}>Four souls. Fifteen floors. One way down.</p>
+            <p style={S.sub}>If you know 5e, you already know how to play.</p>
           </div>
 
           {lastReward != null && (
@@ -103,28 +113,30 @@ function Shell() {
           <div style={S.stack}>
             {saveMeta && (
               <button
-                className="gt-lift"
-                style={{ ...S.primary, ...S.resume }}
+                className="gt-btn gt-btn--primary"
+                style={S.resume}
                 onClick={() => {
                   void continueRun().then((ok) => {
                     if (ok) setScreen({ name: 'run' });
                   });
                 }}
               >
-                Resume descent — floor {saveMeta.floor} · level {saveMeta.level} ·{' '}
-                {saveMeta.party.join(', ')}
+                Resume descent
+                <span style={S.resumeDetail}>
+                  Floor {saveMeta.floor}, level {saveMeta.level}: {saveMeta.party.join(', ')}
+                </span>
               </button>
             )}
             <div style={S.startRow}>
               <input
-                placeholder="RUN SEED (OPTIONAL)"
+                aria-label="Run seed (optional)"
+                placeholder="Run seed (optional)"
                 value={seedInput}
                 onChange={(e) => setSeedInput(e.target.value)}
                 style={S.input}
               />
               <button
-                className="gt-lift"
-                style={S.primary}
+                className={`gt-btn${saveMeta ? '' : ' gt-btn--primary'}`}
                 onClick={() => {
                   const seed = seedInput.trim() || Math.random().toString(36).slice(2, 10);
                   setScreen({ name: 'create', seed });
@@ -133,36 +145,57 @@ function Shell() {
                 New run
               </button>
             </div>
-            <button style={S.ghost} onClick={() => setScreen({ name: 'hub' })}>
-              The Waystone · {meta.currency} Echoes
-            </button>
-            <button style={S.aboutLink} onClick={() => setScreen({ name: 'about' })}>
-              About &amp; rules attribution
-            </button>
+            {meta.maxBurden > 0 && (
+              <div role="group" aria-label="Burden" style={S.burden}>
+                <button
+                  className="gt-tool"
+                  aria-label="Lower Burden"
+                  disabled={burden === 0}
+                  onClick={() => setBurden(burden - 1)}
+                >
+                  −
+                </button>
+                <b aria-live="polite">Burden {burden}</b>
+                <button
+                  className="gt-tool"
+                  aria-label="Raise Burden"
+                  disabled={burden === meta.maxBurden}
+                  onClick={() => setBurden(burden + 1)}
+                >
+                  +
+                </button>
+                <span style={S.burdenNote}>
+                  {burden === 0
+                    ? 'A new run at the usual weight.'
+                    : `Fights are ${pct(burden * BUDGET)} bigger and foes hit ${pct(burden * DAMAGE)} harder. You earn ${pct(burden * ECHOES)} more Echoes.`}
+                </span>
+              </div>
+            )}
+            <div style={S.links}>
+              <button className="gt-link" onClick={() => setScreen({ name: 'hub' })}>
+                The Waystone ({meta.currency} Echoes)
+              </button>
+              <button className="gt-link" onClick={() => setScreen({ name: 'about' })}>
+                About and rules attribution
+              </button>
+            </div>
           </div>
-        </div>
-
-        <div style={{ ...S.rosterBand, position: 'relative', zIndex: 1 }}>
-          {ROSTER.map((c) => (
-            <Tip key={c} placement="top" content={c} style={S.rosterItem}>
-              <Sigil cls={c} size={26} />
-            </Tip>
-          ))}
-        </div>
-      </div>
+        </Shaft>
+      </>
     );
   }
 
   if (screen.name === 'create') {
     return (
       <>
-        <Wipe key={screen.name} tone="var(--violet)" />
+        <Wipe key={screen.name} tone="var(--pitch)" />
         <PartyWizard
           runSeed={screen.seed}
           bonusRerolls={boonRank(meta, 'lucky-start')}
+          carried={meta.carried}
           onCancel={() => setScreen({ name: 'start' })}
           onComplete={(party) => {
-            startRun(party, screen.seed);
+            startRun(party, screen.seed, 'full', burden);
             setScreen({ name: 'run' });
           }}
         />
@@ -172,7 +205,7 @@ function Shell() {
 
   return snapshot ? (
     <>
-      <Wipe key={screen.name} tone="var(--oxblood)" />
+      <Wipe key={screen.name} tone="var(--pitch)" />
       <RunScreen />
     </>
   ) : null;
@@ -187,121 +220,24 @@ export function App() {
 }
 
 const S: Record<string, React.CSSProperties> = {
-  start: {
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 'var(--space-xl)',
-    padding: 'clamp(1.5rem, 5vh, 4rem) var(--space-xl) 0',
-  },
-  hero: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 'var(--space-lg)',
-    width: 'min(560px, 92vw)',
-  },
-  crest: { color: 'var(--bone)' },
-  masthead: {
-    textAlign: 'center',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: '0.6rem',
-  },
-  kicker: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.7rem',
-    fontFamily: 'var(--font-display)',
-    fontSize: '0.8rem',
-    letterSpacing: '0.24em',
-    textTransform: 'uppercase',
-    color: 'var(--ash)',
-    margin: 0,
-  },
-  title: {
-    fontFamily: 'var(--font-display)',
-    fontWeight: 700,
-    fontSize: 'clamp(3.5rem, 12vw, 7rem)',
-    lineHeight: 0.9,
-    letterSpacing: '0.14em',
-    color: 'var(--bone)',
-    margin: 0,
-    textShadow: '5px 5px 0 var(--oxblood)',
-  },
-  rule: { width: 'min(420px, 80vw)', height: 3, background: 'var(--oxblood)', margin: '0.4rem 0' },
-  tag: { color: 'var(--bone-dim)', margin: 0, fontStyle: 'italic', letterSpacing: '0.02em' },
-  reward: {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.85rem',
-    color: 'var(--brass-lit)',
-    margin: 0,
-  },
+  // The queue at the shaft's mouth. The counters stand on the ground line, so no bottom gap.
+  roster: { display: 'flex', flexWrap: 'wrap', gap: 'clamp(4px, 1vw, 14px)' },
+  pawn: { width: 'clamp(24px, 5.6vw, 46px)', height: 'clamp(28px, 6.4vw, 54px)' },
+  lede: { display: 'flex', flexDirection: 'column', gap: 4 },
+  hook: { margin: 0, fontSize: 'clamp(1.3rem, 2.6vw, 1.9rem)', fontWeight: 600, lineHeight: 1.15 },
+  sub: { margin: 0, fontSize: '1.1rem', color: 'var(--bone-dim)' },
+  reward: { margin: 0, fontWeight: 600, color: 'var(--brass-lit)' },
   stack: {
     display: 'flex',
     flexDirection: 'column',
-    alignItems: 'stretch',
     gap: 'var(--space-md)',
-    width: 'min(460px, 90vw)',
-    marginTop: 'var(--space-sm)',
+    width: 'min(440px, 100%)',
   },
-  startRow: { display: 'flex', gap: 0 },
-  input: {
-    flex: 1,
-    background: 'var(--pitch)',
-    border: '1px solid var(--line-lit)',
-    borderRight: 'none',
-    color: 'var(--bone)',
-    padding: '0.7rem 0.9rem',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.8rem',
-    letterSpacing: '0.1em',
-  },
-  primary: {
-    background: 'var(--oxblood)',
-    border: '1px solid var(--oxblood)',
-    color: 'var(--bone)',
-    padding: '0.7rem 1.4rem',
-    fontFamily: 'var(--font-display)',
-    fontWeight: 600,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-  },
-  resume: {
-    background: 'var(--verd)',
-    borderColor: 'var(--verd)',
-    fontSize: '0.82rem',
-    padding: '0.7rem 1rem',
-  },
-  ghost: {
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    color: 'var(--bone-dim)',
-    padding: '0.6rem 1rem',
-  },
-  aboutLink: {
-    background: 'transparent',
-    border: 'none',
-    color: 'var(--ash)',
-    padding: '0.2rem',
-    fontSize: '0.75rem',
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-    textDecoration: 'underline',
-    textUnderlineOffset: '3px',
-    cursor: 'pointer',
-  },
-  rosterBand: {
-    width: '100%',
-    display: 'flex',
-    justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: 'clamp(0.8rem, 3vw, 2.2rem)',
-    padding: 'var(--space-lg) var(--space-md)',
-    borderTop: '1px solid var(--line)',
-    color: 'var(--ash)',
-  },
-  rosterItem: { display: 'flex', color: 'var(--ash)' },
+  resume: { textAlign: 'left' },
+  resumeDetail: { display: 'block', fontSize: '0.95rem', fontWeight: 500 },
+  startRow: { display: 'flex', flexWrap: 'wrap', gap: 10 },
+  input: { flex: '1 1 170px' },
+  burden: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem 0.8rem' },
+  burdenNote: { flexBasis: '100%', color: 'var(--bone-dim)' },
+  links: { display: 'flex', flexWrap: 'wrap', gap: '0 1.4rem' },
 };

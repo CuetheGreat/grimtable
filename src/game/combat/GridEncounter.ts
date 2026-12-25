@@ -55,6 +55,8 @@ export interface GridEncounterOptions {
   allies?: Monster[];
   /** Flat bonus added to every PC's initiative roll (a Blessing effect). */
   initiativeBonus?: number;
+  /** PCs roll initiative twice and keep the better (Opening Gambit). */
+  initiativeAdvantage?: boolean;
   /** The board. Defaults to an empty 20×14 field. */
   battlefield?: Battlefield;
   /** Seeds deterministic start-position assignment when `partyStart` / `monsterStart` are absent. */
@@ -110,7 +112,7 @@ export class GridEncounter {
           hp: ref.hp,
           maxHp: ref.maxHP,
           initiative:
-            rollDie(20) +
+            (options.initiativeAdvantage ? Math.max(rollDie(20), rollDie(20)) : rollDie(20)) +
             ref.abilityModifier('dex') +
             ((ref.feats ?? []).includes('Alert') ? ref.proficiencyBonus : 0) +
             (options.initiativeBonus ?? 0),
@@ -486,16 +488,22 @@ export class GridEncounter {
       }
       return cells;
     };
+    // Boards are only guaranteed a 2-wide way through, so a Huge or bigger creature squeezes:
+    // the 2x2 at its middle has to fit, and each square costs double while the rest does not.
+    const core = Math.max(0, Math.ceil(n / 2) - 1);
+    const inCore = (a: Coord, c: Coord): boolean =>
+      n < 3 || [c.x - a.x, c.y - a.y].every((d) => d === core || d === core + 1);
     return {
       // Shrink the anchor's legal range so the whole footprint stays on the board.
       bounds: { width: bf.width - (n - 1), height: bf.height - (n - 1) },
       passable: (a) =>
         footprint(a).every((c) => {
-          if (isWallAt(bf, c)) return false;
+          if (isWallAt(bf, c)) return !inCore(a, c);
           const occ = occupied.get(`${c.x},${c.y}`);
           return !occ || occ.side === mover.side; // pass through allies, never through enemies
         }),
-      costAt: (a) => entryCostFt(bf, a),
+      costAt: (a) =>
+        entryCostFt(bf, a) * (n >= 3 && footprint(a).some((c) => isWallAt(bf, c)) ? 2 : 1),
       blockStop: (a) => footprint(a).some((c) => occupied.has(`${c.x},${c.y}`)),
     };
   }
@@ -521,7 +529,13 @@ export class GridEncounter {
     dest: Coord,
     feetBudget = this.moveBudgetFt(id),
   ): { path: Coord[]; end: Coord } {
-    return stepTowardPos(this.posOf(id), dest, feetBudget, this.moveOptsFor(id));
+    return stepTowardPos(
+      this.posOf(id),
+      dest,
+      feetBudget,
+      this.moveOptsFor(id),
+      this.footprintOf(id),
+    );
   }
 
   /**
@@ -621,7 +635,7 @@ export class GridEncounter {
   private monsterSpeed(mon: Monster): number {
     const walk = mon.block.speed?.walk;
     const n = walk ? parseInt(walk, 10) : DEFAULT_SPEED_FT;
-    return Number.isFinite(n) ? n : DEFAULT_SPEED_FT;
+    return (Number.isFinite(n) ? n : DEFAULT_SPEED_FT) + (mon.affix?.speedBonus ?? 0);
   }
 
   private mustSlot(id: string): GridSlot {

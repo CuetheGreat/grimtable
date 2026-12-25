@@ -26,7 +26,7 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 
 describe('balance sim — 24-seed aggregate', () => {
   test(
-    'naive play wins ~75% with sane progression and currency income',
+    'naive play wins about 60% with sane progression and currency income',
     async () => {
       const results: RunResult[] = [];
       for (const seed of SEEDS) results.push(await playFullRun(seed));
@@ -86,34 +86,27 @@ describe('balance sim — 24-seed aggregate', () => {
         })),
       );
 
-      // --- Balance bands (see docs/core-gameplay-design.md §10-11) ---------------------------
-      // The auto-player must always reach a terminal state — a stalled fight is a bug in
-      // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
-      if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
-      expect(stalled.length).toBe(0);
-      // Naive play wins ~75% (18W/24). Was ~58% before the reactions system
-      // (docs/plans/2026-09-09-001-feat-reactions-system-plan.md): folding opportunity attacks
-      // into a once-per-round reaction budget removed the pre-existing bug where a wall of
-      // monsters free-swung at every mover every round — a straight, intended cut to monster
-      // damage output that lifts the naive aggregate. PC reactions barely fire under the
-      // canonical sim party (no protection style, no Lore bard, no Goliath). The seeded-dice
-      // opt-in in simRun keeps this byte-identical across executions. The 0.78 ceiling is now
-      // close; a future eager-reaction tweak that breaches it should tune REACTION_POLICY back
-      // down before the band is re-derived.
-      expect(winRate).toBeGreaterThanOrEqual(0.5);
-      expect(winRate).toBeLessThanOrEqual(0.85);
-      // No run should wipe in the first act — a floor-1..3 TPK means the opening is mistuned.
-      expect(losses.every((r) => r.floor >= 4)).toBe(true);
-      // The party still meaningfully levels, but doesn't cap absurdly early.
-      expect(median(wins.map((r) => r.maxLevel))).toBeGreaterThanOrEqual(15);
-      expect(median(wins.map((r) => r.maxLevel))).toBeLessThanOrEqual(20);
-      // Currency income under *naive* play (a real player banks more): the design §10 targets
-      // (~6 Blessings, Emberstone for a +3 and a +2 line) assume deliberate spending. These
-      // floors just catch a knob change that zeroes out a faucet. Blessings floor eased 1 -> 0.9
-      // when fresh dice nudged the naive-play mean from 1.2 to 1.1.
-      expect(mean(results.map((r) => r.blessings))).toBeGreaterThanOrEqual(0.9);
-      expect(mean(results.map((r) => r.emberstone))).toBeGreaterThanOrEqual(2);
-    },
-    120_000,
-  );
+    // --- Balance bands (see docs/core-gameplay-design.md §10-11) ---------------------------
+    // The auto-player must always reach a terminal state — a stalled fight is a bug in
+    // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
+    if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
+    expect(stalled.length).toBe(0);
+    // Naive play wins 58% (14W/24) on these seeds and 60% over 210 others, which is where the
+    // monster and boss scales in tuning.ts were fitted. 24 seeds is a noisy sample (+/-10 points).
+    // The seeded-dice opt-in in simRun keeps this byte-identical across executions. If a change
+    // breaches the band, re-check on more seeds before retuning or widening it.
+    expect(winRate).toBeGreaterThanOrEqual(0.5);
+    expect(winRate).toBeLessThanOrEqual(0.78);
+    // No run should wipe in the first act — a floor-1..3 TPK means the opening is mistuned.
+    expect(losses.every((r) => r.floor >= 4)).toBe(true);
+    // The party still meaningfully levels, but doesn't cap absurdly early.
+    expect(median(wins.map((r) => r.maxLevel))).toBeGreaterThanOrEqual(15);
+    expect(median(wins.map((r) => r.maxLevel))).toBeLessThanOrEqual(20);
+    // Currency income under *naive* play (a real player banks more): the design §10 targets
+    // (~6 Blessings, Emberstone for a +3 and a +2 line) assume deliberate spending. These
+    // floors just catch a knob change that zeroes out a faucet. Blessings floor eased 1 -> 0.9
+    // when fresh dice nudged the naive-play mean from 1.2 to 1.1.
+    expect(mean(results.map((r) => r.blessings))).toBeGreaterThanOrEqual(0.9);
+    expect(mean(results.map((r) => r.emberstone))).toBeGreaterThanOrEqual(2);
+  }, 120_000);
 });

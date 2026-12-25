@@ -125,6 +125,9 @@ export function applyClassFeatures(character: Character): void {
 
   fs.extraAttacks = extraAttacksFor(cls, level);
 
+  if (cls === 'Fighter' && level >= 2) {
+    character.addResource('Action Surge', level >= 17 ? 2 : 1, 'shortRest');
+  }
   if (cls === 'Rogue') {
     fs.sneakAttackDice = Math.ceil(level / 2);
     fs.uncannyDodge = level >= 5;

@@ -88,6 +88,7 @@ export const WEAPON_STATS: Record<string, WeaponStats> = Object.fromEntries([
   // Martial ranged
   W('Hand Crossbow', '1d6', 'piercing', { ranged: true, martial: true, range: [30, 120] }),
   W('Heavy Crossbow', '1d10', 'piercing', { ranged: true, martial: true, range: [100, 400] }),
+  W('Alchemical Bomb', '1d8', 'fire', { ranged: true, martial: true, range: [20, 60] }),
   W('Longbow', '1d8', 'piercing', { ranged: true, martial: true, range: [150, 600] }),
 ]);
 
@@ -158,12 +159,13 @@ function unarmedStats(character: Character): WeaponStats {
 }
 
 /**
- * Picks a Character's primary weapon: the best-tier weapon in their inventory that resolves to a
- * known SRD weapon, falling back to an unarmed strike. Chooses DEX for finesse/ranged weapons
+ * Picks a Character's primary weapon: the best-tier melee weapon in their inventory that resolves
+ * to a known SRD weapon, then a ranged one, then an unarmed strike. Chooses DEX for finesse/ranged weapons
  * when DEX exceeds STR.
  */
 export function resolvePrimaryWeapon(character: Character): ResolvedWeapon {
-  const stats = weaponCandidates(character)[0] ?? unarmedStats(character);
+  const held = weaponCandidates(character);
+  const stats = held.find((s) => !s.ranged) ?? held[0] ?? unarmedStats(character);
   return finishWeapon(stats, character);
 }
 

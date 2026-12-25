@@ -115,6 +115,7 @@ export function OverlayPanel({ open, onClose, id, title, openerRef, children }: 
           </h2>
           <button
             type="button"
+            className="gt-tool"
             aria-label={`Close ${title.toLowerCase()}`}
             onClick={onClose}
             onFocus={() => setCloseFocused(true)}
@@ -149,12 +150,12 @@ const styles: Record<string, React.CSSProperties> = {
   panel: {
     display: 'flex',
     flexDirection: 'column',
-    maxWidth: 'min(920px, 92vw)',
-    maxHeight: '80vh',
+    maxWidth: 'min(760px, 94vw)',
+    maxHeight: '88dvh',
     width: '100%',
-    background: 'var(--panel, #17140f)',
-    border: '1px solid var(--line-lit)',
-    boxShadow: '0 12px 48px color-mix(in srgb, var(--pitch) 70%, transparent)',
+    background: 'var(--ink)',
+    borderRadius: 4,
+    boxShadow: '0 8px 0 var(--edge)',
     outline: 'none',
   },
   header: {
@@ -162,20 +163,12 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    padding: '10px 12px',
-    borderBottom: '1px solid var(--line)',
+    padding: '14px 16px 4px',
   },
-  title: { margin: 0, font: '600 13px/1.4 var(--ui, system-ui)', letterSpacing: '0.08em' },
+  title: { fontSize: '2rem' },
   close: {
-    font: '600 11px/1 var(--ui, system-ui)',
-    letterSpacing: '0.06em',
-    padding: '6px 10px',
-    color: 'var(--ash)',
-    background: 'transparent',
-    border: '1px solid var(--line-lit)',
-    cursor: 'pointer',
-    outline: '2px solid transparent',
+    outline: '3px solid transparent',
     outlineOffset: 2,
   },
-  body: { padding: 12, overflow: 'auto' },
+  body: { padding: 16, overflow: 'auto' },
 };

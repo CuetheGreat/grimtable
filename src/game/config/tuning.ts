@@ -5,8 +5,8 @@
  *
  * These numbers were fitted against `tests/playthrough.sim.test.ts` — 24 full 15-floor runs
  * under a naive auto-player (walks to the boss, fights everything, rests only when badly hurt).
- * At the values below that harness reports: win rate ~67%, party level 16-19 at the boss,
- * TPKs spread across floors 7-15, ~3/4 PCs still standing in a typical win. Re-run that test
+ * At the values below naive play wins ~60%, reaches the boss at party level ~17, and loses mostly
+ * to the boss, with the rest of the TPKs spread across floors 3-13. Re-run that test
  * after touching anything here.
  *
  * @module game/config/tuning
@@ -16,27 +16,27 @@ import type { Tier } from '../rooms/skillCheck';
 
 export const TUNING = {
   /**
-   * Rolled monster damage is multiplied by this before it lands (after crit/bonus dice, before
-   * Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never spends a turn
-   * disengaging or kiting, so raw 5e monster damage over-punishes it. History: 0.9 held the
-   * *band-model* sim at ~67%. The grid migration (real AoE templates, footprint math, an
-   * in-band start formation) left naive alpha-strikes far stronger than the band model assumed
-   * and pushed the naive win rate to ~88%; `START_SEPARATION` no longer moves it much, so this
-   * scale is now the lever. It has ratcheted down as combat got more faithful — reach weapons,
-   * emanating cone/cube geometry, downed PCs that roll death saves every round, and procedural
-   * difficult terrain each cost the naive party a few points. The board-archetype pass (open
-   * cavern / pillared hall / chokepoint corridor / chasm split + a majority-ranged difficult
-   * belt) cut both ways and did not move the naive rate off ~71% at scale 1.15. The environmental
-   * hazard layer (ember vent / spike pit / briar / noxious gas) plus a `suggest()` fix that stops
-   * a lone caster kiting a near-dead boss forever pushed 1.15 → 1.05. Review-pass fixes then
-   * followed: spike-pit Prone is one round not permanent; gas Poisoned is cleared at combat end;
-   * hazards keep a footprint-sized margin from deployment squares but otherwise sit anywhere in
-   * the mid-field (an earlier over-tight zone had suppressed most elite/boss hazards). With
-   * hazards now firing on every elite/boss board, the 24-seed naive win rate is ~63% at 1.05
-   * (in the [0.55, 0.78] band, TPKs f8–f15, median win level 17). Scale is very sensitive here —
-   * 1.0 dropped it to ~46% — so re-fit in small steps.
+   * Rolled monster attack damage is multiplied by this before it lands (after crit/bonus dice,
+   * before Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never kites or
+   * spreads out, so raw 5e damage over-punishes it. Fitted together with the two knobs below on
+   * 210 runs outside the guard's seeds (60% naive wins). Raising this to 1.0 costs a few points
+   * and moves deaths earlier (floors 7-10); re-fit in small steps and on more than 24 seeds,
+   * where the noise alone is about +/-10 points.
    */
-  MONSTER_DAMAGE_SCALE: 1.05,
+  MONSTER_DAMAGE_SCALE: 0.85,
+
+  /**
+   * Same idea for save-based monster damage: breath weapons, area slams and on-hit poison. Lower
+   * than the attack scale because these land on several PCs at once and even a save takes half.
+   */
+  MONSTER_SPECIAL_SCALE: 0.45,
+
+  /**
+   * The boss acts between the party's turns, so its raw numbers come down to pay for it.
+   * `APEX_OVER` is the CR band above party level it is drawn from; `LEGENDARY` the out-of-turn
+   * actions per round (for a stat block with legendary actions / without).
+   */
+  BOSS: { DAMAGE: 0.45, HP: 0.6, APEX_OVER: [1, 4], LEGENDARY: [2, 1] },
 
   /** The DMG encounter XP budget for a room is multiplied by this when drawing monsters. */
   ENCOUNTER_BUDGET_SCALE: 0.75,
@@ -155,6 +155,15 @@ export const TUNING = {
     COLLAPSE_PRIZE_RARITY_STEP: 1,
   },
 
+  /**
+   * Burden: the opt-in difficulty ladder. Each level adds these fractions to monster damage and
+   * the encounter budget, and to the Echoes the run pays.
+   */
+  BURDEN: { MAX: 8, DAMAGE: 0.06, BUDGET: 0.05, ECHOES: 0.25 },
+
+  /** The pick-one-of-three after an elite. The purse is worth a bit more than a treasure room. */
+  SPOILS: { GOLD_BASE: 40, GOLD_PER_LEVEL_SQ: 4, SCAVENGER_GOLD: 1.25, SCAVENGER_DROP: 0.35 },
+
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
 
@@ -183,8 +192,8 @@ export const TUNING = {
   PERIL: { WOUND_AVG: 0.4, WOUND_LOW: 0.25, DEPTH: 0.2, DEPTH_GAMMA: 1.8 },
 
   /** Probability of an extra cross-connection between same-width floors is unaffected; this
-   * biases the room-type bag: a kind not placed on a floor accrues debt = its base weight, and
-   * its next-floor pick weight is `base * (1 + debt * ROOM_DEBT_GAIN)`. Placement resets debt. */
+   * biases the room-type bag: a kind not placed on a floor owes one more floor, and its
+   * next-floor pick weight is `base * (1 + floorsOwed * ROOM_DEBT_GAIN)`. Placement resets it. */
   ROOM_DEBT_GAIN: 0.6,
 
   /**

@@ -33,6 +33,16 @@ export interface CastResult {
   reason?: string;
 }
 
+/** Spell conditions the target may save against again at the end of each of its turns. */
+const REPEAT_SAVE_CONDITIONS = new Set([
+  'Frightened',
+  'Incapacitated',
+  'Paralyzed',
+  'Unconscious',
+  'Slowed',
+  'Weakened',
+]);
+
 function spellMod(caster: Character): number {
   const classAbility = spellcastingAbility(caster.characterClass ?? '', caster.subclass);
   // A character who casts via a feat or a species lineage rather than a class (Magic Initiate on a
@@ -65,17 +75,22 @@ export function targetSave(
   ability: SpellEffect['saveAbility'],
   dc: number,
   condition?: string,
-  opts?: { consumeInspiration?: boolean },
+  opts?: { consumeInspiration?: boolean; advantage?: boolean; magic?: boolean },
 ): {
   natural: number;
   total: number;
   success: boolean;
 } {
   if (!ability) return { natural: 0, total: 0, success: false };
-  if (ref instanceof Monster) return ref.savingThrow(ability, dc);
+  if (ref instanceof Monster) {
+    return ref.savingThrow(ability, dc, {
+      advantage: opts?.advantage || (opts?.magic && ref.traits.magicResistance),
+    });
+  }
   const proficient = (ref.savingThrowProficiencies ?? []).includes(ability);
   // Species traits (Fey Ancestry vs Charmed, Dwarven Resilience vs Poisoned, …).
-  const advantage = !!condition && ref.hasSaveAdvantageAgainst(condition);
+  const advantage =
+    !!opts?.advantage || (!!condition && ref.hasSaveAdvantageAgainst(condition));
   // Bard Bardic Inspiration: an unspent die on this character is consumed on their own save —
   // but an *ambient* save (walking into terrain, a hazard tick) should not silently burn a
   // player-held die the way a spell save does.
@@ -270,7 +285,7 @@ export function resolveSpell(
         break;
       }
       case 'save-damage': {
-        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition, { magic: true });
         let dmg = dice ? Math.max(0, rollDamage(dice, false).total) : 0;
         if (save.success) {
           // Wizard Evoker — Potent Cantrip: a save-for-none cantrip still deals half.
@@ -313,7 +328,17 @@ export function resolveSpell(
         break;
       }
       case 'save-condition': {
-        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition);
+        const save = targetSave(tRef, effect.saveAbility, dc, effect.condition, { magic: true });
+        // Legendary Resistance: spent on a failure that would take its turns away.
+        if (!save.success && tRef instanceof Monster && tRef.legendaryResistLeft > 0) {
+          tRef.legendaryResistLeft--;
+          save.success = true;
+          log.push({
+            kind: 'note',
+            who: tRef.name,
+            text: `resists by legend (${tRef.legendaryResistLeft} left)`,
+          });
+        }
         log.push({
           kind: 'save',
           who: idOf(tRef, targetId),
@@ -325,7 +350,12 @@ export function resolveSpell(
           effect: effect.condition ?? effect.name,
         });
         if (!save.success && effect.condition) {
-          applyCondition(enc, targetId, effect.condition, log);
+          // Holds and fears are shaken off by a later save; riders like Faerie Fire just last.
+          const repeats =
+            REPEAT_SAVE_CONDITIONS.has(effect.condition) && effect.saveAbility;
+          applyCondition(enc, targetId, effect.condition, log, {
+            save: repeats ? { ability: repeats, dc } : undefined,
+          });
         }
         break;
       }

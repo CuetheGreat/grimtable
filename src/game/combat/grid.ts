@@ -256,6 +256,14 @@ export function templateSquares(
         const cx = origin.x + dir.x * i;
         const cy = origin.y + dir.y * i;
         for (let w = -half; w <= half; w++) push(cx + perp.x * w, cy + perp.y * w);
+        // Diagonal rows only meet at their corners, so fill the squares between this one and the
+        // next or a creature can stand inside the cone untouched.
+        if (t.shape === 'cone' && dir.x !== 0 && dir.y !== 0 && i < steps) {
+          const widest = 2 * Math.floor((i + 1) / 2) - 1;
+          for (let d = -widest; d <= widest; d += 2) {
+            push(origin.x + (dir.x * (2 * i + 1 + d)) / 2, origin.y + (dir.y * (2 * i + 1 - d)) / 2);
+          }
+        }
       }
     }
   }
@@ -375,25 +383,31 @@ export function pathCostFt(path: Coord[], costAt: (c: Coord) => number): number 
 
 /**
  * AI helper: the path a mover can actually walk this turn heading toward `dest`, clipped to
- * `budgetFt` and ending on a legal square. If `dest` is unenterable, aims for its nearest legal
- * neighbour. Returns `{ path: [start], end: start }` when no progress is possible.
+ * `budgetFt` and ending on a legal square. If `dest` is unenterable, aims for the cheapest square
+ * to walk to from which a mover `size` squares wide touches it; if every one of those is cut off,
+ * for the reachable square closest to it. Returns `{ path: [start], end: start }` when no progress
+ * is possible.
  */
 export function stepToward(
   start: Coord,
   dest: Coord,
   budgetFt: number,
   opts: MoveOpts,
+  size = 1,
 ): { path: Coord[]; end: Coord } {
   const stall = { path: [start], end: start };
-  let target = dest;
+  let full: Coord[] | null;
   if (!inBounds(dest, opts.bounds) || !opts.passable(dest) || opts.blockStop(dest)) {
-    const nbs = neighbors8(dest)
-      .filter((c) => inBounds(c, opts.bounds) && opts.passable(c) && !opts.blockStop(c))
-      .sort((p, q) => chebyshev(p, start) - chebyshev(q, start));
-    if (nbs.length === 0) return stall;
-    target = nbs[0];
+    const gap = (a: Coord) =>
+      Math.max(a.x - dest.x, dest.x - (a.x + size - 1), a.y - dest.y, dest.y - (a.y + size - 1));
+    const options = [...reachable(start, Infinity, opts).values()].filter(
+      (r) => gap(r.pos) < gap(start),
+    );
+    options.sort((p, q) => Math.max(1, gap(p.pos)) - Math.max(1, gap(q.pos)) || p.costFt - q.costFt);
+    full = options[0]?.path ?? null;
+  } else {
+    full = pathTo(start, dest, opts);
   }
-  const full = pathTo(start, target, opts);
   if (!full || full.length < 2) return stall;
   let cost = 0;
   let lastLegal = 0;
