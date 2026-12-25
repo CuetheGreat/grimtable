@@ -12,7 +12,7 @@
 import { Character } from '../../engine/character';
 import { parseNotation, rollDamage, rollNotation } from '../../engine/dice';
 import { TUNING } from '../config/tuning';
-import type { GridEncounter } from './GridEncounter';
+import type { GridEncounter, GridSlot } from './GridEncounter';
 import { Monster, type AttackProfile } from './Monster';
 import { CombatLog, type CombatEvent } from './events';
 import {
@@ -135,8 +135,10 @@ export interface MonsterIntent {
   dmgLo: number;
   dmgHi: number;
   ranged: boolean;
-  /** True if it must close/open distance before it can land a hit this turn. */
+  /** True if it will move before it attacks: to get in range, or to `highGround`. */
   willMove: boolean;
+  /** The move is a climb to shoot from above, not an advance. */
+  highGround?: boolean;
   /** The save-based action it will take instead of (or, when `free`, before) attacking. */
   special?: {
     name: string;
@@ -729,12 +731,10 @@ export class CombatSession {
         continue;
       }
 
-      const canHitNow = (e: (typeof enemies)[number]) =>
-        profiles.some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1]));
-      const reachable = enemies.filter(canHitNow);
-      const willMove = reachable.length === 0;
-      const pool = willMove ? enemies : reachable;
-      const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
+      const climb = this.highGroundMove(mon, monId);
+      const inRange = climb?.target ?? this.monsterTarget(mon, monId);
+      const willMove = !!climb || !inRange;
+      const target = inRange ?? [...enemies].sort((a, b) => a.ref.hp - b.ref.hp)[0];
       const ranged = !this.enc.isAdjacent(monId, target.id);
       const attacks = mon.multiattackCount();
       const swings = Array.from({ length: attacks }, (_, i) => mon.profileFor(i, ranged)!);
@@ -750,6 +750,7 @@ export class CombatSession {
         dmgHi: total('hi'),
         ranged: swings[0].ranged,
         willMove,
+        highGround: !!climb,
         special: special ?? undefined,
         charged,
       });
@@ -1524,16 +1525,17 @@ export class CombatSession {
   }
 
   private monsterActs(mon: Monster, monId: string): void {
-    const profiles = mon.attackProfiles();
     const enemies = this.enc.enemiesOf(monId);
     if (enemies.length === 0) return;
     const opener = planSpecial(this.enc, monId, true);
     if (opener) this.performSpecial(mon, monId, opener);
     let plan = planSpecial(this.enc, monId, false);
-    const canHitNow = (e: (typeof enemies)[number]) =>
-      profiles.some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1]));
+    const climb = plan ? null : this.highGroundMove(mon, monId);
 
-    if (!plan && !enemies.some(canHitNow)) {
+    if (climb) {
+      const { from, to } = this.walkMove(monId, climb.path, false);
+      this.log.push({ kind: 'move', actor: monId, from, to, path: climb.path });
+    } else if (!plan && !this.monsterTarget(mon, monId)) {
       // Close on the nearest enemy, as far as this turn's speed allows.
       const myPos = this.enc.posOf(monId);
       const nearest = [...enemies].sort(
@@ -1562,13 +1564,76 @@ export class CombatSession {
     const attacks = mon.multiattackCount();
     for (let i = 0; i < attacks; i++) {
       if (this.isOver()) break;
-      const pool = this.enc.enemiesOf(monId).filter(canHitNow);
-      if (pool.length === 0) break;
-      const target = [...pool].sort((a, b) => a.ref.hp - b.ref.hp)[0];
+      const target = this.monsterTarget(mon, monId);
+      if (!target) break;
       this.monsterStrike(mon, monId, target.id, i);
       this.runRetaliations();
       if (mon.isDown() || mon.isIncapacitated()) break;
     }
+  }
+
+  /** Whom it attacks from where it stands: the weakest foe in range and sight. */
+  private monsterTarget(mon: Monster, monId: string): GridSlot | undefined {
+    return this.enc
+      .enemiesOf(monId)
+      .filter((e) =>
+        mon.attackProfiles().some((p) => this.enc.canReach(monId, e.id, p.rangeFeet[1])),
+      )
+      .sort((a, b) => a.ref.hp - b.ref.hp)[0];
+  }
+
+  /**
+   * The climb a monster makes before it shoots, or null to stay put. It goes only if it can shoot
+   * someone lower from there this turn, at better odds than from here, without leaving a foe's
+   * reach or touching a hazard. Once above its target it stays, so it doesn't wander between
+   * perches. Pure: the intent preview reads it too.
+   */
+  private highGroundMove(mon: Monster, monId: string): { path: Coord[]; target: GridSlot } | null {
+    if (!this.enc.battlefield.elevation || !mon.attackProfiles().some((p) => p.ranged)) return null;
+    const shot = () => {
+      const target = this.monsterTarget(mon, monId);
+      const profile = target && this.profileAgainst(mon, monId, target.id, 0);
+      if (!target || !profile) return null;
+      const above = this.enc.highGroundBonus(monId, target.id);
+      const cover = { none: 0, half: 2, 'three-quarters': 5 }[this.enc.coverBetween(monId, target.id)];
+      // Disadvantage is worth about -5.
+      const hindered =
+        this.enc.feetBetween(monId, target.id) > profile.rangeFeet[0] ||
+        this.enc.adjacentEnemies(monId).length > 0;
+      return { target, ranged: profile.ranged, above, odds: above - cover - (hindered ? 5 : 0) };
+    };
+    const here = this.enc.posOf(monId);
+    const now = shot();
+    if (now && (!now.ranged || now.above)) return null;
+
+    const lowest = Math.min(...this.enc.enemiesOf(monId).map((e) => this.enc.groundOf(e.id)));
+    const perches = [...this.enc.reachableSquares(monId).values()]
+      .filter(
+        ({ pos, path }) =>
+          this.enc.groundAt(pos, mon.footprint) > lowest &&
+          !path.slice(1).some((c) => this.enc.inHarm(monId, c)),
+      )
+      .flatMap(({ pos, path, costFt }) => {
+        this.enc.setPos(monId, pos);
+        const s = shot();
+        this.enc.setPos(monId, here);
+        const better =
+          s?.ranged &&
+          s.above &&
+          (!now || (s.odds > now.odds && s.target.ref.hp <= now.target.ref.hp));
+        return better ? [{ path, costFt, target: s.target, odds: s.odds }] : [];
+      })
+      .sort((a, b) => b.odds - a.odds || a.costFt - b.costFt);
+    // shortcut: only the cheapest path to each perch is tried; search for unprovoked paths if
+    // monsters are seen ignoring perches they could reach the long way round.
+    const threatCellsOf = (eid: string) => this.threatCellsOf(eid);
+    return (
+      perches.find(({ path }) =>
+        this.enc
+          .provokedAlong(monId, path, { threatCellsOf })
+          .every((s) => s.provokedBy.length === 0),
+      ) ?? null
+    );
   }
 
   private performSpecial(mon: Monster, monId: string, plan: SpecialPlan): void {
@@ -1654,7 +1719,8 @@ export class CombatSession {
     const nearest = foes.sort((a, b) => chebyshev(here, a.pos) - chebyshev(here, b.pos))[0];
     const half = Math.floor(this.enc.moveBudgetFt(id) / 2);
     const { path } = this.enc.stepToward(id, nearest.pos, half);
-    if (path.length < 2) return;
+    // It can wait for its own turn to cross a hazard rather than stop in one now.
+    if (path.length < 2 || this.enc.inHarm(id, path[path.length - 1])) return;
     this.legendaryLeft--;
     this.log.push({ kind: 'note', who: id, text: 'stalks closer out of turn' });
     const mv = this.walkMove(id, path, true);

@@ -1,7 +1,7 @@
 /** Height on the board: climbing, falling, high ground, reach and sight. Steps are 5 ft. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
-import { srdFsFetch } from '../helpers/srdFsFetch';
-import { __setMonsterFetch, loadStatBlock, type SrdStatBlock } from '../../src/data/monsterSource';
+import { installSrdShims, removeSrdShims, scenario } from '../helpers/combatScenario';
+import { loadStatBlock, type SrdStatBlock } from '../../src/data/monsterSource';
 import { Character } from '../../src/engine/character';
 import { resetDiceRng, setDiceRng } from '../../src/engine/dice';
 import { blankBattlefield, type Battlefield } from '../../src/game/combat/battlefield';
@@ -13,8 +13,8 @@ import { Monster } from '../../src/game/combat/Monster';
 import { resolvePcAttack } from '../../src/game/combat/resolveAttack';
 import { Party } from '../../src/game/party/Party';
 
-beforeAll(() => __setMonsterFetch(srdFsFetch));
-afterAll(() => __setMonsterFetch(null));
+beforeAll(installSrdShims);
+afterAll(removeSrdShims);
 afterEach(() => resetDiceRng());
 
 /** A board whose ground height depends only on the column. */
@@ -198,6 +198,63 @@ describe('falling', () => {
     const { session, preview } = await shove(4, 0, 'giant-bat');
     expect(preview).toBe('5 ft');
     expect(session.log.ofKind('attack')).toEqual([]);
+  });
+});
+
+describe('monsters that shoot', () => {
+  const HERO = { x: 5, y: 5 };
+  const ledge = () => board((x) => (x >= 12 ? 2 : 0));
+  const fight = async (bf: Battlefield, foe: Coord, slug?: string) => {
+    const { enc } = await setup(bf, HERO, foe, slug);
+    return { enc, session: new CombatSession(enc) };
+  };
+
+  test('climb, shoot from above, and stay there; the preview says so first', async () => {
+    const { enc, session } = await fight(ledge(), { x: 10, y: 5 });
+    const before = session.intents()[0];
+    expect(before).toMatchObject({
+      willMove: true,
+      highGround: true,
+      ranged: true,
+      targetId: 'Bram',
+    });
+    expect(enc.posOf('Foe')).toEqual({ x: 10, y: 5 });
+    session.endTurn();
+    const perch = enc.posOf('Foe');
+    expect(perch.x).toBe(12);
+    expect(session.log.ofKind('attack')[0]).toMatchObject({ attacker: 'Foe', highGround: true });
+    expect(session.intents()[0]).toMatchObject({ willMove: false, highGround: false });
+    session.endTurn();
+    expect(enc.posOf('Foe')).toEqual(perch);
+  });
+
+  test('stay put when the ledge is out of reach this turn or behind a hazard', async () => {
+    expect((await fight(ledge(), { x: 7, y: 5 })).session.intents()[0].highGround).toBe(false);
+    const bf = ledge();
+    const squares = Array.from({ length: bf.height }, (_, y) => ({ x: 11, y }));
+    bf.hazards = [{ squares, kind: 'emberVent', act: 1 }];
+    expect((await fight(bf, { x: 10, y: 5 })).session.intents()[0].highGround).toBe(false);
+  });
+
+  test('melee monsters ignore it', async () => {
+    const { enc, session } = await fight(ledge(), { x: 10, y: 5 }, 'wolf');
+    session.endTurn();
+    expect(enc.posOf('Foe').x).toBeLessThan(10);
+  });
+
+  test('do not leave the reach of a foe for it', async () => {
+    const { enc, session } = await scenario({
+      battlefield: ledge(),
+      monsters: [{ slug: 'goblin', label: 'Foe' }],
+    });
+    for (const m of enc.party.members) m.hp = m.maxHP;
+    enc.party.member('Bram')!.hp = enc.party.member('Bram')!.maxHP + 50; // not the weakest target
+    ['Wren', 'Piety', 'Sable'].forEach((id, i) => enc.setPos(id, { x: 4, y: 4 + i }));
+    enc.setPos('Foe', { x: 10, y: 5 });
+    enc.setPos('Bram', { x: 5, y: 5 });
+    expect(session.intents()[0].highGround).toBe(true);
+    enc.setPos('Bram', { x: 9, y: 5 });
+    expect(session.intents()[0].highGround).toBe(false);
   });
 });
 

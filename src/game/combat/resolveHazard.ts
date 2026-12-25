@@ -13,7 +13,7 @@ import { rollDamage } from '../../engine/dice';
 import { TUNING } from '../config/tuning';
 import type { GridEncounter } from './GridEncounter';
 import type { CombatLog } from './events';
-import { HAZARDS, type HazardKind, type HazardZone } from './hazards';
+import { HAZARD_DAMAGE_TYPE, HAZARDS, type HazardKind, type HazardZone } from './hazards';
 import { applyCondition, dealDamage } from './spellDamage';
 import { targetSave } from './resolveSpell';
 
@@ -28,13 +28,6 @@ export interface HazardOutcome {
 /** Roll a hazard damage entry — a dice notation ("2d6") or a flat integer ("1" for briar). */
 const rollHazardDamage = (dice: string): number =>
   /^\d+$/.test(dice) ? parseInt(dice, 10) : Math.max(0, rollDamage(dice).total);
-
-const DAMAGE_TYPE: Record<HazardKind, string> = {
-  emberVent: 'fire',
-  spikePit: 'piercing',
-  briar: 'slashing',
-  noxiousGas: 'poison',
-};
 
 const LABEL: Record<HazardKind, string> = {
   emberVent: 'Ember Vent',
@@ -61,7 +54,7 @@ export function resolveHazard(
   const slot = enc.slot(actorId);
   if (!slot || enc.isDown(slot)) return {};
 
-  const type = DAMAGE_TYPE[zone.kind];
+  const type = HAZARD_DAMAGE_TYPE[zone.kind];
   const dice = spec.damageByAct?.[zone.act - 1];
 
   if (spec.save) {

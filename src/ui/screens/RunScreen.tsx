@@ -2081,7 +2081,7 @@ function IntentPill({ intent, style }: { intent: MonsterIntent; style: CSSProper
     <Tip
       placement="top"
       style={style}
-      content={`${intent.willMove ? 'Closes in, then ' : ''}attacks for ${intent.dmgLo}–${intent.dmgHi}${
+      content={`${intent.highGround ? 'Moves to high ground, then ' : intent.willMove ? 'Closes in, then ' : ''}attacks for ${intent.dmgLo}–${intent.dmgHi}${
         intent.attacks > 1 ? ` over ${intent.attacks} hits` : ''
       }`}
     >

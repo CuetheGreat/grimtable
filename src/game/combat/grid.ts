@@ -291,7 +291,12 @@ export interface MoveOpts {
   blockStop: (c: Coord) => boolean;
   /** Squares of height between a mover standing at `a` and whatever is at `dest`. */
   heightGap?: (a: Coord, dest: Coord) => number;
+  /** Squares {@link stepToward} goes round when it can. Never changes what a move costs. */
+  avoid?: (c: Coord) => boolean;
 }
+
+/** Extra feet a mover will walk to keep out of one avoided square. */
+const DETOUR_FT = 10;
 
 export interface ReachEntry {
   pos: Coord;
@@ -387,8 +392,9 @@ export function pathCostFt(path: Coord[], costAt: MoveOpts['costAt']): number {
  * AI helper: the path a mover can actually walk this turn heading toward `dest`, clipped to
  * `budgetFt` and ending on a legal square. If `dest` is unenterable, aims for the cheapest square
  * to walk to from which a mover `size` squares wide touches it; if every one of those is cut off,
- * for the reachable square closest to it. Returns `{ path: [start], end: start }` when no progress
- * is possible.
+ * for the reachable square closest to it. Squares to `avoid` are crossed only when the way round is
+ * more than {@link DETOUR_FT} longer for each, and stopped on only when nothing else will do.
+ * Returns `{ path: [start], end: start }` when no progress is possible.
  */
 export function stepToward(
   start: Coord,
@@ -398,6 +404,11 @@ export function stepToward(
   size = 1,
 ): { path: Coord[]; end: Coord } {
   const stall = { path: [start], end: start };
+  const avoid = opts.avoid ?? (() => false);
+  const wary: MoveOpts = {
+    ...opts,
+    costAt: (c, from) => opts.costAt(c, from) + (avoid(c) ? DETOUR_FT : 0),
+  };
   let full: Coord[] | null;
   if (!inBounds(dest, opts.bounds) || !opts.passable(dest) || opts.blockStop(dest)) {
     const gap = (a: Coord) =>
@@ -408,22 +419,29 @@ export function stepToward(
         dest.y - (a.y + size - 1),
         opts.heightGap?.(a, dest) ?? 0,
       );
-    const options = [...reachable(start, Infinity, opts).values()].filter(
+    // Standing in a hazard is worth it only when no safe square is in reach this turn.
+    const price = (r: ReachEntry) => (avoid(r.pos) ? Math.max(r.costFt, budgetFt + 1) : r.costFt);
+    const options = [...reachable(start, Infinity, wary).values()].filter(
       (r) => gap(r.pos) < gap(start),
     );
-    options.sort((p, q) => Math.max(1, gap(p.pos)) - Math.max(1, gap(q.pos)) || p.costFt - q.costFt);
+    options.sort((p, q) => Math.max(1, gap(p.pos)) - Math.max(1, gap(q.pos)) || price(p) - price(q));
     full = options[0]?.path ?? null;
   } else {
-    full = pathTo(start, dest, opts);
+    full = pathTo(start, dest, wary);
   }
   if (!full || full.length < 2) return stall;
   let cost = 0;
   let lastLegal = 0;
+  let lastSafe = 0;
   for (let i = 1; i < full.length; i++) {
     cost += opts.costAt(full[i], full[i - 1]);
     if (cost > budgetFt) break;
-    if (!opts.blockStop(full[i])) lastLegal = i;
+    if (opts.blockStop(full[i])) continue;
+    lastLegal = i;
+    if (!avoid(full[i])) lastSafe = i;
   }
+  // Cut short on the way: wait at the edge of a hazard, unless the next step has to be into it.
+  if (lastLegal < full.length - 1 && lastSafe > 0) lastLegal = lastSafe;
   if (lastLegal === 0) return stall;
   const clipped = full.slice(0, lastLegal + 1);
   return { path: clipped, end: clipped[clipped.length - 1] };
