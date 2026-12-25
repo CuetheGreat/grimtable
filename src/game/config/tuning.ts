@@ -129,6 +129,17 @@ export const TUNING = {
     VAULT_NO_KEY_DC_DELTA: 2,
     /** Partial success banks this fraction of EVENT_XP_ON_SUCCESS (rounded). */
     PARTIAL_XP_FRACTION: 0.5,
+    /** The Pressure Floor board. `TRAPS` by act; spikes take `SPIKE_PCT` of max HP plus
+     * `DANGER_PCT` per point of danger; a caught hero takes `FALL` sound plates down
+     * with them. A failed look costs `DANGER_PCT` as a dart. */
+    FLOOR: {
+      WIDTH: 8,
+      HEIGHT: 5,
+      TRAPS: { 1: 9, 2: 11, 3: 12 } as Record<number, number>,
+      SPIKE_PCT: 15,
+      DANGER_PCT: 8,
+      FALL: 2,
+    },
   },
 
   /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC

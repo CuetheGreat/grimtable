@@ -10,7 +10,14 @@
  * @module ui/board3d/Board3D
  */
 
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import type { BoardHandle, Field, Marks, Piece, Square } from './scene';
 
 const DRAG_PX = 6;
@@ -20,6 +27,7 @@ export function Board3D({
   pieces,
   marks,
   chip,
+  pinned = null,
   aiming,
   plate,
   describe,
@@ -39,19 +47,23 @@ export function Board3D({
   /** The running cost of the hovered route, pinned to its last square. */
   chip: { square: Square; text: string } | null;
   /** 'creature' snaps the pointer to whoever it is over; 'square' reads the floor. */
+  /** Anything to show at a square, kept inside the board: a menu, a result. */
+  pinned?: { square: Square; content: ReactNode } | null;
   aiming: 'creature' | 'square' | null;
   plate: (id: string) => ReactNode;
   describe: (square: Square | null, id: string | null) => string;
   onPoint: (square: Square | null) => void;
-  onAct: (square: Square) => void;
+  /** `id` is whoever the pointer is over, which may be somebody standing in front of the square. */
+  onAct: (square: Square, id: string | null) => void;
   onHoverFoe: (id: string | null) => void;
   /** No WebGL, a lost context, or the module did not load: the caller shows the flat board. */
   onFail: () => void;
   /** Events are still being acted out: a click on the board skips to the end instead of acting. */
   playing: boolean;
-  onSkip: () => void;
-  /** The way to act events out, once the board is up; null when it goes away. */
-  onReady: (play: BoardHandle['play'] | null) => void;
+  /** Return true to let the click that skipped count as a click on the board as well. */
+  onSkip: () => boolean | void;
+  /** The board, once it is up, for acting events out; null when it goes away. */
+  onReady: (board: BoardHandle | null) => void;
   lively: boolean;
   onLively: (on: boolean) => void;
 }) {
@@ -59,12 +71,14 @@ export function Board3D({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const plates = useRef(new Map<string, HTMLDivElement>());
   const chipRef = useRef<HTMLSpanElement>(null);
+  const pinnedRef = useRef<HTMLDivElement>(null);
+  const repin = useRef(() => {});
   const [board, setBoard] = useState<BoardHandle | null>(null);
   const [zoomed, setZoomed] = useState(false);
   // What the draw callback reads. Declared first, so it is fresh before the effects below run.
-  const latest = useRef({ pieces, marks, chip, onFail, onReady });
+  const latest = useRef({ pieces, marks, chip, pinned, onFail, onReady });
   useEffect(() => {
-    latest.current = { pieces, marks, chip, onFail, onReady };
+    latest.current = { pieces, marks, chip, pinned, onFail, onReady };
   });
 
   // The walls and hazards are fixed for a fight, so a new field means a new scene.
@@ -100,15 +114,40 @@ export function Board3D({
         const s = handle.project(c.square.x + 0.5, c.square.y + 0.5, 0);
         chipRef.current.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -130%)`;
       }
+      const box = pinnedRef.current;
+      const spot = latest.current.pinned?.square;
+      if (box && spot) {
+        const s = handle.project(spot.x + 0.5, spot.y + 0.5, 0);
+        const [w, h] = [box.offsetWidth, box.offsetHeight];
+        const keep = (v: number, max: number) => Math.max(6, Math.min(max - 6, v));
+        // Beside the square where there is room, so the square itself stays in view.
+        const gap = canvas.clientWidth / 14;
+        const right = s.x + gap + w < canvas.clientWidth;
+        const left = s.x - gap - w > 0;
+        const x = right
+          ? s.x + gap
+          : left
+            ? s.x - gap - w
+            : keep(s.x - w / 2, canvas.clientWidth - w);
+        const y =
+          right || left
+            ? s.y - h / 2
+            : s.y + 30 + h < canvas.clientHeight
+              ? s.y + 30
+              : s.y - 30 - h;
+        box.style.transform = `translate(${x}px, ${keep(y, canvas.clientHeight - h)}px)`;
+        box.style.opacity = '1';
+      }
       setZoomed(handle.zoomed());
     };
+    repin.current = pin;
     const fail = () => !gone && latest.current.onFail();
     import('./scene')
       .then((m) => {
         if (gone) return;
         handle = m.mountBoard(canvas, JSON.parse(fieldKey) as Field, pin, fail);
         setBoard(handle);
-        latest.current.onReady(handle.play);
+        latest.current.onReady(handle);
       })
       .catch(fail);
     const observer =
@@ -139,6 +178,9 @@ export function Board3D({
   // Sets do not stringify, so spell the marks out to tell a real change from a re-render.
   const marksKey = JSON.stringify(marks, (_, v: unknown) => (v instanceof Set ? [...v] : v));
   useEffect(() => board?.setMarks(latest.current.marks), [board, marksKey]);
+
+  // A new or resized pinned box has to be placed even when nothing in the scene changed.
+  useLayoutEffect(() => repin.current());
 
   /* -- pointer -- */
   const fingers = useRef(new Map<number, { x: number; y: number }>());
@@ -211,7 +253,7 @@ export function Board3D({
         }}
         onClick={(e) => {
           if (dragged.current) return;
-          if (playing) return onSkip();
+          if (playing && !onSkip()) return;
           const r = read(e);
           if (!r) return;
           const touch = (e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch';
@@ -224,7 +266,8 @@ export function Board3D({
             if (aiming === 'square' && !again) return;
             lastTap.current = null;
           }
-          if (r.square) onAct(r.square);
+          const at = r.square ?? r.over;
+          if (at) onAct({ x: at.x, y: at.y }, r.over?.id ?? null);
         }}
       >
         <canvas ref={canvasRef} aria-hidden="true" />
@@ -246,6 +289,18 @@ export function Board3D({
           <span ref={chipRef} className="gt-board3d__cost">
             {chip.text}
           </span>
+        )}
+        {board && pinned && (
+          <div
+            ref={pinnedRef}
+            className="gt-pinned"
+            // The board must not take these for its own clicks and drags.
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerMove={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {pinned.content}
+          </div>
         )}
         {!board && <p className="gt-board3d__wait">Setting out the board…</p>}
       </div>

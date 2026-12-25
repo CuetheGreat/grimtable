@@ -81,6 +81,7 @@ import {
 import {
   buildPuzzleObstacles,
   pickPuzzleVariant,
+  plateSpec,
   pickRiddle,
   puzzleById,
   puzzleView,
@@ -88,6 +89,15 @@ import {
   type PuzzleVariant,
   type PuzzleView,
 } from '../rooms/puzzles';
+import {
+  buildFloor,
+  halfway,
+  reachOf,
+  refusal,
+  tryPlate,
+  type PlateAct,
+  type PressureFloor,
+} from '../rooms/pressureFloor';
 import { Seed } from '../rng/seed';
 import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
@@ -1151,6 +1161,20 @@ export class GameStateManager {
           acts.push({ type: 'leavePuzzle' as const });
           return acts;
         }
+        if (p.stage === 'floor' && p.floor) {
+          const [f, free] = [p.floor, this.freeOnFloor(p.floor)];
+          return [
+            ...free.flatMap((pcName) =>
+              reachOf(f).flatMap((square) =>
+                (['step', 'brace', 'study'] as const)
+                  .filter((act) => !refusal(f, pcName, act, square, free))
+                  .map((act) => ({ type: 'puzzleTry' as const, pcName, act, square })),
+              ),
+            ),
+            { type: 'puzzleForce' as const },
+            { type: 'leavePuzzle' as const },
+          ];
+        }
         // challenge stage — one assignment per living PC, plus any bypass consumable that fits.
         const acts: GameAction[] = this.party.members
           .filter((m) => m.hp > 0 && !m.isDead())
@@ -1317,6 +1341,10 @@ export class GameStateManager {
         return { ok: true, notes: ['You bank the forge-fire and move on.'] };
       case 'puzzleAnswer':
         return this.puzzleAnswer(action.index);
+      case 'puzzleTry':
+        return this.puzzleTry(action.pcName, action.act, action.square);
+      case 'puzzleForce':
+        return this.puzzleForce();
       case 'puzzleAssign':
         return this.puzzleAssign(action.pcName);
       case 'puzzleClaim':
@@ -2112,9 +2140,15 @@ export class GameStateManager {
     const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
     const riddle = variant.id === 'riddle' ? pickRiddle(`${seed}:riddle`) : undefined;
 
+    const floor =
+      variant.id === 'pressure-floor'
+        ? buildFloor(`${seed}:floor`, act, this.party.members.filter((m) => !m.isDead()).map((m) => m.name))
+        : undefined;
+
     this.pendingPuzzle = {
       variant: variant.id,
-      stage: riddle ? 'riddle' : 'challenge',
+      stage: riddle ? 'riddle' : floor ? 'floor' : 'challenge',
+      floor,
       riddle,
       obstacles,
       cursor: 0,
@@ -2214,6 +2248,51 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
+  /** Heroes who can still do something on the Pressure Floor. */
+  private freeOnFloor(f: PressureFloor): string[] {
+    return this.party.members
+      .filter((m) => m.name in f.at && m.hp > 0 && !m.isDead() && !f.holding.includes(m.name))
+      .map((m) => m.name);
+  }
+
+  private async puzzleTry(pcName: string, act: PlateAct, square: number): Promise<ActionResult> {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'floor' || !p.floor) return { ok: false, error: 'not on the floor' };
+    const free = this.freeOnFloor(p.floor);
+    const no = refusal(p.floor, pcName, act, square, free);
+    if (no) return { ok: false, error: no };
+    const event = tryPlate(p.floor, pcName, act, square, () =>
+      resolveAssignedCheck(this.party, plateSpec(p, act), pcName, this.partyLevel()),
+    );
+    const notes = [event.text];
+    if (event.hurtPct) {
+      const pc = this.party.members.find((m) => m.name === pcName)!;
+      // The last hero able to act is hurt but never dropped: the room always has a way on.
+      const least = free.length > 1 ? 0 : 1;
+      const hp = Math.max(least, pc.hp - Math.ceil((pc.maxHP * event.hurtPct) / 100));
+      event.damage = pc.hp - hp;
+      pc.hp = hp;
+      notes.push(`${pcName} takes ${event.damage} damage${hp ? '' : ' and goes down'}.`);
+    }
+    if (event.crossed) {
+      p.successes = p.successesNeeded;
+      notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
+    }
+    return { ok: true, notes };
+  }
+
+  /** Give up on the board and roll through the room the plain way, for a lesser reward. */
+  private puzzleForce(): ActionResult {
+    const p = this.pendingPuzzle;
+    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if (p.stage !== 'floor') return { ok: false, error: 'nothing to force' };
+    p.stage = 'challenge';
+    p.floor = undefined;
+    p.forced = true;
+    return { ok: true, notes: ['You stop counting plates and run for it.'] };
+  }
+
   /** Per-obstacle failure rider on the assigned PC. Guards a missing / dead PC. */
   private applyPuzzleRider(pcName: string, rider?: PuzzleVariant['onFail']): string[] {
     if (!rider) return [];
@@ -2257,7 +2336,10 @@ export class GameStateManager {
           }
         }
       } else {
-        const item = rollOneItem(rseed, avg, { rarityStep: TUNING.PUZZLE.FULL_RARITY_STEP });
+        const item = rollOneItem(rseed, avg, {
+          rarityStep: p.forced ? 0 : TUNING.PUZZLE.FULL_RARITY_STEP,
+          gear: !!p.floor, // worked out rather than rolled through: always something to wear or wield
+        });
         const { recipient, equipped } = awardItem(this.party, item);
         p.reward = {
           outcome,
@@ -2321,6 +2403,7 @@ export class GameStateManager {
     }
     const notes: string[] = [];
     if (p.stage !== 'reward') {
+      if (p.stage === 'floor' && p.floor && halfway(p.floor)) p.successes = 1;
       notes.push('You stop trying — the door grinds open regardless.');
       notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
     }

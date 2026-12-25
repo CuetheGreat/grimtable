@@ -277,7 +277,7 @@ function normalizeCondition(raw: string | Condition): Condition {
   return raw;
 }
 
-function activeConditionEffects(conditions: Condition[]): ConditionEffect[] {
+export function activeConditionEffects(conditions: Condition[]): ConditionEffect[] {
   return conditions
     .map((c) => CONDITION_EFFECTS[c.name])
     .filter((e): e is ConditionEffect => e !== undefined);

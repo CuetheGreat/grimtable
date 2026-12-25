@@ -4,6 +4,8 @@
  * @module game/state/actions
  */
 
+import type { PlateAct } from '../rooms/pressureFloor';
+
 export type GamePhase =
   | 'exploration'
   | 'combat'
@@ -58,6 +60,8 @@ export type GameAction =
   | { type: 'forgeChoose'; op: 'enhance' | 'reforge' | 'temper'; pcName?: string; itemName?: string }
   | { type: 'leaveForge' }
   | { type: 'puzzleAnswer'; index: number } // riddle stage: pick an answer
+  | { type: 'puzzleTry'; pcName: string; act: PlateAct; square: number } // floor stage: try a plate
+  | { type: 'puzzleForce' } // floor stage: skip the board for plain checks and a lesser reward
   | { type: 'puzzleAssign'; pcName: string } // challenge stage: send a PC at the current obstacle
   | { type: 'puzzleClaim'; index?: number } // reward stage: take the reward (index for a Vault choice)
   | { type: 'puzzleBypass'; itemName: string } // challenge stage: spend a consumable to skip the obstacle

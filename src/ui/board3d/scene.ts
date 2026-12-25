@@ -37,6 +37,7 @@ import {
 } from 'three';
 import type { CombatEvent } from '../../game/combat/events';
 import type { HazardKind } from '../../game/combat/hazards';
+import type { FloorView } from '../../game/rooms/pressureFloor';
 import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
@@ -52,7 +53,9 @@ import { bake } from './bake';
 import { makeEffects, styleOf } from './effects';
 import { buildGround, LIFT } from './ground';
 import { buildMonster } from './monsters';
+import { buildDie } from './die';
 import { hpLoss } from './playback';
+import { makePlates, TREAD } from './plates';
 
 export interface Square {
   x: number;
@@ -67,6 +70,8 @@ export interface Field {
   hazards: Array<{ index: number; kind: HazardKind }>;
   /** Ground height per square, in 5-ft steps; absent when flat. */
   elevation?: number[];
+  /** The ground is loose plates: `Marks.plates` says how each one stands. */
+  plated?: boolean;
 }
 export interface Piece {
   id: string;
@@ -93,6 +98,7 @@ export interface Marks {
   active?: string;
   targets: ReadonlySet<string>;
   locked: string | null;
+  plates?: FloorView['plates'];
 }
 export interface Pick {
   square: Square | null;
@@ -112,6 +118,8 @@ export interface BoardHandle {
    * start, both in ms. Null when there is nothing to see. `pace` below 1 is faster.
    */
   play: (e: CombatEvent, pace: number) => { impact: number; total: number } | null;
+  /** Throw a d20 that lands beside a square showing `natural`. Returns when it settles, in ms. */
+  throwDie: (natural: number, beside: Square, pace: number) => number;
   /** Whether turns and falls take a moment. Turning it off also drops whatever is mid-movement. */
   setLively: (on: boolean) => void;
   zoom: (factor: number, clientX?: number, clientY?: number) => void;
@@ -242,7 +250,7 @@ export function mountBoard(
     let top = -Infinity;
     for (let dy = 0; dy < size; dy++)
       for (let dx = 0; dx < size; dx++) top = Math.max(top, steps((y + dy) * W + x + dx));
-    return top * LIFT;
+    return top * LIFT + (field.plated ? TREAD : 0);
   };
   const over = (v: Vector3, by: number) => v.clone().setY(v.y + by);
 
@@ -397,6 +405,33 @@ export function mountBoard(
     g.globalAlpha = 1;
   };
 
+  const font = getComputedStyle(canvas).fontFamily;
+  /** A sign on square `i`, upright for whoever is looking. */
+  const sign = (i: number, text: string, name: string) => {
+    g.save();
+    g.translate(((i % W) + 0.5) * PX, (Math.floor(i / W) + 0.5) * PX);
+    g.rotate((-quarters * Math.PI) / 2);
+    g.font = `700 40px ${font}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = color(name);
+    g.fillText(text, 0, 2);
+    g.restore();
+  };
+  const paintPlates = (plates: FloorView['plates']) => {
+    plates.forEach(({ state, traps }, i) => {
+      if (state === 'broken') return fill(i, 'edge', 1);
+      if (state === 'hidden') return fill(i, 'bone', 0.14);
+      if (state === 'held') fill(i, 'brass', 0.5);
+      if (state === 'safe') fill(i, 'verd', 0.55);
+      if (state === 'trap' || state === 'sprung') fill(i, 'oxblood', 0.7);
+      if (state === 'safe') sign(i, '✓', 'bone');
+      if (state === 'trap') sign(i, '✕', 'bone');
+      if (traps != null)
+        sign(i, String(traps), ['ash', 'bone', 'brass-lit'][traps] ?? 'oxblood-lit');
+    });
+  };
+
   const paintFloor = () => {
     g.fillStyle = color('edge');
     g.fillRect(0, 0, sheet.width, sheet.height);
@@ -411,6 +446,7 @@ export function mountBoard(
       else if (difficult.has(i)) fill(i, 'verd', 0.28);
       else if (cover.has(i)) fill(i, 'brass', 0.16);
     }
+    if (marks?.plates) paintPlates(marks.plates);
     if (marks) {
       const m = marks;
       const each = (s: ReadonlySet<number>, f: (i: number) => void) =>
@@ -547,7 +583,8 @@ export function mountBoard(
         const root = new Group();
         root.add(body);
         scene.add(root);
-        root.scale.setScalar(scaleOf(p));
+        // Smaller on plates, so the numbers behind can still be read.
+        root.scale.setScalar(scaleOf(p) * (field.plated ? 0.72 : 1));
         f = {
           ...REST,
           key,
@@ -597,6 +634,8 @@ export function mountBoard(
     tracks.push({ from: performance.now() + wait, ms, run, end });
 
   const effects = makeEffects(scene, track);
+  const setPlates = field.plated && makePlates(scene, texture, W, H, color('line-lit'), track);
+  let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
   const animate = (): boolean => {
@@ -958,6 +997,11 @@ export function mountBoard(
     },
     setMarks(next) {
       marks = next;
+      if (setPlates && next.plates)
+        setPlates(
+          next.plates.map((p) => p.state),
+          lively,
+        );
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
@@ -1027,6 +1071,28 @@ export function mountBoard(
       if (timing) redraw();
       return timing;
     },
+    throwDie(natural, beside, pace) {
+      const d = (die ??= buildDie(color('bone'), color('edge'), font));
+      // On the viewer's side of the square, so the figure on it stays in view.
+      const spot = at(beside.x + 0.5, 0.62, beside.y + 0.5);
+      spot.x = Math.max(0.5, Math.min(W - 0.5, spot.x + Math.sin(angle) * 1.05));
+      spot.z = Math.max(0.5, Math.min(H - 0.5, spot.z + Math.cos(angle) * 1.05));
+      const settle = 950 * pace;
+      const move = d.throwTo(natural, spot, camera);
+      d.root.scale.setScalar(1);
+      scene.add(d.root);
+      track(0, settle, move);
+      if (natural === 20 || natural === 1)
+        effects.flash(spot, natural === 20 ? 'heal' : 'necrotic', settle, 18);
+      track(
+        settle + 900 * pace,
+        180,
+        (t) => d.root.scale.setScalar(Math.max(0.01, 1 - t)),
+        () => scene.remove(d.root),
+      );
+      redraw();
+      return settle;
+    },
     setLively(on) {
       lively = on;
       if (on) return;
@@ -1054,7 +1120,7 @@ export function mountBoard(
     },
     turn(n) {
       quarters += n;
-      dirtyWalls = true;
+      dirtyWalls = dirtyFloor = true;
       redraw();
     },
     pan(fromX, fromY, toX, toY) {
@@ -1068,7 +1134,7 @@ export function mountBoard(
     reset() {
       zoom = 1;
       quarters = canvas.clientWidth < canvas.clientHeight ? -1 : 0; // upright: party at the near end
-      dirtyWalls = true;
+      dirtyWalls = dirtyFloor = true;
       keepOnTable();
       redraw();
     },
@@ -1085,6 +1151,10 @@ export function mountBoard(
     dispose() {
       cancelAnimationFrame(frame);
       canvas.removeEventListener('webglcontextlost', onLost);
+      if (die) {
+        scene.add(die.root);
+        die.dispose();
+      }
       discard(scene);
       texture.dispose();
       renderer.dispose();

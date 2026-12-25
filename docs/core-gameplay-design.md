@@ -318,6 +318,27 @@ standard in Act 2, major/vault in Act 3). `Keeper of Doors` Blessing and some fe
 Puzzle failure never blocks progress — the door opens after resolution regardless; you just paid
 for the fumble.
 
+### 6.5 The Pressure Floor board (2026-12)
+
+The first puzzle to be played rather than rolled through, and the pattern for the rest: **thinking
+decides what is rolled, who rolls and what is at stake; the dice decide how well it goes.**
+Rules in `rooms/pressureFloor.ts`, numbers in `TUNING.PUZZLE.FLOOR`.
+
+- Cross an 8 by 5 floor. Plates stepped on show how many traps touch them. A way across without
+  traps always exists, and the first step can always be proved safe.
+- **A safe plate never asks for a roll.** Step: Acrobatics if it was a trap. Pin: Athletics if it
+  was a trap; the plate then bears weight, but its holder is out until the end. Study: always
+  Perception, one look per plate.
+- Failing hurts, and raises the danger, which makes every later spike hurt more. A failed leap also
+  drops nearby plates, never the last way across. No failure ends the room, and the last hero able
+  to act is never dropped.
+- **Natural 20:** leaping shows the next row, pinning wedges the plate for good, studying shows
+  every plate around. **Natural 1:** double danger, and neighbouring traps go off.
+- The choices open beside the plate and the result shows there too: the eye stays on the board.
+- Crossing always pays gear. *Run for it* swaps the board for the §6.2 checks and a plainer item.
+- Simulated at 55% a roll: careful play costs 7 to 14% of one hero's hit points by act, stepping
+  blindly 34 to 50%.
+
 ---
 
 ## 7. Forge Rooms
