@@ -59,8 +59,9 @@ class Builder {
   private rooms: Record<string, RoomNode> = {};
   private floors: string[][] = [];
   private counter = 0;
-  /** Per-kind "owed" weight: a kind not placed on a floor accrues its base weight, biasing its
-   * pick chance on later floors so the run never starves of shops / rests / events. */
+  /** Floors in a row each kind has gone unplaced, raising its pick chance on later floors so the
+   * run never starves of shops / rests / specials. Counted in floors, not in base weight: owing
+   * weight made common kinds snowball and all but erased the rare ones. */
   private debt: Partial<Record<RoomKind, number>> = {};
 
   constructor(
@@ -81,16 +82,16 @@ class Builder {
     const { totalFloors, branchingFactor } = this.config;
     const remaining = totalFloors - floor;
     if (floor <= Math.ceil(totalFloors * 0.25)) {
-      return Math.min(branchingFactor, prevCount + this.rng.nextInt(0, 1));
+      return Math.min(branchingFactor, Math.max(2, prevCount + this.rng.nextInt(0, 1)));
     }
     if (floor <= Math.ceil(totalFloors * 0.5)) {
       return Math.min(branchingFactor, prevCount + this.rng.nextInt(0, 2));
     }
     if (remaining <= Math.ceil(totalFloors * 0.25)) {
       if (remaining <= 2) return Math.max(1, prevCount - this.rng.nextInt(1, 2));
-      return Math.max(1, prevCount - this.rng.nextInt(0, 1));
+      return Math.max(2, prevCount - this.rng.nextInt(0, 1));
     }
-    return Math.max(2, prevCount + this.rng.nextInt(-1, 1));
+    return Math.min(branchingFactor, Math.max(3, prevCount));
   }
 
   /** Fill one floor's rooms from a debt-weighted bag over the floor's base weight table. */
@@ -109,8 +110,8 @@ class Builder {
       kinds.push(kind);
     }
     // Kinds the floor could have offered but didn't accrue debt.
-    for (const [kind, w] of base) {
-      if (!placed.has(kind)) this.debt[kind] = (this.debt[kind] ?? 0) + w;
+    for (const [kind] of base) {
+      if (!placed.has(kind)) this.debt[kind] = (this.debt[kind] ?? 0) + 1;
     }
     return kinds;
   }
@@ -129,11 +130,7 @@ class Builder {
     }
     // Extra cross-connections.
     for (const src of from) {
-      const wantsTwo =
-        to.length > from.length
-          ? this.rng.nextFloat() < 0.5
-          : to.length === from.length && this.rng.nextFloat() < this.config.convergenceRate;
-      if (wantsTwo) {
+      if (this.rng.nextFloat() < this.config.convergenceRate) {
         const options = to.filter((r) => !src.exits.includes(r.id));
         if (options.length > 0) {
           const dst = this.rng.choice(options);
@@ -220,21 +217,17 @@ class Builder {
       locked.add(target.id);
     };
 
-    /** Break BIG→BIG edges: demote the downstream neighbour, or the upstream room if the
-     * neighbour is a locked landmark. Two locked landmarks in a row are left as-is (rare). */
+    /** No BIG room leads only to more BIG rooms: there is always a fight on the way. Demotes an
+     * unlocked exit, or the room itself when every exit is a locked landmark. Breaking *every*
+     * BIG→BIG edge instead left no space for shops and specials between the landmarks. */
     const deCluster = (): void => {
       for (const room of Object.values(this.rooms)) {
         if (!BIG_ROOMS.has(room.kind)) continue;
-        for (const exitId of room.exits) {
-          const nb = this.rooms[exitId];
-          if (!BIG_ROOMS.has(nb.kind) || nb.kind === 'boss') continue;
-          if (!locked.has(nb.id)) {
-            nb.kind = 'combat';
-          } else if (!locked.has(room.id) && room.kind !== 'entrance') {
-            room.kind = 'combat';
-            break;
-          }
-        }
+        const exits = room.exits.map((id) => this.rooms[id]);
+        if (!exits.every((r) => BIG_ROOMS.has(r.kind))) continue;
+        const open = exits.find((r) => !locked.has(r.id));
+        if (open) open.kind = 'combat';
+        else if (!locked.has(room.id)) room.kind = 'combat';
       }
     };
 
@@ -393,6 +386,40 @@ class Builder {
       }
     }
 
+    // (c7) a merchant per act and, from act 2, two specials per act. Landmarks fill about half the
+    // map, so the bag alone almost never placed either. Only fights are converted, and only on a
+    // floor that keeps another one, so a route through combat always stays open.
+    const convert = (lo: number, hi: number, pick: (floor: number) => RoomKind | undefined) => {
+      const spots = [];
+      for (let f = lo; f <= hi; f++) {
+        const fights = roomsOnFloor(f).filter((r) => r.kind === 'combat');
+        if (fights.length > 1) spots.push(...fights);
+      }
+      if (spots.length === 0) return;
+      const room = this.rng.choice(spots);
+      const kind = pick(room.floor);
+      if (!kind) return;
+      room.kind = kind;
+      locked.add(room.id);
+    };
+    thirds.forEach(([lo, hi], act) => {
+      let shop = false;
+      for (let f = lo; f <= hi; f++) shop ||= roomsOnFloor(f).some((r) => r.kind === 'shop');
+      if (!shop) convert(lo, hi, () => 'shop');
+      for (let i = 0; act > 0 && i < 2 && specialCount < SPECIALS_BUDGET; i++) {
+        convert(lo, hi, (floor) => {
+          const fresh = roomTypeWeights(floor / N)
+            .map(([kind]) => kind)
+            .filter((k) => SPECIAL_KINDS.has(k) && !seenSpecials.has(k));
+          if (fresh.length === 0) return undefined;
+          const kind = this.rng.choice(fresh);
+          seenSpecials.add(kind);
+          specialCount += 1;
+          return kind;
+        });
+      }
+    });
+
     // (d) final de-cluster after the per-third guarantees. Only unlocked BIG rooms are demoted,
     // so guaranteed landmarks survive; a guaranteed↔guaranteed adjacency (both locked) is left.
     deCluster();
@@ -420,8 +447,8 @@ class Builder {
         (r.kind === 'puzzle' && r.variant === 'vault'));
     const TIER_BY_ACT = ['easy', 'medium', 'hard'] as const;
     const bossId = this.floors[this.floors.length - 1][0];
-    /** True iff every *unlocked* room still has an all-unlocked path to the boss — so no matter
-     * which room the party walks into, a lock can always be routed around, never dead-ended. */
+    /** True iff every room still has an all-unlocked path onward to the boss — so no matter which
+     * room the party walks into (or picks its way into), a lock can always be routed around. */
     const everyRoomEscapesUnlocked = (): boolean => {
       // BFS backward from the boss over reversed edges, never entering a locked room.
       const preds = new Map<string, string[]>();
@@ -438,7 +465,9 @@ class Builder {
           queue.push(p);
         }
       }
-      return Object.values(this.rooms).every((r) => r.lock || seen.has(r.id));
+      return Object.values(this.rooms).every(
+        (r) => seen.has(r.id) || (r.lock && r.exits.some((e) => seen.has(e))),
+      );
     };
     for (const [lo, hi] of thirds) {
       if (lo > hi) continue;
@@ -491,7 +520,11 @@ class Builder {
             queue.push(p);
           }
         }
-        return Object.values(this.rooms).every((r) => r.lock || seen.has(r.id));
+        return Object.values(this.rooms).every(
+          (r) =>
+            seen.has(r.id) ||
+            (r.lock && r.exits.some((e) => seen.has(e) && !r.guardedExits?.includes(e))),
+        );
       };
       for (const [lo, hi] of thirds) {
         if (lo > hi) continue;

@@ -604,6 +604,11 @@ option {
   grid-template-columns: minmax(0, 1fr);
   flex-shrink: 0;
 }
+.gt-combathead {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
 .gt-board {
   background: var(--edge);
   border: 3px solid var(--edge);
@@ -626,6 +631,44 @@ option {
   flex-basis: 100%;
   font-size: 1.15rem;
 }
+/* what is left of the turn; spent parts are struck through as well as dimmed */
+.gt-economy {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  font-weight: 600;
+  color: var(--brass-lit);
+}
+.gt-economy [data-spent='true'] {
+  color: var(--ash);
+  text-decoration: line-through;
+  font-weight: 400;
+}
+.gt-economy .gt-chip {
+  margin-left: auto;
+}
+.gt-foes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.25rem;
+  color: var(--bone-dim);
+}
+.gt-foes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+}
+.gt-foes b {
+  color: var(--bone);
+}
+.gt-foes__danger {
+  color: var(--oxblood-lit);
+  font-weight: 600;
+}
 .gt-auto {
   margin-left: auto;
 }
@@ -635,7 +678,7 @@ option {
     grid-template-rows: auto auto minmax(180px, 1fr);
     align-items: start;
   }
-  .gt-combat > .gt-initiative {
+  .gt-combat > .gt-combathead {
     grid-column: 1 / -1;
   }
   .gt-combat > .gt-board {

@@ -5,6 +5,8 @@
  * @module game/meta/metaStore
  */
 
+import { TUNING } from '../config/tuning';
+
 const META_KEY = 'grimtable_meta';
 
 export interface MetaState {
@@ -16,6 +18,15 @@ export interface MetaState {
   runsCompleted: number;
   runsWon: number;
   bestFloor: number;
+  /** Heirlooms bought with Echoes (the rest unlock from the tallies; see `meta/heirlooms`). */
+  heirlooms: string[];
+  /** Heirlooms packed for the next run. */
+  carried: string[];
+  monstersSlain: number;
+  elitesSlain: number;
+  /** Highest Burden the next run may be started at. Each win at the top opens one more. */
+  maxBurden: number;
+  bestBurdenWon: number;
 }
 
 export interface Boon {
@@ -81,6 +92,12 @@ const DEFAULT: MetaState = {
   runsCompleted: 0,
   runsWon: 0,
   bestFloor: 0,
+  heirlooms: [],
+  carried: [],
+  monstersSlain: 0,
+  elitesSlain: 0,
+  maxBurden: 0,
+  bestBurdenWon: 0,
 };
 
 let store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = (() => {
@@ -100,7 +117,13 @@ export function loadMeta(): MetaState {
     const raw = store?.getItem(META_KEY);
     if (!raw) return { ...DEFAULT };
     const parsed = JSON.parse(raw) as Partial<MetaState>;
-    return { ...DEFAULT, ...parsed, boons: { ...parsed.boons } };
+    return {
+      ...DEFAULT,
+      // Wins from before the Burden ladder existed still open its first rung.
+      maxBurden: (parsed.runsWon ?? 0) > 0 ? 1 : 0,
+      ...parsed,
+      boons: { ...parsed.boons },
+    };
   } catch {
     return { ...DEFAULT };
   }
@@ -138,6 +161,9 @@ export interface RunResult {
   floorsCleared: number;
   won: boolean;
   level: number;
+  burden?: number;
+  monstersSlain?: number;
+  elitesSlain?: number;
 }
 
 /** Credit currency + stats for a finished run. Returns the updated state and how much was earned. */
@@ -145,7 +171,9 @@ export function awardRunRewards(
   state: MetaState,
   result: RunResult,
 ): { state: MetaState; earned: number } {
-  const earned = result.floorsCleared * 12 + (result.won ? 250 : 0) + result.level * 6;
+  const burden = result.burden ?? 0;
+  const base = result.floorsCleared * 12 + (result.won ? 250 : 0) + result.level * 6;
+  const earned = Math.round(base * (1 + burden * TUNING.BURDEN.ECHOES));
   return {
     state: {
       ...state,
@@ -153,6 +181,12 @@ export function awardRunRewards(
       runsCompleted: state.runsCompleted + 1,
       runsWon: state.runsWon + (result.won ? 1 : 0),
       bestFloor: Math.max(state.bestFloor, result.floorsCleared + (result.won ? 1 : 0)),
+      monstersSlain: state.monstersSlain + (result.monstersSlain ?? 0),
+      elitesSlain: state.elitesSlain + (result.elitesSlain ?? 0),
+      maxBurden: result.won
+        ? Math.min(TUNING.BURDEN.MAX, Math.max(state.maxBurden, burden + 1))
+        : state.maxBurden,
+      bestBurdenWon: result.won ? Math.max(state.bestBurdenWon, burden) : state.bestBurdenWon,
     },
     earned,
   };

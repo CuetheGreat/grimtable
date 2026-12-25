@@ -41,6 +41,8 @@ export type CombatEvent =
   | { kind: 'death-save'; who: string; natural: number; result: 'success' | 'failure' | 'revive'; successes: number; failures: number }
   | { kind: 'dead'; who: string }
   | { kind: 'stabilized'; who: string }
+  /** A one-line beat with no roll behind it (an enrage, a recharge, a legendary resistance). */
+  | { kind: 'note'; who: string; text: string }
   | { kind: 'defeated'; who: string; xp: number }
   | { kind: 'concentration'; who: string; spell: string; broken: boolean; dc?: number }
   | {

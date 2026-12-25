@@ -13,7 +13,7 @@ export interface DungeonConfig {
   totalFloors: number;
   /** Max rooms per floor. */
   branchingFactor: number;
-  /** Probability of an extra cross-connection between same-width floors (0..1). */
+  /** Probability that a room gets a second exit when the next floor has one to offer (0..1). */
   convergenceRate: number;
   /** A rest room is forced onto this floor cadence (every N floors). */
   restEveryFloors: number;
@@ -22,7 +22,7 @@ export interface DungeonConfig {
 export const DEFAULT_DUNGEON: DungeonConfig = {
   totalFloors: 15,
   branchingFactor: 3,
-  convergenceRate: 0.3,
+  convergenceRate: 0.6,
   restEveryFloors: 5,
 };
 

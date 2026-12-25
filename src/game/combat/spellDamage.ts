@@ -6,7 +6,7 @@
  * @module game/combat/spellDamage
  */
 
-import { Character } from '../../engine/character';
+import { Character, type ConditionSave } from '../../engine/character';
 import { Monster } from './Monster';
 import type { GridEncounter } from './GridEncounter';
 import type { CombatLog } from './events';
@@ -57,7 +57,7 @@ export function dealDamage(
   } else {
     // Monster damage resistance / immunity / vulnerability, symmetric with the PC branch above.
     dmg = Math.floor(dmg * ref.damageMultiplier(damageType));
-    ref.takeDamage(dmg);
+    ref.takeDamage(dmg, damageType);
     if (ref.isDown()) log.push({ kind: 'defeated', who: ref.name, xp: ref.xp });
   }
 }
@@ -85,12 +85,12 @@ export function concentrationCheckOnDamage(ref: Character, dmg: number, log: Com
   }
 }
 
-/** Heals a target (Character only in practice) and logs nothing structured beyond the caller's event. */
+/** Heals a target and returns the hit points it actually got back. Logs nothing. */
 export function healTarget(enc: GridEncounter, targetId: string, amount: number): number {
   const slot = enc.slot(targetId);
   if (!slot) return 0;
-  if (slot.ref instanceof Character) return slot.ref.heal(Math.max(0, Math.floor(amount)));
-  return slot.ref.heal(Math.max(0, Math.floor(amount)));
+  const before = slot.ref.hp;
+  return slot.ref.heal(Math.max(0, Math.floor(amount))) - before;
 }
 
 /**
@@ -102,7 +102,7 @@ export function applyCondition(
   targetId: string,
   condition: string,
   log: CombatLog,
-  opts?: { roundsRemaining?: number },
+  opts?: { roundsRemaining?: number; save?: ConditionSave },
 ): boolean {
   const slot = enc.slot(targetId);
   if (!slot) return false;
@@ -114,10 +114,8 @@ export function applyCondition(
       log.push({ kind: 'condition', who: slot.ref.name, condition, applied: false, note: 'immune' });
       return false;
     }
-    slot.ref.addCondition(condition, { roundsRemaining: opts?.roundsRemaining });
-  } else {
-    slot.ref.addCondition(condition, { roundsRemaining: opts?.roundsRemaining });
   }
+  slot.ref.addCondition(condition, opts);
   log.push({ kind: 'condition', who: slot.ref.name, condition, applied: true });
   return true;
 }

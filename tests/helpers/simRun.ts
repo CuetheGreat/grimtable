@@ -232,6 +232,8 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       const dep = gsm.availableActions().find((a) => a.type === 'stashDeposit');
       await gsm.execute(dep ?? { type: 'leaveStash' });
       if (gsm.snapshot().phase === 'stash') await gsm.execute({ type: 'leaveStash' });
+    } else if (snap.phase === 'spoils') {
+      await gsm.execute({ type: 'spoilsChoose', index: 0 });
     } else if (snap.phase === 'reliquary') {
       await gsm.execute({ type: 'reliquaryChoose', index: 0 });
     } else if (snap.phase === 'boundAlly') {

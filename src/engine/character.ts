@@ -39,6 +39,13 @@ export interface Condition {
   name: string;
   level?: number;
   roundsRemaining?: number;
+  /** Repeated at the end of each of the creature's turns; a success ends the condition. */
+  save?: ConditionSave;
+}
+
+export interface ConditionSave {
+  ability: Ability;
+  dc: number;
 }
 
 /**
@@ -51,7 +58,7 @@ export interface Condition {
 export function addConditionToList(
   conditions: Condition[],
   name: string,
-  options?: { level?: number; roundsRemaining?: number },
+  options?: { level?: number; roundsRemaining?: number; save?: ConditionSave },
 ): Condition[] {
   const existing = conditions.find((c) => c.name === name);
   if (name === 'Exhaustion') {
@@ -71,9 +78,11 @@ export function addConditionToList(
   }
   return [
     ...conditions,
-    options?.roundsRemaining !== undefined
-      ? { name, roundsRemaining: options.roundsRemaining }
-      : { name },
+    {
+      name,
+      ...(options?.roundsRemaining !== undefined && { roundsRemaining: options.roundsRemaining }),
+      ...(options?.save && { save: options.save }),
+    },
   ];
 }
 
@@ -885,7 +894,10 @@ export class Character {
     return { rolls, hpGained };
   }
 
-  addCondition(name: string, options?: { level?: number; roundsRemaining?: number }): void {
+  addCondition(
+    name: string,
+    options?: { level?: number; roundsRemaining?: number; save?: ConditionSave },
+  ): void {
     this.conditions = addConditionToList(this.conditions, name, options);
   }
 

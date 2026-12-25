@@ -83,12 +83,8 @@ describe('applyBoons', () => {
   test('Veteran adds gold; Field Kit adds potions; Hardy bumps HP; Quartermaster equips', () => {
     const party = new Party({ members: [pc('Bram'), pc('Wren', { characterClass: 'Wizard', ac: 11 })], gold: 0 });
     const meta = {
-      version: 1 as const,
-      currency: 0,
+      ...loadMeta(),
       boons: { veteran: 2, 'field-kit': 1, hardy: 1, armored: 1, 'second-breath': 2 },
-      runsCompleted: 0,
-      runsWon: 0,
-      bestFloor: 0,
     };
     const hpBefore = party.members[0].maxHP;
     const eff = applyBoons(party, meta);

@@ -50,6 +50,13 @@ import type {
   Open5eFeat,
   Open5eSpecies,
 } from '../../../engine/srdTypes';
+import {
+  HEIRLOOMS,
+  applyHeirloomPicks,
+  heirloomOptions,
+  type CreationHeirloom,
+  type HeirloomPicks,
+} from '../../../game/meta/heirlooms';
 import { sanitizeName } from '../../../game/textUtils';
 import { Sigil } from '../../art/Sigil';
 import { Crest } from '../../art/Crest';
@@ -346,12 +353,20 @@ export interface PartyWizardProps {
   runSeed: string;
   /** Extra rerolls per PC granted by the Auspicious Start meta boon. */
   bonusRerolls?: number;
+  /** Heirlooms packed for this run; some are assigned to one adventurer on the review page. */
+  carried?: string[];
   /** Back out of creation to the start screen. */
   onCancel: () => void;
   onComplete: (party: Party) => void;
 }
 
-export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }: PartyWizardProps) {
+export function PartyWizard({
+  runSeed,
+  bonusRerolls = 0,
+  carried = [],
+  onCancel,
+  onComplete,
+}: PartyWizardProps) {
   const maxRerolls = BASE_REROLLS + bonusRerolls;
   const { data: index, loading, error } = useSrdIndex();
   const narrow = useIsNarrow();
@@ -723,6 +738,7 @@ export function PartyWizard({ runSeed, bonusRerolls = 0, onCancel, onComplete }:
       <PartyReview
         party={review}
         seed={runSeed}
+        carried={carried}
         onEdit={() => setReview(null)}
         onDescend={() => onComplete(review)}
       />
@@ -1219,17 +1235,34 @@ function fmtMod(m: number): string {
 }
 
 /** Final check before committing: the four built sheets, headline numbers only. */
+const CREATION_HEIRLOOMS: CreationHeirloom[] = [
+  'cross-class',
+  'expanded-armory',
+  'veterans-background',
+];
+
 function PartyReview({
   party,
   seed,
+  carried,
   onEdit,
   onDescend,
 }: {
   party: Party;
   seed: string;
+  carried: string[];
   onEdit: () => void;
   onDescend: () => void;
 }) {
+  const [picks, setPicks] = useState<HeirloomPicks>(() => {
+    const first = party.members[0];
+    return Object.fromEntries(
+      CREATION_HEIRLOOMS.filter((id) => carried.includes(id)).map((id) => [
+        id,
+        { pc: first.name, option: heirloomOptions(id, first)[0].value },
+      ]),
+    );
+  });
   return (
     <div className="gt-screen">
       <header className="gt-topbar gt-gutter">
@@ -1250,11 +1283,56 @@ function PartyReview({
           ))}
         </div>
 
+        {CREATION_HEIRLOOMS.map((id) => {
+          const pick = picks[id];
+          const pc = pick && party.member(pick.pc);
+          if (!pick || !pc) return null;
+          const heirloom = HEIRLOOMS.find((h) => h.id === id)!;
+          const set = (next: { pc: string; option: string }) =>
+            setPicks((prev) => ({ ...prev, [id]: next }));
+          return (
+            <fieldset key={id} style={S.heirloom}>
+              <legend style={S.label}>{heirloom.name}</legend>
+              <p style={{ ...S.dim, margin: 0 }}>{heirloom.desc}</p>
+              <div style={S.row3}>
+                <Select
+                  label="Adventurer"
+                  value={pick.pc}
+                  options={party.members.map((m) => m.name)}
+                  onChange={(name) =>
+                    set({ pc: name, option: heirloomOptions(id, party.member(name)!)[0].value })
+                  }
+                />
+                <label style={S.field}>
+                  <span style={S.label}>Takes</span>
+                  <select
+                    value={pick.option}
+                    onChange={(e) => set({ ...pick, option: e.target.value })}
+                    style={S.input}
+                  >
+                    {heirloomOptions(id, pc).map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+          );
+        })}
+
         <div style={{ ...S.footer, marginTop: 'var(--space-xl)' }}>
           <button className="gt-btn gt-btn--quiet" onClick={onEdit}>
             ‹ Keep editing
           </button>
-          <button className="gt-btn gt-btn--primary" onClick={onDescend}>
+          <button
+            className="gt-btn gt-btn--primary"
+            onClick={() => {
+              applyHeirloomPicks(party, picks);
+              onDescend();
+            }}
+          >
             Descend
           </button>
         </div>
@@ -1619,6 +1697,14 @@ const S: Record<string, React.CSSProperties> = {
   field: { display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 150px', minWidth: 0 },
   label: { fontWeight: 600, fontSize: '0.98rem' },
   input: { width: '100%' },
+  heirloom: {
+    border: '1px solid var(--line-lit)',
+    borderRadius: 6,
+    margin: 'var(--space-md) 0 0',
+    padding: '0.8rem 1rem 1rem',
+    display: 'grid',
+    gap: '0.6rem',
+  },
   row3: { display: 'flex', gap: 'var(--space-md)', flexWrap: 'wrap' },
   scores: { display: 'flex', gap: 6, paddingBottom: 3 },
   scoreCell: {

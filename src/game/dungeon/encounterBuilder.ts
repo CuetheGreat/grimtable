@@ -13,13 +13,14 @@ import {
 } from '../../engine/encounter';
 import { entriesForCRRange, loadStatBlock, type MonsterIndexEntry, type SrdStatBlock } from '../../data/monsterSource';
 import { Monster } from '../combat/Monster';
+import { ELITE_AFFIXES } from '../combat/eliteAffixes';
 
 import { TUNING } from '../config/tuning';
 
 
 /** A CR window appropriate for a party of `avgLevel`. */
 function crWindow(avgLevel: number, kind: 'combat' | 'elite' | 'boss'): [number, number] {
-  if (kind === 'boss') return [Math.max(1, avgLevel - 1), avgLevel + 4];
+  if (kind === 'boss') return [Math.max(1, avgLevel - 1), avgLevel + TUNING.BOSS.APEX_OVER[1]];
   if (kind === 'elite') return [Math.max(0.5, avgLevel / 3), avgLevel + 1];
   return [Math.max(0.125, avgLevel / 6), Math.max(1, avgLevel * 0.75)];
 }
@@ -38,7 +39,15 @@ export interface BuiltEncounter {
 export async function buildEncounter(
   partyLevels: number[],
   target: EncounterDifficulty,
-  opts: { seed: string; kind: 'combat' | 'elite' | 'boss'; maxMonsters?: number },
+  opts: {
+    seed: string;
+    kind: 'combat' | 'elite' | 'boss';
+    maxMonsters?: number;
+    /** Run-difficulty multipliers (Burden, Mercenary Contract). */
+    budgetMult?: number;
+    damageMult?: number;
+    hpMult?: number;
+  },
 ): Promise<BuiltEncounter> {
   const rng = new Seed(`${opts.seed}:encounter`);
   const avgLevel = partyLevels.reduce((a, b) => a + b, 0) / partyLevels.length;
@@ -53,8 +62,12 @@ export async function buildEncounter(
   const chosen: MonsterIndexEntry[] = [];
 
   if (opts.kind === 'boss') {
-    const apexPool = pool.filter((e) => e.cr >= avgLevel).sort((a, b) => b.cr - a.cr);
-    chosen.push(apexPool[0] ?? pool.sort((a, b) => b.cr - a.cr)[0]);
+    // Any creature clearly above the party can be the boss, so the last room isn't the same
+    // stat block every run.
+    const apexPool = pool.filter((e) => e.cr >= avgLevel + TUNING.BOSS.APEX_OVER[0]);
+    chosen.push(
+      apexPool.length ? rng.choice(apexPool) : pool.reduce((a, b) => (b.cr > a.cr ? b : a)),
+    );
   }
 
   // Stop once the multiplier-adjusted XP reaches the (budget-scaled) target threshold.
@@ -62,7 +75,9 @@ export async function buildEncounter(
   const targetXP =
     { trivial: 0, easy: thresholds.easy, medium: thresholds.medium, hard: thresholds.hard, deadly: thresholds.deadly }[
       target
-    ] * TUNING.ENCOUNTER_BUDGET_SCALE;
+    ] *
+    TUNING.ENCOUNTER_BUDGET_SCALE *
+    (opts.budgetMult ?? 1);
 
   let guard = 0;
   while (chosen.length < cap && guard++ < 40) {
@@ -77,13 +92,27 @@ export async function buildEncounter(
   // Label duplicates.
   const nameCounts = new Map<string, number>();
   const monsters: Monster[] = [];
+  const leader = chosen.reduce((a, b) => (b.cr > a.cr ? b : a));
+  const affix = opts.kind === 'elite' ? rng.choice(ELITE_AFFIXES) : undefined;
+  let led = false;
   for (const entry of chosen) {
     const block = (await loadStatBlock(entry.slug)) as SrdStatBlock | null;
     if (!block) continue;
     const n = (nameCounts.get(entry.name) ?? 0) + 1;
     nameCounts.set(entry.name, n);
     const total = chosen.filter((e) => e.name === entry.name).length;
-    monsters.push(new Monster(block, { instanceLabel: total > 1 ? `${entry.name} ${n}` : entry.name }));
+    const leads: boolean = entry === leader && !led;
+    led ||= leads;
+    const boss = leads && opts.kind === 'boss';
+    monsters.push(
+      new Monster(block, {
+        instanceLabel: total > 1 ? `${entry.name} ${n}` : entry.name,
+        affix: leads ? affix : undefined,
+        boss,
+        damageMult: (opts.damageMult ?? 1) * (boss ? TUNING.BOSS.DAMAGE : 1),
+        hpMult: (opts.hpMult ?? 1) * (boss ? TUNING.BOSS.HP : 1),
+      }),
+    );
   }
 
   const finalXP = monsters.reduce((sum, m) => sum + m.xp, 0);

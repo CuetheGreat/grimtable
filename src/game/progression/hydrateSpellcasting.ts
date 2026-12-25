@@ -71,9 +71,16 @@ export async function hydrateSpellcasting(character: Character): Promise<void> {
   const cantrips = [...classSpells.filter((s) => s.level === 0)].sort(byRank);
   // Paladin/Ranger genuinely get no cantrips; otherwise fall back to a sane count if the table is missing.
   const cantripFallback = tier === 'half' ? 0 : Math.min(6, cantrips.length);
-  character.cantripsKnown = cantrips
-    .slice(0, cantripCap > 0 ? cantripCap : cantripFallback)
-    .map((s) => s.slug);
+  // Keep cantrips from outside the class (Magic Initiate, a lineage, Cross-Class Training): this
+  // runs again on every level-up. The class's own picks only ever grow, so the union adds nothing.
+  character.cantripsKnown = [
+    ...new Set([
+      ...cantrips
+        .slice(0, cantripCap > 0 ? cantripCap : cantripFallback)
+        .map((s) => s.slug),
+      ...(character.cantripsKnown ?? []),
+    ]),
+  ];
 
   const leveled = [...classSpells]
     .filter((s) => s.level >= 1 && s.level <= Math.max(1, highestSlot))

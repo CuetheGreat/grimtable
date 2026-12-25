@@ -109,7 +109,9 @@ export function RunScreen() {
       ? 'Elite toll'
       : snapshot.phase === 'gate'
         ? 'Locked door'
-        : roomLabel(room.kind);
+        : snapshot.phase === 'spoils'
+          ? 'Spoils'
+          : roomLabel(room.kind);
 
   return (
     <KeybindProvider>
@@ -126,6 +128,7 @@ export function RunScreen() {
             <Readout value={snapshot.stats.roomsCleared} label="rooms" />
             <Readout value={snapshot.stats.xpEarned} label="XP" />
             <Readout value={snapshot.gold} label="gp" />
+            {snapshot.burden > 0 && <Readout value={snapshot.burden} label="Burden" />}
             {snapshot.favor > 0 && <Readout value={snapshot.favor} label="Favor" />}
             {snapshot.emberstone > 0 && <Readout value={snapshot.emberstone} label="Emberstone" />}
             <DreadMeter value={dread} />
@@ -168,6 +171,8 @@ export function RunScreen() {
 
               {inCombat ? (
                 <CombatView />
+              ) : snapshot.phase === 'spoils' ? (
+                <SpoilsView />
               ) : snapshot.phase === 'shop' ? (
                 <ShopView />
               ) : snapshot.phase === 'rest' ? (
@@ -344,7 +349,11 @@ function fxForEvent(e: CombatEvent): Fx[] {
       return [mkFx(e.target, 'dmg', `${e.damage}`, 1)];
     case 'save':
       if (e.ability === 'heal' && e.total > 0) return [mkFx(e.who, 'heal', `+${e.total}`, 0)];
-      return [];
+      {
+        // Save-based damage only appears in the effect text: "Fire Breath (24 fire)".
+        const dmg = /\((\d+) [a-z]/i.exec(e.effect)?.[1];
+        return dmg ? [mkFx(e.who, 'dmg', dmg, 1)] : [];
+      }
     case 'defeated':
       return [mkFx(e.who, 'xp', `+${e.xp} xp`, 0)];
     case 'downed':
@@ -781,6 +790,10 @@ function CombatView() {
   const zoneCells = aimKind === 'aoe' ? EMPTY_ZONE : (pending?.zone ?? zoneHint);
   const zoneSet = new Set(zoneCells.map((p) => p.y * bf.width + p.x));
   const tokenAt = new Map(combat.tokens.map((c) => [c.y * bf.width + c.x, c]));
+  // Squares a foe's announced area attack would cover as the board stands now.
+  const dangerSet = new Set(
+    combat.intents.flatMap((i) => (i.special?.zone ?? []).map((p) => p.y * bf.width + p.x)),
+  );
 
   const readLocal = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
     const el = gridRef.current;
@@ -857,7 +870,10 @@ function CombatView() {
 
   return (
     <div className="gt-combat">
-      <InitiativeStrip order={combat.order} activeId={actorId} />
+      <div className="gt-combathead">
+        <InitiativeStrip order={combat.order} activeId={actorId} />
+        <FoeBrief tokens={combat.tokens} intents={intentByMonster} />
+      </div>
       <div
         ref={gridRef}
         className="gt-board"
@@ -964,6 +980,7 @@ function CombatView() {
             onHoveredPath: pathCells.has(i),
             hoveredStepProvokes: provokeCells.has(i),
             inThreat: threatSet.has(i),
+            inDanger: dangerSet.has(i),
           });
           const ovStyle = overlayStyle(ov);
           const chipAnchor =
@@ -1127,9 +1144,23 @@ function CombatView() {
           </div>
         ) : combat.turn?.isPC ? (
           <>
+            <div className="gt-economy">
+              <span data-spent={!combat.turn.actionLeft}>Action</span>
+              <span data-spent={!combat.turn.bonusLeft}>Bonus action</span>
+              <span data-spent={combat.turn.feetLeft <= 0}>{combat.turn.feetLeft} ft</span>
+              {/* Up here because a caster's spell list would push it off the screen. */}
+              <button
+                className="gt-chip"
+                onClick={() =>
+                  execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End turn' } })
+                }
+              >
+                End turn
+              </button>
+            </div>
             {groups.map((g) => (
               <div key={g.title} className="gt-orders__group">
-                {g.title && <span className="gt-eyebrow">{g.title}</span>}
+                <span className="gt-eyebrow">{g.title}</span>
                 {g.actions.map((a) => {
                   const chip = (
                     <button
@@ -1222,18 +1253,22 @@ const uniq = (xs: string[]) => [...new Set(xs)];
 /** Collapse `combat.choices` (one per action×target) to one entry per action for the tray.
  *  Exported for unit testing -- pure function, no React/DOM needed. */
 export function groupByAction(
-  choices: CombatChoice[],
+  all: CombatChoice[],
 ): Array<{ title: string; actions: TrayAction[] }> {
+  // Anything that spends the bonus action sits together, so the player can see the turn has two
+  // halves. A potion is here even when a Quick-Draw Belt makes it free.
+  const isBonus = (c: CombatChoice) => !!c.bonus || c.kind === 'potion';
+  const bonus = all.filter(isBonus);
+  const choices = all.filter((c) => !isBonus(c));
   const attacks = choices.filter(
     (c): c is Extract<CombatChoice, { kind: 'attack' }> => c.kind === 'attack',
   );
   const casts = choices.filter(
     (c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast',
   );
-  const flat = choices.filter((c) =>
-    ['move', 'dash', 'disengage', 'dodge', 'rage', 'secondWind'].includes(c.kind),
+  const flat = ['move', 'dash', 'disengage', 'dodge', 'rage', 'secondWind'].flatMap((kind) =>
+    choices.filter((c) => c.kind === kind),
   );
-  const endTurn = choices.filter((c) => c.kind === 'endTurn');
   const asFlat = (list: CombatChoice[]): TrayAction[] =>
     list.map((c, i) => ({
       key: `${c.kind}-${i}`,
@@ -1288,13 +1323,20 @@ export function groupByAction(
   // Collapse every choice of one kind into a single tray action, one sub-choice per target
   // (the same one-action-many-targets shape as attacks/casts). Bardic Inspiration, Healer's
   // Kit, Divine Spark and Flurry of Blows all use this.
-  const targetGroup = (kind: CombatChoice['kind'], key: string, label: string): TrayAction[] => {
-    const subs = choices.filter((c) => c.kind === kind);
+  const targetGroup = (
+    kind: CombatChoice['kind'],
+    key: string,
+    label: string,
+    from = choices,
+  ): TrayAction[] => {
+    const subs = from.filter((c) => c.kind === kind);
     if (subs.length === 0) return [];
+    const first = subs[0];
     return [
       {
         key,
         label,
+        preview: 'preview' in first ? first.preview : undefined,
         subChoices: subs,
         targetIds: uniq(subs.flatMap(targetsOf)),
         noTarget: false,
@@ -1305,9 +1347,44 @@ export function groupByAction(
   // Dragonborn Breath Weapon: `choices()` emits a single entry with the aim square already
   // picked, so it fires on one click like Dash / Second Wind.
   const breathWeapon = choices.filter((c) => c.kind === 'breathWeapon');
+  const surge = choices.filter((c) => c.kind === 'actionSurge');
+  const shoves = choices.filter((c) => c.kind === 'shove');
+  const potions = bonus.filter((c) => c.kind === 'potion');
 
   return [
-    { title: 'Attack', actions: [...attackActions, ...asFlat(breathWeapon)] },
+    {
+      title: 'Attack',
+      actions: [
+        ...attackActions,
+        ...asFlat(breathWeapon),
+        ...targetGroup('shove', 'shove', 'Shove', shoves.filter((c) => c.push)),
+        ...targetGroup('shove', 'trip', 'Trip', shoves.filter((c) => !c.push)),
+        ...asFlat(surge),
+      ],
+    },
+    {
+      title: 'Bonus action',
+      actions: [
+        ...asFlat(
+          bonus.filter((c) =>
+            ['rage', 'secondWind', 'dash', 'disengage', 'battery'].includes(c.kind),
+          ),
+        ),
+        ...castActions(
+          bonus.filter((c): c is Extract<CombatChoice, { kind: 'cast' }> => c.kind === 'cast'),
+        ),
+        ...targetGroup('bardicInspiration', 'bardicInspiration', 'Bardic Inspiration', bonus),
+        ...targetGroup('flurryOfBlows', 'flurryOfBlows', 'Flurry of Blows', bonus),
+        ...uniq(potions.map((c) => c.itemName)).flatMap((name) =>
+          targetGroup(
+            'potion',
+            `potion-${name}`,
+            name,
+            potions.filter((c) => c.itemName === name),
+          ),
+        ),
+      ],
+    },
     {
       title: 'Support',
       actions: [
@@ -1324,8 +1401,13 @@ export function groupByAction(
         ...targetGroup('flurryOfBlows', 'flurryOfBlows', 'Flurry of Blows'),
       ],
     },
-    { title: 'Move', actions: asFlat(flat) },
-    { title: '', actions: asFlat(endTurn) },
+    {
+      title: 'Move',
+      actions: [
+        ...asFlat(flat),
+        ...targetGroup('reposition', 'reposition', 'Swap places with an ally'),
+      ],
+    },
   ].filter((g) => g.actions.length > 0);
 }
 
@@ -1406,6 +1488,8 @@ export interface CellOverlay {
   move: MoveTint;
   /** Inside the hovered enemy's threat wash. Composes with `move` — a cell can be both. */
   threat: boolean;
+  /** Inside an area attack a foe has announced for its next turn. */
+  danger?: boolean;
 }
 
 /**
@@ -1423,12 +1507,13 @@ export function resolveCellOverlay(input: {
   onHoveredPath: boolean;
   hoveredStepProvokes: boolean;
   inThreat: boolean;
+  inDanger?: boolean;
 }): CellOverlay {
   if (input.isWall) return { move: 'none', threat: false };
   let move: MoveTint = 'none';
   if (input.onHoveredPath) move = input.hoveredStepProvokes ? 'provoke' : 'safe';
   else if (input.reachable) move = input.squareProvokes ? 'provoke' : 'safe';
-  return { move, threat: input.inThreat };
+  return { move, threat: input.inThreat, ...(input.inDanger && { danger: true }) };
 }
 
 /**
@@ -1444,6 +1529,10 @@ export function overlayStyle(o: CellOverlay): {
   let backgroundImage: string | undefined;
   let boxShadow: string | undefined;
   let outline: string | undefined;
+  if (o.danger) {
+    backgroundImage =
+      'repeating-linear-gradient(-45deg, var(--oxblood) 0 3px, transparent 3px 9px)';
+  }
   if (o.threat) {
     boxShadow = 'inset 0 0 0 999px color-mix(in srgb, var(--oxblood) 30%, transparent)';
   }
@@ -1488,6 +1577,44 @@ export function hoveredPath(
 }
 
 /** Which token ids a choice would affect, so a hover can preview it before it's played. */
+/** The foes worth reading before you act: bosses, elites, and anything about to use an area attack. */
+function FoeBrief({
+  tokens,
+  intents,
+}: {
+  tokens: CombatToken[];
+  intents: Map<string, MonsterIntent>;
+}) {
+  const lines = tokens
+    .filter((t) => t.side === 'monsters' && !t.down)
+    .map((t) => ({ t, i: intents.get(t.id) }))
+    .filter(({ t, i }) => t.traits?.length || i?.special || i?.charged);
+  if (lines.length === 0) return null;
+  return (
+    <ul className="gt-foes" aria-label="What the enemy can do">
+      {lines.map(({ t, i }) => (
+        <li key={t.id}>
+          <b>{t.id}</b>
+          {i?.special && (
+            <span className="gt-foes__danger">
+              {i.special.name} next, {i.special.ability.toUpperCase()} save {i.special.dc}
+              {i.special.condition ? ` or ${i.special.condition}` : ''}. Catches{' '}
+              {i.special.targetIds.join(', ')}
+              {i.special.targetIds.length > 1 ? '. It follows you, so spread out.' : '.'}
+            </span>
+          )}
+          {!i?.special && i?.charged && (
+            <span className="gt-foes__danger">{i.charged} is ready. Spread out.</span>
+          )}
+          {t.traits?.map((x) => (
+            <span key={x}>{x}</span>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function targetsOf(choice: CombatChoice): string[] {
   if (choice.kind === 'attack') return [choice.targetId];
   if (choice.kind === 'cast') return choice.targetIds;
@@ -1495,7 +1622,10 @@ function targetsOf(choice: CombatChoice): string[] {
     choice.kind === 'bardicInspiration' ||
     choice.kind === 'healKit' ||
     choice.kind === 'divineSpark' ||
-    choice.kind === 'flurryOfBlows'
+    choice.kind === 'flurryOfBlows' ||
+    choice.kind === 'potion' ||
+    choice.kind === 'shove' ||
+    choice.kind === 'reposition'
   ) {
     return [choice.targetId];
   }
@@ -1548,6 +1678,7 @@ type CombatToken = {
   art?: string;
   img?: string;
   conditions?: string[];
+  traits?: string[];
 };
 
 /* ---- condition badges (shared by combat tokens and the party panel) ---- */
@@ -1882,6 +2013,59 @@ function PartyCard({ c, active }: { c: Character; active: boolean }) {
   );
 }
 
+/** The Fate Token's one use: shown wherever there is something to reroll. */
+function FateReroll() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot?.canReroll) return null;
+  return (
+    <button
+      className="gt-btn gt-btn--arcane"
+      style={S.leave}
+      onClick={() => execute({ type: 'fateReroll' })}
+    >
+      Spend the Fate Token to reroll
+    </button>
+  );
+}
+
+function SpoilsView() {
+  const { snapshot, execute } = useGame();
+  if (!snapshot?.spoils) return null;
+  return metaFrame(
+    'elite',
+    'Take one',
+    <>
+      {snapshot.spoils.map((s, i) => (
+        <button
+          key={i}
+          className="gt-choice"
+          onClick={() => {
+            sfxCoin();
+            execute({ type: 'spoilsChoose', index: i });
+          }}
+        >
+          {s.kind === 'item' ? (
+            <>
+              <span className="gt-choice__name">
+                <span style={{ color: RARITY_TONE[s.item.rarity as Rarity] }}>{s.item.name}</span>
+              </span>
+              <span className="gt-choice__desc">
+                {s.item.note} <i>({[s.item.rarity, s.item.slot].filter(Boolean).join(' ')})</i>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="gt-choice__name">{s.gold} gp</span>
+              <span className="gt-choice__desc">And {s.emberstone} Emberstone for the forge.</span>
+            </>
+          )}
+        </button>
+      ))}
+      <FateReroll />
+    </>,
+  );
+}
+
 function ShopView() {
   const { snapshot, execute } = useGame();
   if (!snapshot) return null;
@@ -1923,6 +2107,7 @@ function ShopView() {
           })}
           {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
         </div>
+        <FateReroll />
 
         <button
           className="gt-btn gt-btn--quiet"
@@ -3284,6 +3469,7 @@ function logTone(e: CombatEvent): string {
     case 'turn':
       return 'var(--ash)';
     case 'reaction':
+    case 'note':
       return 'var(--brass-lit)';
     default:
       return 'var(--bone-dim)';
@@ -3409,6 +3595,8 @@ function formatEvent(e: CombatEvent): string {
       return `${e.who} ${e.broken ? 'loses' : 'begins'} concentration on ${e.spell}.`;
     case 'reaction':
       return `${e.who} reacts — ${e.reaction}${e.detail ? ` (${e.detail})` : ''}.`;
+    case 'note':
+      return `${e.who} ${e.text}.`;
     case 'condition':
       return `${e.who}: ${e.condition}${e.applied ? '' : ` (${e.note ?? 'no effect'})`}`;
     case 'move':

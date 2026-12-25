@@ -116,6 +116,22 @@ describe('templates', () => {
     expect(sq).toHaveLength(25); // 5x5 quarter of the 9x9
   });
 
+  test('a diagonal cone has no holes: nobody inside it is missed', () => {
+    const o = { x: 1, y: 1 };
+    const sq = templateSquares({ shape: 'cone', lengthFt: 45 }, o, { x: 5, y: 5 }, BOUNDS);
+    const hit = new Set(sq.map(ckey));
+    const holes = Array.from({ length: BOUNDS.width * BOUNDS.height }, (_, i) => ({
+      x: i % BOUNDS.width,
+      y: Math.floor(i / BOUNDS.width),
+    })).filter(
+      (c) =>
+        !hit.has(ckey(c)) &&
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([x, y]) => hit.has(ckey({ x: c.x + x, y: c.y + y }))),
+    );
+    expect(holes).toEqual([]);
+    expect(hit.has(ckey({ x: 2, y: 3 }))).toBe(true);
+  });
+
   test('a 15-ft cone aimed east widens with distance and excludes the origin', () => {
     const sq = templateSquares({ shape: 'cone', lengthFt: 15 }, { x: 5, y: 5 }, { x: 6, y: 5 }, BOUNDS);
     expect(sq).not.toContainEqual({ x: 5, y: 5 });

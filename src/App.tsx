@@ -9,6 +9,7 @@ import { HubScreen } from './ui/screens/HubScreen';
 import { AboutScreen } from './ui/screens/AboutScreen';
 import { GameProvider, useGame } from './ui/context/GameContext';
 import { boonRank } from './game/meta/metaStore';
+import { TUNING } from './game/config/tuning';
 import { Sigil } from './ui/art/Sigil';
 import { Tip } from './ui/art/Tip';
 import { Wipe } from './ui/art/Wipe';
@@ -37,10 +38,15 @@ const ROSTER = [
   'Wizard',
 ];
 
+const { DAMAGE, BUDGET, ECHOES } = TUNING.BURDEN;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
 function Shell() {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [seedInput, setSeedInput] = useState('');
+  const [burdenInput, setBurden] = useState(0);
   const { startRun, continueRun, snapshot, saveMeta, meta, lastReward } = useGame();
+  const burden = Math.min(burdenInput, meta.maxBurden);
 
   // When the run context is cleared (RunScreen's end-screen buttons null out `snapshot`), leave
   // the run screen. This genuinely syncs to state cleared elsewhere, so the effect is the right
@@ -139,6 +145,32 @@ function Shell() {
                 New run
               </button>
             </div>
+            {meta.maxBurden > 0 && (
+              <div role="group" aria-label="Burden" style={S.burden}>
+                <button
+                  className="gt-tool"
+                  aria-label="Lower Burden"
+                  disabled={burden === 0}
+                  onClick={() => setBurden(burden - 1)}
+                >
+                  −
+                </button>
+                <b aria-live="polite">Burden {burden}</b>
+                <button
+                  className="gt-tool"
+                  aria-label="Raise Burden"
+                  disabled={burden === meta.maxBurden}
+                  onClick={() => setBurden(burden + 1)}
+                >
+                  +
+                </button>
+                <span style={S.burdenNote}>
+                  {burden === 0
+                    ? 'A new run at the usual weight.'
+                    : `Fights are ${pct(burden * BUDGET)} bigger and foes hit ${pct(burden * DAMAGE)} harder. You earn ${pct(burden * ECHOES)} more Echoes.`}
+                </span>
+              </div>
+            )}
             <div style={S.links}>
               <button className="gt-link" onClick={() => setScreen({ name: 'hub' })}>
                 The Waystone ({meta.currency} Echoes)
@@ -160,9 +192,10 @@ function Shell() {
         <PartyWizard
           runSeed={screen.seed}
           bonusRerolls={boonRank(meta, 'lucky-start')}
+          carried={meta.carried}
           onCancel={() => setScreen({ name: 'start' })}
           onComplete={(party) => {
-            startRun(party, screen.seed);
+            startRun(party, screen.seed, 'full', burden);
             setScreen({ name: 'run' });
           }}
         />
@@ -204,5 +237,7 @@ const S: Record<string, React.CSSProperties> = {
   resumeDetail: { display: 'block', fontSize: '0.95rem', fontWeight: 500 },
   startRow: { display: 'flex', flexWrap: 'wrap', gap: 10 },
   input: { flex: '1 1 170px' },
+  burden: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem 0.8rem' },
+  burdenNote: { flexBasis: '100%', color: 'var(--bone-dim)' },
   links: { display: 'flex', flexWrap: 'wrap', gap: '0 1.4rem' },
 };

@@ -40,6 +40,11 @@ import {
   type MetaState,
 } from '../../game/meta/metaStore';
 import { applyBoons } from '../../game/meta/applyBoons';
+import {
+  applyHeirlooms,
+  buyHeirloom as buyHeirloomPure,
+  toggleCarried as toggleCarriedPure,
+} from '../../game/meta/heirlooms';
 
 type CombatView = NonNullable<ReturnType<GameStateManager['combatView']>>;
 
@@ -52,7 +57,7 @@ interface GameContextValue {
   saveMeta: SaveMeta | null;
   meta: MetaState;
   lastReward: number | null;
-  startRun: (party: Party, seed: string, length?: 'full' | 'slice') => void;
+  startRun: (party: Party, seed: string, length?: 'full' | 'slice', burden?: number) => void;
   continueRun: () => Promise<boolean>;
   execute: (action: GameAction) => Promise<void>;
   /** Fresh action list from the live state machine — call during render. */
@@ -62,6 +67,8 @@ interface GameContextValue {
   /** Live Breath Weapon aim preview. Read-only. */
   breathPreview: GameStateManager['breathPreview'];
   buyBoon: (id: string) => void;
+  buyHeirloom: (id: string) => void;
+  toggleCarried: (id: string) => void;
   reset: () => void;
 }
 
@@ -88,7 +95,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startRun = useCallback(
-    (p: Party, seed: string, length: 'full' | 'slice' = 'full') => {
+    (p: Party, seed: string, length: 'full' | 'slice' = 'full', burden = 0) => {
       // Seed the global RNG for the reproducible world systems (dungeon graph, encounters, loot,
       // ability scores, battlefield). Dice are deliberately NOT wired to it — combat and
       // skill-check rolls stay on the engine's Math.random default so a reload re-randomises and
@@ -96,9 +103,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       initializeRNG(seed);
       const current = loadMeta();
       const { extraShortRests } = applyBoons(p, current);
+      applyHeirlooms(p, current.carried, seed);
       const dungeon = generateDungeon(seed, length === 'slice' ? SLICE_DUNGEON : DEFAULT_DUNGEON);
       const gsm = new GameStateManager(p, dungeon, seed, {
         shortRestsPerFloor: TUNING.SHORT_RESTS_PER_FLOOR + extraShortRests,
+        burden,
+        heirlooms: current.carried,
       });
       runCredited.current = false;
       setLastReward(null);
@@ -150,6 +160,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
         floorsCleared: snap.stats.floorsCleared,
         won: snap.phase === 'victory',
         level,
+        burden: snap.burden,
+        monstersSlain: snap.stats.monstersDefeated,
+        elitesSlain: snap.stats.elitesDefeated,
       });
       persistMeta(state);
       setMeta(state);
@@ -175,6 +188,22 @@ export function GameProvider({ children }: { children: ReactNode }) {
       return ok ? state : prev;
     });
   }, []);
+
+  const updateMeta = useCallback((change: (prev: MetaState) => MetaState) => {
+    setMeta((prev) => {
+      const next = change(prev);
+      if (next !== prev) persistMeta(next);
+      return next;
+    });
+  }, []);
+  const buyHeirloom = useCallback(
+    (id: string) => updateMeta((m) => buyHeirloomPure(m, id)),
+    [updateMeta],
+  );
+  const toggleCarried = useCallback(
+    (id: string) => updateMeta((m) => toggleCarriedPure(m, id)),
+    [updateMeta],
+  );
 
   const reset = useCallback(() => {
     deleteSave();
@@ -204,6 +233,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       aoePreview,
       breathPreview,
       buyBoon,
+      buyHeirloom,
+      toggleCarried,
       reset,
     }),
     [
@@ -222,6 +253,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       aoePreview,
       breathPreview,
       buyBoon,
+      buyHeirloom,
+      toggleCarried,
       reset,
     ],
   );

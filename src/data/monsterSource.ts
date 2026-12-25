@@ -6,8 +6,8 @@
  *
  * NB: the combat engine (`game/combat/Monster.ts`) currently consumes only `actions`,
  * `proficiencies`, the ability scores, `condition_immunities`, and the three `damage_*`
- * lists. `special_abilities`, `legendary_actions`, `reactions`, `senses`, `languages`, and
- * `SrdAction.usage`/`.dc` are parsed and preserved but not yet wired to any mechanic.
+ * lists. `SrdAction.usage`/`.dc` and a handful of `special_abilities` feed `monsterActions.ts`.
+ * `reactions`, `senses` and `languages` are preserved but not yet wired to any mechanic.
  *
  * @module data/monsterSource
  */

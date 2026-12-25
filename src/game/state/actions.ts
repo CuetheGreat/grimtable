@@ -20,6 +20,7 @@ export type GamePhase =
   | 'quietRoom'
   | 'stash'
   | 'reliquary'
+  | 'spoils'
   | 'boundAlly'
   | 'mercCamp'
   | 'gauntlet'
@@ -72,6 +73,8 @@ export type GameAction =
   | { type: 'leaveStash' }
   | { type: 'reliquaryChoose'; index: number } // Reliquary: take one of three Relics
   | { type: 'leaveReliquary' }
+  | { type: 'spoilsChoose'; index: number } // after an elite: take one of three
+  | { type: 'fateReroll' } // Fate Token: reroll the spoils or shop on offer
   | { type: 'allyFree'; method: 'force' | 'pick' } // Bound Ally: free the captive
   | { type: 'leaveBoundAlly' }
   | { type: 'mercHire'; tier: 'guard' | 'veteran' } // Mercenary Camp: hire for gold

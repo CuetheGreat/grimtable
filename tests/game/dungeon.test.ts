@@ -411,3 +411,34 @@ describe('GameStateManager — a full slice run', () => {
     expect(party.members.every((m) => m.hitDiceRemaining === 2)).toBe(true);
   });
 });
+
+describe('what a full-length map offers', () => {
+  const maps = Array.from({ length: 60 }, (_, i) => generateDungeon(`offer-${i}`, DEFAULT_DUNGEON));
+  const perMap = (pred: (kind: string, floor: number) => boolean) =>
+    maps.map((m) => Object.values(m.rooms).filter((r) => pred(r.kind, r.floor)).length);
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+  test('merchants and special rooms actually turn up', () => {
+    const special = /quietRoom|cartographer|trapped|reliquary|stash|shrine|bloodAltar|mercCamp|boundAlly/;
+    expect(mean(perMap((k) => k === 'shop'))).toBeGreaterThan(1);
+    expect(mean(perMap((k) => special.test(k)))).toBeGreaterThan(1);
+  });
+
+  test('no room is a dead end: some exit is always free of locks and tolls', () => {
+    const stuck = Array.from({ length: 300 }, (_, i) => generateDungeon(`exit-${i}`, DEFAULT_DUNGEON))
+      .flatMap((m) =>
+        Object.values(m.rooms).filter(
+          (r) =>
+            r.exits.length > 0 &&
+            !r.exits.some((e) => !m.rooms[e].lock && !r.guardedExits?.includes(e)),
+        ),
+      );
+    expect(stuck.map((r) => r.id)).toEqual([]);
+  });
+
+  test('most floors are a choice, and every room is still reachable', () => {
+    const middle = maps.flatMap((m) => m.floors.slice(1, -2));
+    expect(middle.filter((f) => f.roomIds.length === 1).length / middle.length).toBeLessThan(0.1);
+    for (const m of maps) expect(validateConnectivity(m)).toEqual([]);
+  });
+});

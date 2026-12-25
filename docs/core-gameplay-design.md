@@ -580,7 +580,7 @@ Each phase is independently shippable, green tests, no half‑wired room kinds.
 
 > **Shipped in Phase Z.** Built `tests/helpers/simRun.ts` (returns a `RunResult`) +
 > `tests/playthrough.sim.test.ts` — 24 full runs under the naive auto-player, aggregating win
-> rate / level-at-boss / TPK-floor spread / currency income, asserting a `[0.55, 0.78]` win
+> rate / level-at-boss / TPK-floor spread / currency income, asserting a `[0.5, 0.78]` win
 > band. Fixes/changes:
 > - **`settleCombatIfOver` banked the raw DMG XP sum, not the `XP_DISPLAY_SCALE`d value** — a
 >   wiring slip that made one deadly fight worth 1-3 bonus levels, so the party hit L20 by
@@ -794,3 +794,34 @@ legible.
 | `tests/game/` | one spec per new module. |
 </content>
 </invoke>
+
+---
+
+## 15. Combat depth, spoils, Burden and heirlooms (2026-12)
+
+**Monsters.** `monsterActions.ts` reads save-based attacks, recharges, on-hit riders, Pack Tactics,
+Magic Resistance, Regeneration and Legendary Resistance out of the SRD prose. A special is
+announced through `MonsterIntent.special` before it is used, and the board stripes the squares it
+would cover. It re-aims on the monster's turn, so the counter is to spread out. Conditions a
+monster inflicts last at most three rounds, with a save each turn.
+
+**The player's turn** has an action and a bonus action. Bonus: Rage, Second Wind, Bardic
+Inspiration, Cunning Action, Flurry of Blows, bonus-action spells, potions. Shove and Trip replace
+one attack; a shove into a hazard triggers it. One levelled spell a turn.
+
+**Elites** carry one modifier (`eliteAffixes.ts`) and pay a pick of three: a piece of gear, a second
+item, or gold and Emberstone.
+
+**The boss** is drawn at random from a CR band, acts between turns, and enrages at half hit points.
+
+**The map** has a merchant in most acts, up to two special rooms in each of acts 2 and 3, and more
+exits per room. Debt (§2.1) is now counted in floors owed.
+
+**Burden** (`TUNING.BURDEN`) is the difficulty ladder. The first win opens level 1; each win at the
+top opens the next, up to 8.
+
+**Heirlooms** (`meta/heirlooms.ts`) are 15 cross-run unlocks, three carried at a time. Some open
+through play, some cost Echoes. They are not the in-run Relics of the Reliquary (§12).
+
+- *High Ground Instinct* counts half cover only: boards have no elevation.
+- *Quick-Draw Belt* covers potions only: swapping weapons already costs nothing.

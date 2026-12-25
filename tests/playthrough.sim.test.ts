@@ -26,7 +26,7 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 
 describe('balance sim — 24-seed aggregate', () => {
   test(
-    'naive play wins ~75% with sane progression and currency income',
+    'naive play wins about 60% with sane progression and currency income',
     async () => {
       const results: RunResult[] = [];
       for (const seed of SEEDS) results.push(await playFullRun(seed));
@@ -91,13 +91,10 @@ describe('balance sim — 24-seed aggregate', () => {
     // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
     if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
     expect(stalled.length).toBe(0);
-    // Naive play wins 75% (18W/24) on these seeds, up from 58% before the reactions system
-    // (docs/plans/2026-09-09-001-feat-reactions-system-plan.md). Do not read that as a balance
-    // shift: 24 seeds is a noisy sample. Over 96 other seeds the rate is ~63% with reactions and
-    // ~67% with them switched off, so no clear effect. Uncanny Dodge (the Rogue) is the only PC
-    // reaction the sim party fires. The seeded-dice opt-in in simRun keeps this byte-identical
-    // across executions. If a change breaches the band, re-check on more seeds before retuning
-    // or widening it.
+    // Naive play wins 58% (14W/24) on these seeds and 60% over 210 others, which is where the
+    // monster and boss scales in tuning.ts were fitted. 24 seeds is a noisy sample (+/-10 points).
+    // The seeded-dice opt-in in simRun keeps this byte-identical across executions. If a change
+    // breaches the band, re-check on more seeds before retuning or widening it.
     expect(winRate).toBeGreaterThanOrEqual(0.5);
     expect(winRate).toBeLessThanOrEqual(0.78);
     // No run should wipe in the first act — a floor-1..3 TPK means the opening is mistuned.
