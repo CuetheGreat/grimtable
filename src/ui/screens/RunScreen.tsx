@@ -10,9 +10,10 @@
  * @module ui/screens/RunScreen
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
+import type { CreatureLook } from '../../game/state/GameStateManager';
 import type { CombatChoice, MonsterIntent, ReachableSquare } from '../../game/combat/CombatSession';
 import type { Coord } from '../../game/combat/grid';
 import type { Character } from '../../engine/character';
@@ -40,7 +41,11 @@ import {
 import { SceneBackdrop } from '../art/SceneBackdrop';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import { KeybindProvider, useKeybind } from '../keybinds/KeybindProvider';
-import { MapPanel, MapButton } from '../keybinds/MapPanel';
+import { MapPanel, MapButton, OverlayButton } from '../keybinds/MapPanel';
+import { Board3D } from '../board3d/Board3D';
+import { asShown, hpLoss } from '../board3d/playback';
+import type { BoardHandle } from '../board3d/scene';
+import { GEAR_OVERLAY_ID, figureSpec, InventoryPanel } from '../inventory/InventoryPanel';
 import {
   isMuted,
   setMuted,
@@ -62,6 +67,7 @@ export function RunScreen() {
   const [floorWipe, setFloorWipe] = useState(0);
   // Focus returns to this masthead button when the map overlay closes (AE4).
   const mapBtnRef = useRef<HTMLButtonElement>(null);
+  const [gearOf, setGearOf] = useState<string | null>(null);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -133,6 +139,7 @@ export function RunScreen() {
             {snapshot.emberstone > 0 && <Readout value={snapshot.emberstone} label="Emberstone" />}
             <DreadMeter value={dread} />
             <SoundToggle />
+            <OverlayButton bindKey="i" overlayId={GEAR_OVERLAY_ID} />
             <MapButton openerRef={mapBtnRef} />
           </div>
         </header>
@@ -154,6 +161,7 @@ export function RunScreen() {
                     key={m.name}
                     c={m}
                     active={inCombat ? combat!.turn?.actorId === m.name : false}
+                    onGear={() => setGearOf(m.name)}
                   />
                 ))}
               </div>
@@ -251,6 +259,7 @@ export function RunScreen() {
           <MapView />
           <MapLegend />
         </MapPanel>
+        <InventoryPanel who={gearOf} onWho={setGearOf} />
       </div>
     </KeybindProvider>
   );
@@ -350,9 +359,8 @@ function fxForEvent(e: CombatEvent): Fx[] {
     case 'save':
       if (e.ability === 'heal' && e.total > 0) return [mkFx(e.who, 'heal', `+${e.total}`, 0)];
       {
-        // Save-based damage only appears in the effect text: "Fire Breath (24 fire)".
-        const dmg = /\((\d+) [a-z]/i.exec(e.effect)?.[1];
-        return dmg ? [mkFx(e.who, 'dmg', dmg, 1)] : [];
+        const loss = hpLoss(e);
+        return loss ? [mkFx(e.who, 'dmg', `${loss.by}`, 1)] : [];
       }
     case 'defeated':
       return [mkFx(e.who, 'xp', `+${e.xp} xp`, 0)];
@@ -407,11 +415,24 @@ function delayFor(e: CombatEvent, backlog: number): number {
   }
 }
 
-/** Returns how many events to show and the live floating-FX list. */
-function useCombatFx(events: CombatEvent[]): { revealed: number; fx: Fx[] } {
+type Act = BoardHandle['play'];
+
+/**
+ * How many events to show, and the live floating-FX list. With `act` (the 3D board), each event is
+ * acted out and lands on impact; `waiting` holds everything until that board is up. `skip` shows
+ * the rest at once.
+ */
+function useCombatFx(
+  events: CombatEvent[],
+  act: Act | null,
+  waiting: boolean,
+): { revealed: number; fx: Fx[]; acting: boolean; skip: () => void } {
   const [revealed, setRevealed] = useState(0);
   const [fx, setFx] = useState<Fx[]>([]);
+  // Still finishing a movement after its event has landed.
+  const [acting, setActing] = useState(false);
   const revealedRef = useRef(0);
+  const stop = useRef<() => void>(() => {});
   useEffect(() => {
     revealedRef.current = revealed;
   }, [revealed]);
@@ -424,7 +445,7 @@ function useCombatFx(events: CombatEvent[]): { revealed: number; fx: Fx[] } {
       return;
     }
     let cur = revealedRef.current;
-    if (cur >= events.length) return;
+    if (waiting || cur >= events.length) return;
 
     let cancelled = false;
     const spawn = (items: Fx[]) => {
@@ -435,22 +456,39 @@ function useCombatFx(events: CombatEvent[]): { revealed: number; fx: Fx[] } {
       }, 950);
     };
     const step = () => {
-      if (cancelled || cur >= events.length) return;
+      if (cancelled) return;
+      if (cur >= events.length) return setActing(false);
       const e = events[cur];
-      spawn(fxForEvent(e));
-      sfxForEvent(e);
-      cur += 1;
-      setRevealed(cur);
-      window.setTimeout(step, delayFor(e, events.length - cur));
+      const left = events.length - cur;
+      // A long queue (a big monster phase) plays quicker, so waiting never drags.
+      const timing = act?.(e, left > 30 ? 0.5 : left > 14 ? 0.75 : 1);
+      const land = () => {
+        if (cancelled) return;
+        spawn(fxForEvent(e));
+        sfxForEvent(e);
+        cur += 1;
+        setRevealed(cur);
+        window.setTimeout(step, timing ? timing.total - timing.impact : delayFor(e, left - 1));
+      };
+      if (!timing) return land();
+      setActing(true);
+      window.setTimeout(land, timing.impact);
     };
     const t = window.setTimeout(step, 24);
-    return () => {
+    stop.current = () => {
       cancelled = true;
       window.clearTimeout(t);
+      setActing(false);
     };
-  }, [events]);
+    return () => stop.current();
+  }, [events, act, waiting]);
 
-  return { revealed, fx };
+  const skip = () => {
+    stop.current();
+    revealedRef.current = events.length;
+    setRevealed(events.length);
+  };
+  return { revealed, fx, acting, skip };
 }
 
 /* --------------------------------------------------------------------------- *
@@ -555,7 +593,9 @@ function NoteLine({ note, classes }: { note: NoteView; classes: string[] }) {
             <strong style={{ color: tone }}>{note.item}</strong>
             {note.rarity && <span style={S.dim}>{note.rarity}</span>}
             {note.who && <span style={S.dim}>→ {note.who}</span>}
-            {note.equipped && <span style={{ ...S.dim, color: 'var(--verd-lit)' }}>equipped</span>}
+            <span style={{ ...S.dim, color: note.equipped ? 'var(--verd-lit)' : undefined }}>
+              {note.equipped ? 'equipped' : 'in the pack'}
+            </span>
           </div>
           {note.effect && <p style={S.noteLootEffect}>{note.effect}</p>}
         </div>
@@ -668,8 +708,34 @@ function InitiativeStrip({ order, activeId }: { order: OrderEntry[]; activeId?: 
 }
 
 function CombatView() {
-  const { combat, execute, aoePreview, breathPreview } = useGame();
-  const { revealed, fx } = useCombatFx(combat?.events ?? EMPTY_EVENTS);
+  const { combat, party, execute, leaveFight, aoePreview, breathPreview } = useGame();
+  const [board, setBoard] = useState(savedBoard);
+  const [no3D, setNo3D] = useState(false);
+  const flat = board === 'flat' || no3D;
+  const [lively, setLively] = useState(savedLively);
+  // Wrapped, because a bare function in state would be called as an updater.
+  const [stage, setStage] = useState<{ play: Act } | null>(null);
+  const animated = lively && !flat;
+  const { revealed, fx, acting, skip } = useCombatFx(
+    combat?.events ?? EMPTY_EVENTS,
+    animated ? (stage?.play ?? null) : null,
+    animated && !stage,
+  );
+  const playing = animated && !!combat && (acting || revealed < combat.events.length);
+  // Hit points at the last moment nothing was playing, for the bars to count down from.
+  const [before, setBefore] = useState<ReadonlyMap<string, number>>(new Map());
+  const [settled, setSettled] = useState<unknown>(null);
+  if (combat && !playing && settled !== combat) {
+    setSettled(combat);
+    setBefore(new Map(combat.tokens.map((t) => [t.id, t.hp])));
+  }
+  // The fight is over once its last blow has been seen: at once, or after a beat if it was acted.
+  const over = !!combat && !combat.turn;
+  useEffect(() => {
+    if (!over || playing) return;
+    const t = window.setTimeout(leaveFight, animated ? 650 : 0);
+    return () => window.clearTimeout(t);
+  }, [over, playing, animated, leaveFight]);
   const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
   const [pending, setPending] = useState<TrayAction | null>(null);
   const [moving, setMoving] = useState(false);
@@ -832,6 +898,9 @@ function CombatView() {
   };
 
   const pickAction = (a: TrayAction) => {
+    // The button may unmount under the pointer, so its hover preview has to be dropped by hand.
+    setPreviewed(EMPTY_PREVIEW);
+    setZoneHint(EMPTY_ZONE);
     const first = a.subChoices[0];
     if (first?.kind === 'move') {
       setMoving(true);
@@ -868,12 +937,127 @@ function CombatView() {
     setHoverIdx(null);
   };
 
+  /* -- the 3D board speaks in squares; the flat one's pixel handlers below do the same jobs -- */
+  const pointAt = (sq: Coord | null) => {
+    if (aimKind) setAimPx(sq && { x: (sq.x + 0.5) * STRIDE, y: (sq.y + 0.5) * STRIDE });
+    else if (moving) {
+      const idx = sq ? sq.y * bf.width + sq.x : null;
+      if (idx == null || reachByIndex.has(idx)) setHoverIdx(idx);
+    }
+  };
+  const actAt = (sq: Coord) => {
+    if (aimKind === 'token' && pending) {
+      const id = snapToToken(sq, combat.tokens, pending.targetIds);
+      if (id) selectTarget(id);
+    } else if (aimKind === 'aoe') {
+      if (aimCell?.x === sq.x && aimCell.y === sq.y && aoe?.legal) dispatchAoe(aimCell);
+    } else if (reachByIndex.has(sq.y * bf.width + sq.x)) moveTo(sq.x, sq.y);
+  };
+  const targeted = new Set(
+    aimKind === 'token' ? pending?.targetIds : aimKind === 'aoe' ? aoe?.caughtIds : previewed,
+  );
+  const byId = new Map(combat.tokens.map((t) => [t.id, t]));
+  // Part-way through a playback the board shows the past, and none of the choices to come.
+  const shown = playing ? asShown(combat.tokens, combat.events.slice(revealed), before) : combat.tokens;
+  const shownById = new Map(shown.map((t) => [t.id, t]));
+  const turnsSeen = combat.events.slice(0, revealed).flatMap((e) => (e.kind === 'turn' ? [e.actor] : []));
+  const actingId = (playing && turnsSeen.at(-1)) || actorId;
+  const describe = (sq: Coord | null, id: string | null) => {
+    const t = id ? byId.get(id) : undefined;
+    if (t) return `${t.id}, ${t.hp}/${t.maxHp} HP`;
+    const i = sq ? sq.y * bf.width + sq.x : -1;
+    const kind = wallSet.has(i)
+      ? 'wall'
+      : (hazardMap.get(i) ?? (diffSet.has(i) ? 'difficult' : coverSet.has(i) ? 'cover' : null));
+    return kind ? terrainLabel(kind) : '';
+  };
+
   return (
-    <div className="gt-combat">
+    <div className="gt-combat" data-board={flat ? 'flat' : '3d'}>
       <div className="gt-combathead">
         <InitiativeStrip order={combat.order} activeId={actorId} />
         <FoeBrief tokens={combat.tokens} intents={intentByMonster} />
+        <button
+          className="gt-tool gt-boardswitch"
+          disabled={no3D}
+          onClick={() => {
+            const next = flat ? '3d' : 'flat';
+            setBoard(next);
+            remember('gt-board', next);
+          }}
+        >
+          {no3D ? '3D board needs WebGL' : flat ? 'Switch to 3D board' : 'Switch to flat board'}
+        </button>
       </div>
+      {!flat && (
+        <Board3D
+          field={bf}
+          pieces={shown.map((t) => {
+            const hero = party?.members.find((m) => m.name === t.id);
+            return {
+              id: t.id,
+              side: t.side,
+              x: t.x,
+              y: t.y,
+              size: t.size,
+              down: t.down,
+              model: t.look ? { creature: t.look } : { hero: figureSpec(hero!) },
+            };
+          })}
+          marks={{
+            reach: new Set(reachByIndex.keys()),
+            provoke: new Set([
+              ...[...reachByIndex].filter(([i, s]) => s.provokes && !pathCells.has(i)).map(([i]) => i),
+              ...provokeCells,
+            ]),
+            route: hp?.path ?? [],
+            threat: playing ? EMPTY_THREAT : threatSet,
+            danger: playing ? EMPTY_THREAT : dangerSet,
+            zone: zoneSet,
+            aim: aimKind === 'aoe' && aoe ? { squares: aoe.zone, legal: aoe.legal } : null,
+            cursor: aimKind === 'aoe' ? aimCell : null,
+            active: actingId,
+            targets: targeted,
+            locked: snappedId,
+          }}
+          chip={
+            hp && headCostFt != null
+              ? { square: hp.path[hp.path.length - 1], text: `${headCostFt} ft` }
+              : null
+          }
+          aiming={aimKind === 'token' ? 'creature' : aimKind || moving ? 'square' : null}
+          plate={(id) => {
+            const t = shownById.get(id);
+            return (
+              t && (
+                <Plate
+                  c={t}
+                  active={id === actingId}
+                  targeted={targeted.has(id)}
+                  selectable={aimKind === 'token' && targeted.has(id)}
+                  fx={fx.filter((f) => f.targetId === id)}
+                  onSelect={selectTarget}
+                  intent={!playing && t.side === 'monsters' ? intentByMonster.get(id) : undefined}
+                />
+              )
+            );
+          }}
+          describe={describe}
+          onPoint={pointAt}
+          onAct={actAt}
+          onHoverFoe={setHoveredEnemyId}
+          onFail={() => setNo3D(true)}
+          playing={playing}
+          onSkip={skip}
+          onReady={(play) => setStage(play && { play })}
+          lively={lively}
+          onLively={(on) => {
+            setLively(on);
+            remember('gt-lively', on ? '1' : '0');
+          }}
+        />
+      )}
+      {flat && (
       <div
         ref={gridRef}
         className="gt-board"
@@ -1124,8 +1308,10 @@ function CombatView() {
           />
         )}
       </div>
+      )}
 
-      <div className="gt-frame gt-orders">
+      {/* Giving an order while the last turn is still playing out skips to now, then acts. */}
+      <div className="gt-frame gt-orders" onClickCapture={playing ? skip : undefined}>
         {pending ? (
           <div style={S.targetBanner}>
             <span>
@@ -1205,6 +1391,7 @@ function CombatView() {
         )}
         <button
           className="gt-btn gt-btn--arcane gt-auto"
+          disabled={over}
           onClick={() => {
             setPending(null);
             execute({ type: 'resolveCombat' });
@@ -1676,6 +1863,7 @@ type CombatToken = {
   maxHp: number;
   down: boolean;
   art?: string;
+  look?: CreatureLook;
   img?: string;
   conditions?: string[];
   traits?: string[];
@@ -1836,6 +2024,130 @@ function PointerAim({
   return crosshair;
 }
 
+/** What a foe means to do next, in as few characters as it takes. */
+function IntentPill({ intent, style }: { intent: MonsterIntent; style: CSSProperties }) {
+  if (intent.attacks <= 0) return null;
+  return (
+    <Tip
+      placement="top"
+      style={style}
+      content={`${intent.willMove ? 'Closes in, then ' : ''}attacks for ${intent.dmgLo}–${intent.dmgHi}${
+        intent.attacks > 1 ? ` over ${intent.attacks} hits` : ''
+      }`}
+    >
+      {intent.willMove ? '→' : ''}
+      {intent.attacks > 1 ? `${intent.attacks}×` : ''}
+      {intent.dmgLo}–{intent.dmgHi}
+    </Tip>
+  );
+}
+
+function FxLayer({ fx }: { fx: Fx[] }) {
+  return (
+    <span className="gt-fxlayer" style={{ position: 'absolute', inset: 0 }}>
+      {fx.map((f) => (
+        <span key={f.key} className={`gt-fx gt-fx--${f.variant}`}>
+          {f.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** The label over a figure on the 3D board: everything the flat counter prints on its face. */
+function Plate({
+  c,
+  active,
+  targeted,
+  selectable,
+  fx,
+  onSelect,
+  intent,
+}: {
+  c: CombatToken;
+  active: boolean;
+  targeted: boolean;
+  selectable: boolean;
+  fx: Fx[];
+  onSelect: (id: string) => void;
+  intent?: MonsterIntent;
+}) {
+  const label = `${c.id}, ${c.hp} of ${c.maxHp} hit points`;
+  return (
+    <div
+      className="gt-plate__body"
+      data-side={c.side}
+      data-active={active}
+      data-target={targeted}
+      data-down={c.down}
+      role={selectable ? 'button' : undefined}
+      tabIndex={selectable ? 0 : undefined}
+      aria-label={label}
+      onKeyDown={
+        selectable
+          ? (e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              e.preventDefault();
+              onSelect(c.id);
+            }
+          : undefined
+      }
+      // A pointer click is the board's to resolve; assistive tech clicks the button itself.
+      onClick={
+        selectable
+          ? (e) => {
+              if (e.detail !== 0) return;
+              e.stopPropagation();
+              onSelect(c.id);
+            }
+          : undefined
+      }
+    >
+      <FxLayer fx={fx} />
+      {!c.down && (c.conditions?.length ?? 0) > 0 && (
+        <ConditionBadges names={c.conditions ?? []} hideDown />
+      )}
+      <span className="gt-plate__name">{c.id}</span>
+      {!c.down && (
+        <span className="gt-plate__hp">
+          <span style={{ width: `${Math.max(0, Math.min(100, (c.hp / Math.max(1, c.maxHp)) * 100))}%` }} />
+        </span>
+      )}
+      {intent && !c.down && <IntentPill intent={intent} style={PLATE_PILL} />}
+    </div>
+  );
+}
+
+const PLATE_PILL: CSSProperties = { pointerEvents: 'auto', whiteSpace: 'nowrap', fontSize: '0.8rem', lineHeight: 1, fontWeight: 700 };
+
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* not saved: the choice lasts until the fight ends */
+  }
+}
+
+/** Animation is on unless the player, or their system's reduced-motion setting, says otherwise. */
+function savedLively(): boolean {
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem('gt-lively');
+  } catch {
+    /* fall through to the system setting */
+  }
+  return saved ? saved === '1' : !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** The player's choice of board, kept between visits like the sound setting. */
+function savedBoard(): 'flat' | '3d' {
+  try {
+    return localStorage.getItem('gt-board') === 'flat' ? 'flat' : '3d';
+  } catch {
+    return '3d';
+  }
+}
+
 function Token({
   c,
   active,
@@ -1894,27 +2206,9 @@ function Token({
         cursor: selectable ? 'pointer' : undefined,
       }}
     >
-      {intent && intent.attacks > 0 && !c.down && (
-        <Tip
-          placement="top"
-          style={S.intentPill}
-          content={`${intent.willMove ? 'Closes in, then ' : ''}attacks for ${intent.dmgLo}–${intent.dmgHi}${
-            intent.attacks > 1 ? ` over ${intent.attacks} hits` : ''
-          }`}
-        >
-          {intent.willMove ? '→' : ''}
-          {intent.attacks > 1 ? `${intent.attacks}×` : ''}
-          {intent.dmgLo}–{intent.dmgHi}
-        </Tip>
-      )}
+      {intent && !c.down && <IntentPill intent={intent} style={S.intentPill} />}
 
-      <span className="gt-fxlayer" style={{ position: 'absolute', inset: 0 }}>
-        {fx.map((f) => (
-          <span key={f.key} className={`gt-fx gt-fx--${f.variant}`}>
-            {f.text}
-          </span>
-        ))}
-      </span>
+      <FxLayer fx={fx} />
 
       <span
         className={`gt-shakebox gt-counter${isParty ? '' : ' gt-counter--foe'}`}
@@ -1967,7 +2261,15 @@ function Token({
   );
 }
 
-function PartyCard({ c, active }: { c: Character; active: boolean }) {
+function PartyCard({
+  c,
+  active,
+  onGear,
+}: {
+  c: Character;
+  active: boolean;
+  onGear: () => void;
+}) {
   const hpPct = Math.max(0, Math.min(100, (c.hp / c.maxHP) * 100));
   return (
     <div className="gt-pc" data-active={active} data-down={c.hp <= 0}>
@@ -1995,6 +2297,9 @@ function PartyCard({ c, active }: { c: Character; active: boolean }) {
       </div>
       <div style={S.cardStats}>
         <span>AC {c.effectiveAC()}</span>
+        <button className="gt-link gt-pc__gear" aria-label={`${c.name}'s gear`} onClick={onGear}>
+          Gear
+        </button>
         {c.spellSlotsMax.some((n) => n > 0) && (
           <SpellSlots max={c.spellSlotsMax} cur={c.spellSlots} />
         )}
@@ -3469,6 +3774,7 @@ function logTone(e: CombatEvent): string {
     case 'turn':
       return 'var(--ash)';
     case 'reaction':
+    case 'cast':
     case 'note':
       return 'var(--brass-lit)';
     default:
@@ -3595,6 +3901,8 @@ function formatEvent(e: CombatEvent): string {
       return `${e.who} ${e.broken ? 'loses' : 'begins'} concentration on ${e.spell}.`;
     case 'reaction':
       return `${e.who} reacts — ${e.reaction}${e.detail ? ` (${e.detail})` : ''}.`;
+    case 'cast':
+      return `${e.caster} ${e.spell ? 'casts' : 'uses'} ${e.name}.`;
     case 'note':
       return `${e.who} ${e.text}.`;
     case 'condition':

@@ -131,7 +131,9 @@ describe('bosses and elites', () => {
     setDiceRng(() => 0.94); // hits, and fails nothing by accident
     session.act(pick(session, 'attack'));
     expect(foe.isDown()).toBe(true);
-    expect(session.log.ofKind('note').some((n) => n.text === 'bursts')).toBe(true);
+    const order = session.log.events.map((e) => (e.kind === 'cast' ? e.name : e.kind));
+    expect(order.indexOf('attack')).toBeLessThan(order.indexOf('defeated'));
+    expect(order).toContain('Death burst');
     expect(pc.hp).toBeLessThan(60);
   });
 });

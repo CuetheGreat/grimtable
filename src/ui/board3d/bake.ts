@@ -1,0 +1,77 @@
+/**
+ * Fold a miniature's many small pieces into a few meshes. A dressed figure is well over a hundred
+ * draw calls; a moving board redraws every frame, so each hinge becomes one inked mesh, one
+ * glowing one and one without an outline.
+ *
+ * @module ui/board3d/bake
+ */
+
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
+  Matrix4,
+  Mesh,
+  type MeshToonMaterial,
+  type Object3D,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { discard, INK } from '../inventory/figure';
+
+/** Bakes everything under `node` up to the next named part, which keeps its own hinge. */
+export function bake(node: Object3D): void {
+  const buckets = new Map<string, { parts: BufferGeometry[]; material: MeshToonMaterial }>();
+  const hinges: Object3D[] = [];
+  const spent: Object3D[] = [];
+  node.updateMatrixWorld(true);
+  const home = new Matrix4().copy(node.matrixWorld).invert();
+
+  const visit = (o: Object3D) => {
+    for (const child of o.children) {
+      if (child.name) hinges.push(child);
+      else {
+        if (child instanceof Mesh && child.material !== INK) {
+          const m = child.material as MeshToonMaterial;
+          const inked = child.children.some((c) => c instanceof Mesh && c.material === INK);
+          const source = child.geometry as BufferGeometry;
+          const g = source.index ? source.toNonIndexed() : source.clone();
+          g.applyMatrix4(new Matrix4().multiplyMatrices(home, child.matrixWorld));
+          for (const name of Object.keys(g.attributes))
+            if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+          const n = g.attributes.position.count;
+          const rgb = new Float32Array(n * 3);
+          for (let i = 0; i < n; i++) m.color.toArray(rgb, i * 3);
+          g.setAttribute('color', new BufferAttribute(rgb, 3));
+          const key = `${inked}${m.emissiveIntensity !== 1}`;
+          const bucket = buckets.get(key) ?? { parts: [], material: m.clone() };
+          bucket.parts.push(g);
+          buckets.set(key, bucket);
+        }
+        visit(child);
+      }
+    }
+  };
+  visit(node);
+  // Hinges first, while their ancestors still place them; then swap the pieces for the merged mesh.
+  for (const h of hinges) {
+    const place = new Matrix4().multiplyMatrices(home, h.matrixWorld);
+    node.add(h);
+    place.decompose(h.position, h.quaternion, h.scale);
+    if (!(h instanceof Mesh)) bake(h);
+  }
+  spent.push(...node.children.filter((c) => !hinges.includes(c)));
+  for (const s of spent) {
+    node.remove(s);
+    discard(s);
+  }
+  for (const [key, { parts, material }] of buckets) {
+    material.color.set('#ffffff');
+    material.vertexColors = true;
+    material.side = DoubleSide;
+    const merged = mergeGeometries(parts);
+    parts.forEach((p) => p.dispose());
+    const mesh = new Mesh(merged, material);
+    if (key.startsWith('true')) mesh.add(new Mesh(merged, INK));
+    node.add(mesh);
+  }
+}

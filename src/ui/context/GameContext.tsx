@@ -60,6 +60,8 @@ interface GameContextValue {
   startRun: (party: Party, seed: string, length?: 'full' | 'slice', burden?: number) => void;
   continueRun: () => Promise<boolean>;
   execute: (action: GameAction) => Promise<void>;
+  /** Leave a finished fight. Until CombatView calls this, `combat` holds the fight's last state. */
+  leaveFight: () => void;
   /** Fresh action list from the live state machine — call during render. */
   actionsNow: () => GameAction[];
   /** Live AoE aim preview for the combat reticle. Read-only — safe to call on pointer-move. */
@@ -86,7 +88,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [lastReward, setLastReward] = useState<number | null>(null);
   const runCredited = useRef(false);
 
+  /** Everything the screen should show once the finished fight has been played out. */
+  const afterFight = useRef<(() => void) | null>(null);
+
   const mount = useCallback((gsm: GameStateManager) => {
+    afterFight.current = null;
     gsmRef.current = gsm;
     setParty(gsm.party);
     setMap(gsm.map);
@@ -139,12 +145,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const execute = useCallback(async (action: GameAction) => {
     const gsm = gsmRef.current;
     if (!gsm) return;
+    const fight = gsm.lastFight;
     const result = await gsm.execute(action);
-    setSnapshot(gsm.snapshot());
-    if (result.notes?.length) setNotes(result.notes);
-    if (!result.ok && result.error) setNotes([`⚠ ${result.error}`]);
-    setCombat(gsm.combatView());
-    setParty((prev) => prev); // party mutated in place — force a re-render
+    const publish = () => {
+      afterFight.current = null;
+      setSnapshot(gsm.snapshot());
+      if (result.notes?.length) setNotes(result.notes);
+      if (!result.ok && result.error) setNotes([`⚠ ${result.error}`]);
+      setCombat(gsm.combatView());
+      setParty((prev) => prev); // party mutated in place — force a re-render
+    };
+    if (action.type === 'combatChoice' && gsm.lastFight !== fight) {
+      afterFight.current = publish;
+      setCombat(gsm.lastFight);
+    } else publish();
     const snap = gsm.snapshot();
     if (gsm.canSave()) {
       saveRun(gsm);
@@ -169,6 +183,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       setLastReward(earned);
     }
   }, []);
+
+  const leaveFight = useCallback(() => afterFight.current?.(), []);
 
   const actionsNow = useCallback(() => gsmRef.current?.availableActions() ?? [], []);
 
@@ -207,6 +223,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   const reset = useCallback(() => {
     deleteSave();
+    afterFight.current = null;
     gsmRef.current = null;
     setSnapshot(null);
     setMap(null);
@@ -229,6 +246,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       startRun,
       continueRun,
       execute,
+      leaveFight,
       actionsNow,
       aoePreview,
       breathPreview,
@@ -249,6 +267,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       startRun,
       continueRun,
       execute,
+      leaveFight,
       actionsNow,
       aoePreview,
       breathPreview,

@@ -6,6 +6,7 @@
 
 import { Seed } from '../rng/seed';
 import { weightedPick } from '../../utils/weightedPick';
+import { equipGear, fitsFreely } from './equipment';
 import { itemsForLevel, itemValue, rarityWeight, type MagicItem } from './magicItems';
 import type { Character, InventoryItem } from '../../engine/character';
 import type { Party } from '../party/Party';
@@ -16,12 +17,14 @@ export function isConsumable(item: MagicItem): boolean {
 }
 
 /**
- * Project a catalog `MagicItem` onto the `InventoryItem` fields an equipped copy carries — the
- * flat `bonus` fields plus the Phase-E1 skill-check / resist / aura fields. Shared by
+ * Project a catalog `MagicItem` onto the `InventoryItem` fields a carried copy has — slot,
+ * attunement, the flat `bonus` fields plus the Phase-E1 skill-check / resist / aura fields. Shared by
  * `awardItem`, the shop `buy`, and Forge Reforge so every path stamps the same shape.
  */
 export function magicItemToInventoryFields(item: MagicItem): Partial<InventoryItem> {
   return {
+    ...(item.slot ? { slot: item.slot } : {}),
+    ...(item.attunement ? { attunement: true } : {}),
     ...(item.bonus ?? {}),
     ...(item.checkTags ? { checkTags: item.checkTags } : {}),
     ...(item.checkTagBonus != null ? { checkTagBonus: item.checkTagBonus } : {}),
@@ -161,7 +164,9 @@ export function crafterDiscount(stock: ShopEntry[], party: Party): ShopEntry[] {
 
 /**
  * Give a magic item to the party. Consumables go into a shared bag (first member's inventory);
- * equippables go to the member they most improve, and equip if it's a slot upgrade.
+ * gear goes to the member it most improves among those with room for it, and goes straight on.
+ * When nobody has a free slot (or the party is fully attuned) it waits in a pack: what comes off
+ * is the player's call.
  */
 export function awardItem(party: Party, item: MagicItem): { recipient: string; equipped: boolean } {
   if (isConsumable(item)) {
@@ -173,15 +178,11 @@ export function awardItem(party: Party, item: MagicItem): { recipient: string; e
     if (item.slot === 'weapon') return c.abilityModifier('str') + c.abilityModifier('dex');
     return -c.effectiveAC(); // lowest-AC member benefits most from defensive gear
   };
-  const recipient =
-    [...party.members].filter((m) => !m.isDead()).sort((a, b) => rank(b) - rank(a))[0] ??
-    party.members[0];
-  const equipped = !!item.slot;
-  recipient.addItem({
-    name: item.name,
-    slot: item.slot,
-    equipped,
-    ...magicItemToInventoryFields(item),
-  });
-  return { recipient: recipient.name, equipped };
+  const gear = { name: item.name, equipped: false, ...magicItemToInventoryFields(item) };
+  const ranked = party.members.filter((m) => !m.isDead()).sort((a, b) => rank(b) - rank(a));
+  const wearer = ranked.find((m) => fitsFreely(party, m, gear));
+  const recipient = wearer ?? ranked[0] ?? party.members[0];
+  recipient.addItem(gear);
+  if (wearer) equipGear(wearer, item.name);
+  return { recipient: recipient.name, equipped: !!wearer };
 }

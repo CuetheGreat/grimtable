@@ -82,12 +82,13 @@ describe('resolveSpell — templated area', () => {
     const fireball = parseSpell(await findSpell2024<Srd2024Spell>('fireball'));
     const before = enc.monsters.map((m) => m.hp);
 
+    const log = new CombatLog();
     const res = resolveSpell(
       enc,
       'Wren',
       fireball,
       { slotLevel: 3, targetIds: [], origin: { x: 10, y: 6 } },
-      new CombatLog(),
+      log,
     );
 
     expect(res.cast).toBe(true);
@@ -95,6 +96,13 @@ describe('resolveSpell — templated area', () => {
     expect(dmg['G-near-1']).toBeGreaterThan(0);
     expect(dmg['G-near-2']).toBeGreaterThan(0);
     expect(dmg['G-far']).toBe(0);
+
+    // The board draws the blast from this one event.
+    const [cast] = log.ofKind('cast');
+    expect(cast).toMatchObject({ form: 'burst', damageType: 'fire' });
+    expect(cast.targets).toEqual(['G-near-1', 'G-near-2']);
+    expect(cast.area?.squares).toContainEqual({ x: 11, y: 7 });
+    expect(log.events[0]).toBe(cast);
   });
 
   test('a blast centre beyond the spell range does not cast (and does not spend a slot)', async () => {

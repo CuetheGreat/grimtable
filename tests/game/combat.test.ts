@@ -244,17 +244,17 @@ describe('resolveAttack', () => {
 
     mons[0].addCondition('Prone');
     resolvePcAttack(enc, 'Bram', mons[0].name, log);
-    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
+    expect(log.ofKind('attack').at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
 
     mons[0].removeCondition('Prone');
     mons[0].addCondition('Restrained');
     resolvePcAttack(enc, 'Bram', mons[0].name, log);
-    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
+    expect(log.ofKind('attack').at(-1)).toMatchObject({ kind: 'attack', mode: 'advantage' });
 
     mons[0].removeCondition('Restrained');
     party.member('Bram')!.addCondition('Prone'); // attacker prone -> disadvantage
     resolvePcAttack(enc, 'Bram', mons[0].name, log);
-    expect(log.events.at(-1)).toMatchObject({ kind: 'attack', mode: 'disadvantage' });
+    expect(log.ofKind('attack').at(-1)).toMatchObject({ kind: 'attack', mode: 'disadvantage' });
   });
 
   test('a melee hit on a downed PC burns two death-save failures instead of dealing damage', async () => {

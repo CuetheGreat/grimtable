@@ -594,6 +594,278 @@ option {
   color: var(--bone);
 }
 
+/* ---- gear: the figure, its slots, and the pack ---- */
+.gt-pc__gear {
+  font-size: 0.9rem;
+  padding: 0;
+}
+.gt-gear {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(16rem, 1fr);
+  gap: 0.9rem 1.2rem;
+}
+/* the panel sets its own spacing */
+.gt-gear :is(p, h3) {
+  margin: 0;
+}
+.gt-gear__party {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.gt-gear__party .gt-tab {
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gt-gear__stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 10.5rem) minmax(0, 1fr) minmax(0, 10.5rem);
+  gap: 0.6rem;
+  padding: 0.6rem;
+  background: var(--pitch);
+  border-radius: 3px;
+}
+.gt-gear__slots {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+.gt-slot {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.4rem 0.5rem 0.5rem;
+  background: var(--slab);
+  border-radius: 3px;
+}
+.gt-slot__label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--ash);
+}
+.gt-slot__item {
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  font-size: 0.98rem;
+  line-height: 1.15;
+  background: var(--bone);
+  color: var(--on-card);
+  box-shadow: 0 2px 0 var(--edge);
+  cursor: grab;
+}
+.gt-slot__item[aria-pressed='true'] {
+  background: var(--brass-lit);
+}
+.gt-slot__empty {
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-piece);
+  box-shadow: inset 0 0 0 1px var(--line-lit);
+  color: var(--ash);
+  font-size: 0.9rem;
+}
+.gt-gear [data-state='open'] {
+  box-shadow: inset 0 0 0 2px var(--brass-lit);
+}
+.gt-gear [data-state='shut'] {
+  opacity: 0.45;
+}
+.gt-gear [data-grip] {
+  touch-action: none;
+}
+.gt-figure {
+  position: relative;
+  min-height: 27rem;
+}
+.gt-figure canvas {
+  position: absolute;
+  /* wider than its column, so a long blade passes behind the slots instead of being cut off */
+  inset: 0 -4rem;
+  width: calc(100% + 8rem);
+  height: 100%;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.gt-figure__flat {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1rem;
+  height: 100%;
+  text-align: center;
+  color: var(--ash);
+}
+.gt-figure__lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  fill: var(--bone-dim);
+  stroke: var(--bone-dim);
+}
+.gt-figure__lines path {
+  opacity: 0.55;
+}
+.gt-gear__sheet {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 1.2rem;
+  color: var(--ash);
+}
+.gt-gear__sheet b {
+  font: 600 1.5rem/1 var(--font-display);
+  color: var(--bone);
+}
+.gt-gear__sheet .gt-tool {
+  margin-left: auto;
+}
+.gt-gear__side,
+.gt-gear__detail,
+.gt-gear__pack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.gt-gear__side {
+  gap: 0.9rem;
+}
+.gt-gear__detail {
+  min-height: 12.5rem; /* so the pack below does not jump as items are picked */
+  padding: 0.7rem 0.8rem;
+  background: var(--slab);
+  border-radius: 3px;
+}
+.gt-gear__detail h3 {
+  font-size: 1.5rem;
+}
+.gt-gear__changes {
+  color: var(--verd-lit);
+}
+.gt-gear__blocked {
+  color: var(--oxblood-lit);
+}
+.gt-gear__status {
+  min-height: 1.4em;
+  margin-top: auto;
+  color: var(--brass-lit);
+}
+.gt-gear__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.gt-gear__pack {
+  gap: 0.35rem;
+  padding: 0.2rem;
+  border-radius: 3px;
+  /* scrolls on its own, so the figure stays put while you look for something */
+  flex: 1 1 14rem;
+  height: 0;
+  overflow-y: auto;
+}
+.gt-gear__row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.6rem 0.3rem 0.3rem;
+  text-align: left;
+  background: transparent;
+  cursor: grab;
+}
+.gt-gear__row:hover {
+  background: var(--slab);
+}
+.gt-gear__row[aria-pressed='true'] {
+  background: var(--slab-2);
+}
+.gt-gear__row small {
+  margin-left: auto;
+  text-align: right;
+  font-size: 0.88rem;
+  color: var(--verd-lit);
+}
+.gt-gear__grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-piece);
+  background: var(--bone);
+  color: var(--on-card);
+  box-shadow: 0 2px 0 var(--edge);
+}
+.gt-gear__ghost {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  transform: translate(-50%, -110%) rotate(-3deg);
+  pointer-events: none;
+  background: var(--brass-lit);
+  color: var(--on-card);
+  border-radius: var(--radius-piece);
+  box-shadow: 0 5px 0 var(--edge);
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .gt-gear {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gt-gear__party .gt-tab {
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.95rem;
+  }
+  .gt-gear__stage {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 0.3rem;
+    padding: 0.3rem;
+  }
+  .gt-slot {
+    padding: 0.3rem;
+  }
+  .gt-slot__item {
+    padding: 0.35rem 0.3rem;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+  .gt-figure {
+    min-height: 20rem;
+  }
+  .gt-figure canvas {
+    inset: 0 -0.6rem;
+    width: calc(100% + 1.2rem);
+  }
+  .gt-gear__pack {
+    flex: none;
+    height: auto;
+  }
+  /* the picked item stays in view above the pack it came from */
+  .gt-gear__detail {
+    position: sticky;
+    top: -16px; /* the dialog body's padding */
+    z-index: 2;
+    min-height: 0;
+    box-shadow: 0 6px 0 var(--ink);
+  }
+}
+
 /* ---- combat: the board, with orders and log beside it when there is room ---- */
 .gt-main {
   container-type: inline-size;
@@ -613,6 +885,147 @@ option {
   background: var(--edge);
   border: 3px solid var(--edge);
   border-radius: 4px;
+}
+.gt-boardswitch {
+  justify-self: end;
+}
+.gt-board3d {
+  position: relative;
+  width: 100%;
+  background: var(--pitch);
+}
+.gt-board3d__stage {
+  container-type: inline-size;
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 5 / 3;
+  min-height: 440px;
+  max-height: 72vh;
+  width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gt-board3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gt-board3d__wait {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ash);
+}
+.gt-board3d__skip {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 2;
+}
+.gt-board3d__view {
+  position: absolute;
+  left: 0.5rem;
+  top: 0.5rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.3rem;
+}
+.gt-board3d__view .gt-tool {
+  min-width: 36px;
+  background: var(--slab);
+}
+.gt-board3d__view .gt-tool:hover {
+  background: var(--bone);
+}
+.gt-board3d__cost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5000;
+  padding: 0 0.4rem;
+  border-radius: 3px;
+  background: var(--edge);
+  color: var(--brass-lit);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* a creature's label, pinned over its head: zero-size anchor, body grows up from it */
+.gt-plate {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden; /* until the first frame places it */
+  pointer-events: none;
+}
+.gt-plate__body {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 0 0.25rem 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--edge) 78%, transparent);
+  color: var(--bone);
+}
+/* ties a label that had to move up back to its figure */
+.gt-plate::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 2px;
+  height: var(--stem, 0);
+  background: var(--bone-dim);
+}
+/* on a phone the ring and the hit points are enough for your own side */
+@container (max-width: 520px) {
+  [data-side='party']:not([data-active='true'], [data-target='true']) > .gt-plate__name {
+    display: none;
+  }
+  .gt-plate__name {
+    font-size: 0.72rem;
+  }
+}
+.gt-plate__body[role='button'] {
+  pointer-events: auto;
+}
+.gt-plate__body[data-down='true'] {
+  opacity: 0.55;
+}
+.gt-plate__body[data-active='true'] {
+  box-shadow: 0 0 0 2px var(--brass-lit);
+}
+.gt-plate__body[data-target='true'] {
+  box-shadow: 0 0 0 2px var(--oxblood-lit);
+}
+.gt-plate__name {
+  font-size: 0.8rem;
+  line-height: 1.1;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gt-plate__hp {
+  width: 100%;
+  min-width: 30px;
+  height: 5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--pitch);
+}
+.gt-plate__hp > span {
+  display: block;
+  height: 100%;
+  background: var(--health-fill);
+}
+[data-side='monsters'] > .gt-plate__hp > span {
+  background: var(--enemy-hp-fill);
 }
 .gt-orders {
   display: flex;
@@ -677,6 +1090,17 @@ option {
     grid-template-columns: minmax(0, max-content) minmax(250px, 1fr);
     grid-template-rows: auto auto minmax(180px, 1fr);
     align-items: start;
+  }
+  .gt-combat[data-board='3d'] {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 250px);
+  }
+  .gt-combathead {
+    position: relative;
+  }
+  .gt-boardswitch {
+    position: absolute;
+    top: 0;
+    right: 0;
   }
   .gt-combat > .gt-combathead {
     grid-column: 1 / -1;

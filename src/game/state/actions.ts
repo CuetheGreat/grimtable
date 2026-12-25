@@ -33,6 +33,9 @@ export type GamePhase =
 
 import type { CombatChoice } from '../combat/CombatSession';
 
+/** Phases with time to change gear, swap items around and drink potions between rooms. */
+export const GEAR_PHASES: GamePhase[] = ['exploration', 'rest'];
+
 export type GameAction =
   | { type: 'move'; roomId: string }
   | { type: 'combatChoice'; choice: CombatChoice } // one per-turn combat decision
@@ -59,6 +62,9 @@ export type GameAction =
   | { type: 'puzzleClaim'; index?: number } // reward stage: take the reward (index for a Vault choice)
   | { type: 'puzzleBypass'; itemName: string } // challenge stage: spend a consumable to skip the obstacle
   | { type: 'leavePuzzle' }
+  | { type: 'equipItem'; pcName: string; itemName: string } // exploration / rest
+  | { type: 'unequipItem'; pcName: string; itemName: string }
+  | { type: 'giveItem'; pcName: string; itemName: string; toName: string } // to a party member
   | { type: 'useConsumable'; itemName: string; pcName?: string } // drink/apply a consumable in exploration
   | { type: 'gateUnlock'; method: 'force' | 'pick' | 'key' } // try a locked door
   | { type: 'gateLeave' } // walk away from a locked door

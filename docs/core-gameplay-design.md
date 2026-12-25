@@ -825,3 +825,22 @@ through play, some cost Echoes. They are not the in-run Relics of the Reliquary 
 
 - *High Ground Instinct* counts half cover only: boards have no elevation.
 - *Quick-Draw Belt* covers potions only: swapping weapons already costs nothing.
+
+## 16. Gear (2026-12)
+
+Built from `docs/plans/2026-09-04-002-feat-slotted-equipment-system-plan.md`. Rules live in
+`loot/equipment.ts`; the panel (`ui/inventory/`, key I) shows them on a 3D figure.
+
+- **What is equipped is what counts.** Combat fights with the weapon in hand, not the best one in
+  the pack, and AC follows the armor and shield worn. `InventoryItem.equipped` is the only stored
+  state.
+- **Slots:** weapon, ranged, armor, shield, cloak, hands, feet, two rings, two trinkets. A
+  two-handed weapon and a shield displace each other.
+- **`+N` and Adamantine gear** goes over the mundane piece in its slot.
+- **Attunement:** three items across the party (`TUNING.ATTUNEMENT_CAP`). Older saves keep what
+  they already wear.
+- **Loot** goes on whoever has a free slot, else into a pack.
+- Gear changes, and hand-overs between members, happen while exploring or at rest.
+
+Differences from the plan: armor ratings are a table keyed by name (`ARMOR_AC`), not fields on the
+item, so saves needed no new data; a DEX increase now raises AC.

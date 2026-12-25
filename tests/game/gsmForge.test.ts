@@ -90,12 +90,12 @@ describe('GameStateManager — forge rooms', () => {
     expect(gsm.snapshot().emberstone).toBe(10 - TUNING.FORGE.REFORGE_EMBER);
     const bram = party.member('Bram')!;
     expect(bram.inventory.some((i) => i.name === 'Cloak of Protection')).toBe(false);
-    // Reforged into some *other* uncommon accessory, keeping its unequipped state.
-    const swapped = bram.inventory.find((i) => !i.equipped);
+    // Reforged into some *other* uncommon cloak, keeping its unequipped state.
+    const swapped = bram.inventory.find((i) => i.slot === 'cloak' && !i.equipped);
     expect(swapped).toBeDefined();
     const cat = MAGIC_ITEMS.find((m) => m.name === swapped!.name);
     expect(cat?.rarity).toBe('uncommon');
-    expect(cat?.slot).toBe('accessory');
+    expect(cat?.slot).toBe('cloak');
   });
 
   test('Temper adds the trait; long rest strips it; a second temper is refused', async () => {

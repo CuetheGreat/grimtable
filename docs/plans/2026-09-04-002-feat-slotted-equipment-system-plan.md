@@ -3,7 +3,7 @@ title: "feat: Slotted equipment system"
 date: 2026-09-04
 type: feat
 depth: deep
-status: draft
+status: implemented
 deepened: 2026-09-04
 ---
 

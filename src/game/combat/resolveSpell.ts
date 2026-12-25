@@ -169,6 +169,7 @@ export function resolveSpell(
   // Resolve the target set first — a templated blast whose centre is out of range must not burn
   // a slot. Single/multi-target spells cap at the spell's upcast-aware target count.
   let targets: string[];
+  let area: { origin: Coord; squares: Coord[] } | undefined;
   if (effect.template) {
     const picked = opts.origin ?? enc.posOf(casterId);
     const place = aoePlacement(enc, casterId, effect.template, effect.range, picked);
@@ -178,6 +179,7 @@ export function resolveSpell(
     if (!place.legal && place.reason === 'blast centre out of range') {
       return { cast: false, reason: place.reason };
     }
+    area = { origin: place.origin, squares: place.zone };
     const hit = new Set(place.zone.map((c) => `${c.x},${c.y}`));
     targets = enc
       .enemiesOf(casterId)
@@ -228,6 +230,21 @@ export function resolveSpell(
   const dc = spellSaveDC(caster);
   const dice = diceForCast(effect, slotLevel || effect.level, characterLevel);
 
+  if (effect.kind !== 'attack-damage' && effect.kind !== 'auto-damage') {
+    const shape = effect.template?.shape;
+    log.push({
+      kind: 'cast',
+      caster: caster.name,
+      name: effect.name,
+      spell: true,
+      form: !shape ? 'targets' : shape === 'cone' || shape === 'line' ? shape : 'burst',
+      area,
+      targets,
+      damageType: effect.damageTypes[0],
+      helpful: effect.kind === 'heal' || effect.kind === 'buff',
+    });
+  }
+
   for (const targetId of targets) {
     const tSlot = enc.slot(targetId);
     if (!tSlot) continue;
@@ -267,7 +284,6 @@ export function resolveSpell(
         let dmg = 0;
         if (hit && dice) {
           dmg = Math.max(0, rollDamage(dice, crit).total);
-          dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         }
         log.push({
           kind: 'attack',
@@ -282,6 +298,7 @@ export function resolveSpell(
           damageType: effect.damageTypes[0] ?? 'force',
           mode: roll.mode,
         });
+        if (hit && dice) dealDamage(enc, targetId, dmg, log, effect.damageTypes[0]);
         break;
       }
       case 'save-damage': {
@@ -311,7 +328,6 @@ export function resolveSpell(
         const darts = 3 + Math.max(0, (slotLevel || 1) - 1);
         let total = 0;
         for (let i = 0; i < darts; i++) total += rollDie(4) + 1;
-        dealDamage(enc, targetId, total, log, 'force');
         log.push({
           kind: 'attack',
           attacker: caster.name,
@@ -325,6 +341,7 @@ export function resolveSpell(
           damageType: 'force',
           mode: 'normal',
         });
+        dealDamage(enc, targetId, total, log, 'force');
         break;
       }
       case 'save-condition': {

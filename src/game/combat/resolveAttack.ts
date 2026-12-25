@@ -268,6 +268,8 @@ function runAttack(
   }
 
   let damage = 0;
+  /** Where in the log the blow landed, once it has. */
+  let landed: number | undefined;
   let outcome: 'hit' | 'miss' | 'crit' | 'critical-miss';
   if (roll.isCriticalMiss) outcome = 'critical-miss';
   else if (!hit) outcome = 'miss';
@@ -279,6 +281,7 @@ function runAttack(
     // on a 0-HP PC fell through to takeDamage and did nothing at all.
     if (targetSlot.ref instanceof Character && targetSlot.ref.isUnconscious()) {
       const c = targetSlot.ref;
+      landed = log.events.length;
       c.deathSaveFailures = Math.min(c.deathSaveFailures + (withinMelee ? 2 : 1), 3);
       log.push({
         kind: 'death-save',
@@ -353,6 +356,7 @@ function runAttack(
           }
         }
         const before = targetSlot.ref.hp;
+        landed = log.events.length;
         targetSlot.ref.takeDamage(damage);
         // Weapon damage triggers a concentration check just like spell damage does.
         concentrationCheckOnDamage(targetSlot.ref, damage, log);
@@ -378,6 +382,7 @@ function runAttack(
         // Honour the monster's damage resistance / immunity / vulnerability (parsed from the
         // stat block but, before this, never applied).
         damage = Math.floor(damage * mon.damageMultiplier(shape.damageType));
+        landed = log.events.length;
         mon.takeDamage(damage, shape.damageType);
         if (mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
       }
@@ -395,7 +400,12 @@ function runAttack(
         const smiteDamage = Math.max(0, rollDamage(`${dice}d8`, isCrit).total);
         damage += smiteDamage;
         if (targetSlot.ref instanceof Character) targetSlot.ref.takeDamage(smiteDamage);
-        else (targetSlot.ref as Monster).takeDamage(smiteDamage);
+        else {
+          const mon = targetSlot.ref as Monster;
+          const standing = !mon.isDown();
+          mon.takeDamage(smiteDamage);
+          if (standing && mon.isDown()) log.push({ kind: 'defeated', who: mon.name, xp: mon.xp });
+        }
         // No separate log entry: the smite dice are already folded into `damage` above, so the
         // 'attack' event pushed below reports the combined total. A standalone entry would need
         // to misuse the 'save' event shape (no real DC/roll exists for a smite), which renders
@@ -459,7 +469,8 @@ function runAttack(
     mode: roll.mode,
     ...(cover === 'none' ? {} : { cover }),
   };
-  log.push(ev);
+  // The blow comes before what it caused, so the log (and the 3D board) tell it in order.
+  log.events.splice(landed ?? log.events.length, 0, ev);
   return ev;
 }
 
@@ -591,15 +602,26 @@ export function resolveBreathWeapon(
     pc.traits.find((t) => t.name.startsWith('Draconic Ancestry: '))?.name ?? ''
   ).split(': ')[1];
   const type = DRACONIC_ANCESTORS[colour] ?? 'fire';
-  const cone = new Set(
-    templateSquares({ shape: 'cone', lengthFt: 15 }, enc.posOf(pcId), aim, {
-      width: enc.battlefield.width,
-      height: enc.battlefield.height,
-    }).map((c) => `${c.x},${c.y}`),
-  );
+  const squares = templateSquares({ shape: 'cone', lengthFt: 15 }, enc.posOf(pcId), aim, {
+    width: enc.battlefield.width,
+    height: enc.battlefield.height,
+  });
+  const cone = new Set(squares.map((c) => `${c.x},${c.y}`));
+  const caught = enc
+    .enemiesOf(pcId)
+    .filter((e) => enc.cellsOf(e.id).some((c) => cone.has(`${c.x},${c.y}`)));
+  log.push({
+    kind: 'cast',
+    caster: pc.name,
+    name: 'Breath Weapon',
+    spell: false,
+    form: 'cone',
+    area: { origin: enc.posOf(pcId), squares },
+    targets: caught.map((e) => e.id),
+    damageType: type,
+  });
 
-  for (const e of enc.enemiesOf(pcId)) {
-    if (!enc.cellsOf(e.id).some((c) => cone.has(`${c.x},${c.y}`))) continue;
+  for (const e of caught) {
     const ref = enc.slot(e.id)?.ref;
     if (!(ref instanceof Monster)) continue;
     const save = ref.savingThrow('dex', dc);

@@ -12,6 +12,7 @@ import type { SrdFinders } from '../../engine/srdTypes';
 import type { Ability, AbilityScores, CharacterOptions } from '../../engine/character';
 import { Party } from '../party/Party';
 import { hydrateSpellcasting } from './hydrateSpellcasting';
+import { settleGear } from '../loot/equipment';
 import { applyClassFeatures } from './classFeatures';
 import { applySpeciesTraits } from './speciesTraits';
 import { applyOriginFeat, applyVersatileFeat } from './originFeats';
@@ -124,6 +125,7 @@ export async function hydrateMember(
       toolChoices: choice.featToolChoices,
     },
   });
+  settleGear(c);
   return c;
 }
 

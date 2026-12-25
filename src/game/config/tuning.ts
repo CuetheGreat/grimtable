@@ -167,6 +167,9 @@ export const TUNING = {
   /** Short rests allowed per floor. */
   SHORT_RESTS_PER_FLOOR: 2,
 
+  /** Attuned items the whole party can have equipped at once (5e's three, shared). */
+  ATTUNEMENT_CAP: 3,
+
   /** §12.1 conditional-spawn gates (`game/dungeon/spawnConditions.ts`). A room whose payoff
    * assumes spare resources only keeps its identity when the party can afford it. */
   SPAWN_GATES: {

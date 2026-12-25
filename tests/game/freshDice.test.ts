@@ -207,7 +207,8 @@ describe('a save/reload re-randomises the pending fight (AE3 / R9)', () => {
 
     const rosters = new Set<string>();
     const outcomes = new Set<string>();
-    for (let i = 0; i < 6; i++) {
+    // About 2 in 3 of these fights end with nobody hurt, so a handful can all match by chance.
+    for (let i = 0; i < 30; i++) {
       const g = GameStateManager.restore(JSON.parse(JSON.stringify(save)));
       await g.execute({ type: 'move', roomId: targetId });
       rosters.add(

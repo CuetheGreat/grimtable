@@ -1151,7 +1151,7 @@ describe('CombatSession — movement wiring', () => {
     bram.inventory = bram.inventory.filter(
       (i) => !/glaive|halberd|longsword|greatsword|flail|spear|greataxe/i.test(i.name),
     );
-    bram.addItem({ name: 'Glaive' });
+    bram.addItem({ name: 'Glaive', equipped: true });
 
     let g = 0;
     while (session.turnState().actorId !== 'Bram' && !session.isOver() && g++ < 20) session.endTurn();

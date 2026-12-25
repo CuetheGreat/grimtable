@@ -158,24 +158,24 @@ function computeArmorClass(
   return ac;
 }
 
-/** SRD 2024 body-armor names (lowercase) that a starting-equipment kit can hand out. */
-const KIT_BODY_ARMOR = new Set([
-  'breastplate',
-  'chain mail',
-  'chain shirt',
-  'half plate armor',
-  'hide armor',
-  'leather armor',
-  'padded armor',
-  'plate armor',
-  'ring mail',
-  'scale mail',
-  'splint armor',
-  'studded leather armor',
-]);
+/** SRD 2024 body armor by lowercase name: base AC, and the most DEX that counts on top of it. */
+export const ARMOR_AC: Record<string, [base: number, maxDex: number]> = {
+  breastplate: [14, 2],
+  'chain mail': [16, 0],
+  'chain shirt': [13, 2],
+  'half plate armor': [15, 2],
+  'hide armor': [12, 2],
+  'leather armor': [11, Infinity],
+  'padded armor': [11, Infinity],
+  'plate armor': [18, 0],
+  'ring mail': [14, 0],
+  'scale mail': [14, 2],
+  'splint armor': [17, 0],
+  'studded leather armor': [12, Infinity],
+};
 
 /** Strips a leading article / quantity and a trailing parenthetical, lowercased, for matching. */
-function normaliseKitItem(raw: string): string {
+export function normaliseKitItem(raw: string): string {
   return raw
     .replace(/^\s*(?:a|an|the)\s+/i, '')
     .replace(/^\s*\d+\s+/, '')
@@ -191,7 +191,7 @@ function kitArmorPieces(items: string[]): { armorName?: string; hasShield: boole
   for (const raw of items) {
     const n = normaliseKitItem(raw);
     if (n === 'shield') hasShield = true;
-    else if (!armorName && KIT_BODY_ARMOR.has(n)) armorName = n;
+    else if (!armorName && ARMOR_AC[n]) armorName = n;
   }
   return { armorName, hasShield };
 }
@@ -323,6 +323,13 @@ export async function buildCharacterFromSRD(
   const shieldData =
     options.shield || kitArmor.hasShield ? await srd.findArmor('Shield') : undefined;
   const ac = computeArmorClass(classData, finalScores, armorData, shieldData);
+  // Armor picked outside the kit has to be carried too, or it could never be taken off.
+  const inKit = (name: string) =>
+    startingItems.some((i) => normaliseKitItem(i) === normaliseKitItem(name));
+  const chosenArmor = [
+    ...(options.armor && !inKit(options.armor) ? [options.armor] : []),
+    ...(options.shield && !kitArmor.hasShield ? ['Shield'] : []),
+  ];
 
   return {
     name: options.name,
@@ -338,10 +345,12 @@ export async function buildCharacterFromSRD(
     gold: startingGold,
     proficiencies,
     savingThrowProficiencies,
-    inventory: startingItems.map((name) => {
+    inventory: [...startingItems, ...chosenArmor].map((name) => {
       const n = normaliseKitItem(name);
       if (n === 'shield') return { name, equipped: true, slot: 'shield' as const };
-      if (KIT_BODY_ARMOR.has(n)) return { name, equipped: true, slot: 'armor' as const };
+      if (ARMOR_AC[n]) {
+        return { name, equipped: n === normaliseKitItem(armorName!), slot: 'armor' as const };
+      }
       return { name, equipped: true };
     }),
     resources: [

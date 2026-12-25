@@ -81,15 +81,15 @@ export const MAGIC_ITEMS: MagicItem[] = [
   // --- uncommon ---
   { name: '+1 Weapon', rarity: 'uncommon', slot: 'weapon', bonus: { attackBonus: 1, damageBonus: 1 }, note: '+1 to attack and damage rolls.' },
   { name: '+1 Shield', rarity: 'uncommon', slot: 'shield', bonus: { acBonus: 1 }, note: '+1 AC beyond a normal shield.' },
-  { name: 'Cloak of Protection', rarity: 'uncommon', slot: 'accessory', attunement: true, bonus: { acBonus: 1, savingThrowBonus: 1 }, note: '+1 AC and +1 to all saves.' },
-  { name: 'Bracers of Defense', rarity: 'rare', slot: 'accessory', attunement: true, bonus: { acBonus: 2 }, note: '+2 AC when wearing no armor or shield.' },
+  { name: 'Cloak of Protection', rarity: 'uncommon', slot: 'cloak', attunement: true, bonus: { acBonus: 1, savingThrowBonus: 1 }, note: '+1 AC and +1 to all saves.' },
+  { name: 'Bracers of Defense', rarity: 'rare', slot: 'gloves', attunement: true, bonus: { acBonus: 2 }, note: '+2 AC when wearing no armor or shield.' },
   { name: 'Stone of Good Luck', rarity: 'uncommon', slot: 'accessory', attunement: true, bonus: { savingThrowBonus: 1, abilityCheckBonus: 1 }, note: '+1 to ability checks and saves.' },
   { name: 'Adamantine Armor', rarity: 'uncommon', slot: 'armor', note: 'Critical hits against you become normal hits.' },
 
   // --- rare ---
   { name: '+2 Weapon', rarity: 'rare', slot: 'weapon', bonus: { attackBonus: 2, damageBonus: 2 }, note: '+2 to attack and damage rolls.' },
   { name: '+1 Armor', rarity: 'rare', slot: 'armor', bonus: { acBonus: 1 }, note: '+1 AC.' },
-  { name: 'Ring of Protection', rarity: 'rare', slot: 'accessory', attunement: true, bonus: { acBonus: 1, savingThrowBonus: 1 }, note: '+1 AC and +1 to all saves.' },
+  { name: 'Ring of Protection', rarity: 'rare', slot: 'ring', attunement: true, bonus: { acBonus: 1, savingThrowBonus: 1 }, note: '+1 AC and +1 to all saves.' },
   { name: 'Amulet of Health', rarity: 'rare', slot: 'accessory', attunement: true, bonus: {}, note: 'Your Constitution score is 19 (flavour; HP unchanged here).' },
   { name: 'Belt of Hill Giant Strength', rarity: 'rare', slot: 'accessory', attunement: true, bonus: { attackBonus: 1, damageBonus: 2 }, note: 'Strength 21 — heavier hits.' },
 
@@ -97,7 +97,7 @@ export const MAGIC_ITEMS: MagicItem[] = [
   { name: '+3 Weapon', rarity: 'very-rare', slot: 'weapon', bonus: { attackBonus: 3, damageBonus: 3 }, note: '+3 to attack and damage rolls.' },
   { name: '+2 Armor', rarity: 'very-rare', slot: 'armor', bonus: { acBonus: 2 }, note: '+2 AC.' },
   { name: '+3 Shield', rarity: 'very-rare', slot: 'shield', bonus: { acBonus: 3 }, note: '+3 AC beyond a normal shield.' },
-  { name: 'Cloak of Displacement', rarity: 'rare', slot: 'accessory', attunement: true, bonus: { acBonus: 2 }, note: 'Attackers have a harder time landing hits.' },
+  { name: 'Cloak of Displacement', rarity: 'rare', slot: 'cloak', attunement: true, bonus: { acBonus: 2 }, note: 'Attackers have a harder time landing hits.' },
 
   // --- legendary ---
   { name: '+3 Armor', rarity: 'legendary', slot: 'armor', bonus: { acBonus: 3 }, note: '+3 AC.' },
@@ -106,26 +106,26 @@ export const MAGIC_ITEMS: MagicItem[] = [
   // --- skill-check gear (accessory; helps ability checks whose tags match) ---
   { name: 'Amulet of the Scholar', rarity: 'common', slot: 'accessory', checkTags: ['lore'], checkTagBonus: 1, note: '+1 to lore checks (Arcana, History, Religion, Investigation).' },
   { name: 'Eyes of the Eagle', rarity: 'uncommon', slot: 'accessory', checkTags: ['perception'], checkTagBonus: 3, note: '+3 to Perception-based checks.' },
-  { name: 'Gloves of Thievery', rarity: 'uncommon', slot: 'accessory', checkTags: ['lockpick', 'agility'], checkTagBonus: 2, note: '+2 to lockpicking and sleight of hand.' },
-  { name: 'Boots of the Cat', rarity: 'uncommon', slot: 'accessory', checkTags: ['agility'], checkTagBonus: 2, note: '+2 to Acrobatics and other nimble checks.' },
-  { name: 'Cloak of the Diplomat', rarity: 'uncommon', slot: 'accessory', checkTags: ['social'], checkTagAdvantage: true, note: 'Advantage on social checks (Persuasion, Deception, Intimidation).' },
-  { name: 'Gauntlets of Ogre Power', rarity: 'rare', slot: 'accessory', attunement: true, checkTags: ['might'], checkTagBonus: 3, note: '+3 to Athletics and feats of raw strength.' },
+  { name: 'Gloves of Thievery', rarity: 'uncommon', slot: 'gloves', checkTags: ['lockpick', 'agility'], checkTagBonus: 2, note: '+2 to lockpicking and sleight of hand.' },
+  { name: 'Boots of the Cat', rarity: 'uncommon', slot: 'boots', checkTags: ['agility'], checkTagBonus: 2, note: '+2 to Acrobatics and other nimble checks.' },
+  { name: 'Cloak of the Diplomat', rarity: 'uncommon', slot: 'cloak', checkTags: ['social'], checkTagAdvantage: true, note: 'Advantage on social checks (Persuasion, Deception, Intimidation).' },
+  { name: 'Gauntlets of Ogre Power', rarity: 'rare', slot: 'gloves', attunement: true, checkTags: ['might'], checkTagBonus: 3, note: '+3 to Athletics and feats of raw strength.' },
   { name: 'Headband of Intellect', rarity: 'rare', slot: 'accessory', attunement: true, checkTags: ['lore', 'arcana'], checkTagBonus: 2, note: '+2 to lore and arcana checks.' },
   { name: 'Lantern of Revealing', rarity: 'rare', slot: 'accessory', checkTags: ['perception', 'light'], checkTagAdvantage: true, note: 'Advantage on checks that hinge on seeing clearly.' },
-  { name: 'Slippers of Spider Climbing', rarity: 'rare', slot: 'accessory', attunement: true, checkTags: ['climb-aid'], checkTagAdvantage: true, note: 'Advantage on climbing and spanning checks.' },
+  { name: 'Slippers of Spider Climbing', rarity: 'rare', slot: 'boots', attunement: true, checkTags: ['climb-aid'], checkTagAdvantage: true, note: 'Advantage on climbing and spanning checks.' },
 
   // --- save & resist gear (accessory) ---
   { name: 'Brooch of Shielding', rarity: 'uncommon', slot: 'accessory', damageResistances: ['force'], note: 'Resistance to force damage while worn.' },
-  { name: 'Ring of Fire Resistance', rarity: 'rare', slot: 'accessory', attunement: true, damageResistances: ['fire'], note: 'Resistance to fire damage while worn.' },
-  { name: 'Ring of Cold Resistance', rarity: 'rare', slot: 'accessory', attunement: true, damageResistances: ['cold'], note: 'Resistance to cold damage while worn.' },
+  { name: 'Ring of Fire Resistance', rarity: 'rare', slot: 'ring', attunement: true, damageResistances: ['fire'], note: 'Resistance to fire damage while worn.' },
+  { name: 'Ring of Cold Resistance', rarity: 'rare', slot: 'ring', attunement: true, damageResistances: ['cold'], note: 'Resistance to cold damage while worn.' },
   { name: 'Periapt of Proof against Poison', rarity: 'rare', slot: 'accessory', attunement: true, damageResistances: ['poison'], saveAdvantageVs: ['Poisoned'], note: 'Resistance to poison damage and advantage on saves against the Poisoned condition.' },
   { name: 'Scarab of Protection', rarity: 'very-rare', slot: 'accessory', attunement: true, saveAdvantageVs: ['Frightened', 'Charmed'], note: 'Advantage on saves against fear and charm.' },
-  { name: 'Mantle of Spell Resistance', rarity: 'very-rare', slot: 'accessory', attunement: true, saveAdvantageAbilities: ['int', 'wis', 'cha'], note: 'Advantage on Intelligence, Wisdom, and Charisma saving throws.' },
+  { name: 'Mantle of Spell Resistance', rarity: 'very-rare', slot: 'cloak', attunement: true, saveAdvantageAbilities: ['int', 'wis', 'cha'], note: 'Advantage on Intelligence, Wisdom, and Charisma saving throws.' },
 
   // --- movement & party auras (accessory) ---
-  { name: 'Boots of Striding and Springing', rarity: 'uncommon', slot: 'accessory', auraSpeedBonus: 5, note: 'The wearer moves +5 ft in combat.' },
+  { name: 'Boots of Striding and Springing', rarity: 'uncommon', slot: 'boots', auraSpeedBonus: 5, note: 'The wearer moves +5 ft in combat.' },
   { name: 'Everburning Censer', rarity: 'rare', slot: 'accessory', attunement: true, auraRegenPerRound: 1, note: 'While carried, each conscious ally mends 1 HP at the start of every round.' },
-  { name: 'Winged Boots', rarity: 'rare', slot: 'accessory', attunement: true, auraSpeedBonus: 10, note: 'The wearer moves +10 ft in combat.' },
+  { name: 'Winged Boots', rarity: 'rare', slot: 'boots', attunement: true, auraSpeedBonus: 10, note: 'The wearer moves +10 ft in combat.' },
   { name: 'Banner of the Vanguard', rarity: 'very-rare', slot: 'accessory', attunement: true, auraAttackBonusRound1: 1, note: 'The party strikes true on the opening round: +1 to hit during round 1.' },
 
   // --- utility / quest (excluded from every random loot pool) ---

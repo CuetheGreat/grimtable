@@ -189,14 +189,15 @@ export type TempHPExpiry =
   | { type: 'rest'; recharge: 'shortRest' | 'longRest' };
 
 /**
- * A named item on a character's inventory. `slot` drives equip-time conflict checking:
- * "armor"/"shield" cap at 1 equipped simultaneously, "weapon" caps at 2; "accessory" and an
- * omitted slot are uncapped. The bonus fields only apply while `equipped` is true.
+ * A named item on a character's inventory. `slot` drives equip-time conflict checking (see
+ * SLOT_CAPS); an omitted slot is uncapped. The bonus fields only apply while `equipped` is true.
  */
 export interface InventoryItem {
   name: string;
   equipped: boolean;
-  slot?: 'armor' | 'shield' | 'weapon' | 'accessory';
+  slot?: 'armor' | 'shield' | 'weapon' | 'ring' | 'cloak' | 'boots' | 'gloves' | 'accessory';
+  /** Counts against the party's attunement cap while equipped. */
+  attunement?: boolean;
   acBonus?: number;
   attackBonus?: number;
   damageBonus?: number;
@@ -254,7 +255,19 @@ export interface CharacterPersona {
   bondToPlayer?: string;
 }
 
-const SLOT_CAPS: Record<string, number> = { armor: 1, shield: 1, weapon: 2 };
+export const SLOT_CAPS: Record<NonNullable<InventoryItem['slot']>, number> = {
+  armor: 1,
+  shield: 1,
+  weapon: 2,
+  ring: 2,
+  cloak: 1,
+  boots: 1,
+  gloves: 1,
+  accessory: 2,
+};
+
+/** "+1 Armor" and the like: laid over the mundane piece in its slot instead of replacing it. */
+export const isEnchantment = (name: string): boolean => /^(\+\d|Adamantine) /.test(name);
 
 /** A bare legacy condition string normalizes to a nameless-effect entry; bare "Exhaustion" gets level 1. */
 function normalizeCondition(raw: string | Condition): Condition {
@@ -995,11 +1008,11 @@ export class Character {
     this.traits.splice(index, 1);
   }
 
-  private makeRoomInSlot(slot?: InventoryItem['slot']): string[] {
+  private makeRoomInSlot({ slot, name }: Pick<InventoryItem, 'slot' | 'name'>): string[] {
     const cap = slot ? SLOT_CAPS[slot] : undefined;
     if (cap === undefined) return [];
     const equippedInSlot = this.inventory
-      .filter((i) => i.equipped && i.slot === slot)
+      .filter((i) => i.equipped && i.slot === slot && isEnchantment(i.name) === isEnchantment(name))
       .sort((a, b) => (a.equippedAt ?? 0) - (b.equippedAt ?? 0));
     if (equippedInSlot.length < cap) return [];
     const toUnequip = equippedInSlot.slice(0, equippedInSlot.length - cap + 1);
@@ -1028,26 +1041,30 @@ export class Character {
     if (!equipped) {
       return { unequipped: [] };
     }
-    const unequipped = this.makeRoomInSlot(entry.slot);
+    const unequipped = this.makeRoomInSlot(entry);
     this.markEquipped(entry);
     return { unequipped };
   }
 
   equipItem(name: string): { unequipped: string[] } {
-    const item = this.inventory.find((i) => i.name === name);
+    const item =
+      this.inventory.find((i) => i.name === name && !i.equipped) ??
+      this.inventory.find((i) => i.name === name);
     if (!item) {
       throw new Error(`"${name}" is not in ${this.name}'s inventory.`);
     }
     if (item.equipped) {
       return { unequipped: [] };
     }
-    const unequipped = this.makeRoomInSlot(item.slot);
+    const unequipped = this.makeRoomInSlot(item);
     this.markEquipped(item);
     return { unequipped };
   }
 
   unequipItem(name: string): void {
-    const item = this.inventory.find((i) => i.name === name);
+    const item =
+      this.inventory.find((i) => i.name === name && i.equipped) ??
+      this.inventory.find((i) => i.name === name);
     if (!item) {
       throw new Error(`"${name}" is not in ${this.name}'s inventory.`);
     }

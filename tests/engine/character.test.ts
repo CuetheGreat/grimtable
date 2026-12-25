@@ -1272,12 +1272,21 @@ describe('Character', () => {
         assert.deepEqual(result, { unequipped: ['C'] });
       });
 
-      test('accessory slot is uncapped', () => {
+      test('an enchantment is worn over the mundane piece, not instead of it', () => {
+        const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+        c.addItem({ name: 'Chain Mail', slot: 'armor', equipped: true });
+        const first = c.addItem({ name: '+1 Armor', slot: 'armor', acBonus: 1, equipped: true });
+        assert.deepEqual(first, { unequipped: [] });
+        const second = c.addItem({ name: '+2 Armor', slot: 'armor', acBonus: 2, equipped: true });
+        assert.deepEqual(second, { unequipped: ['+1 Armor'] });
+      });
+
+      test('two accessories fit; a third evicts the oldest', () => {
         const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
         c.addItem({ name: 'Ring 1', slot: 'accessory', equipped: true });
         c.addItem({ name: 'Ring 2', slot: 'accessory', equipped: true });
-        c.addItem({ name: 'Ring 3', slot: 'accessory', equipped: true });
-        assert.ok(c.inventory.every((i) => i.equipped));
+        const result = c.addItem({ name: 'Ring 3', slot: 'accessory', equipped: true });
+        assert.deepEqual(result, { unequipped: ['Ring 1'] });
       });
 
       test('an unslotted item never conflicts with anything', () => {

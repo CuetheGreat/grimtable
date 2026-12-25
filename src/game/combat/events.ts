@@ -36,6 +36,23 @@ export type CombatEvent =
       effect: string;
     }
   | { kind: 'move'; actor: string; from: Coord; to: Coord; path?: Coord[]; provokedFrom?: string[] }
+  /**
+   * A spell or special ability going off, ahead of what it does to each target. Spells that roll to
+   * hit have no `cast`: their `attack` events already say who, whom and what kind of damage.
+   */
+  | {
+      kind: 'cast';
+      caster: string;
+      name: string;
+      spell: boolean;
+      /** How it spreads: out from a point, away from the caster, or straight onto its targets. */
+      form: 'burst' | 'cone' | 'line' | 'targets';
+      /** Where it starts, and every square it covers. Absent for `targets`. */
+      area?: { origin: Coord; squares: Coord[] };
+      targets: string[];
+      damageType?: string;
+      helpful?: boolean;
+    }
   | { kind: 'condition'; who: string; condition: string; applied: boolean; note?: string }
   | { kind: 'downed'; who: string }
   | { kind: 'death-save'; who: string; natural: number; result: 'success' | 'failure' | 'revive'; successes: number; failures: number }
