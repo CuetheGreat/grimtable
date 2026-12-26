@@ -37,6 +37,12 @@ export function wornIn(pc: Character, slot: GearSlot): InventoryItem[] {
 const basePiece = (pc: Character, slot: GearSlot) =>
   wornIn(pc, slot).find((i) => !isEnchantment(i.name));
 
+/** Whether they wear armor too stiff to dodge in. */
+export function inHeavyArmor(pc: Character): boolean {
+  const body = basePiece(pc, 'armor');
+  return !!body && ARMOR_AC[normaliseKitItem(body.name)]?.[1] === 0;
+}
+
 /** AC from worn mundane armor, shield and DEX, before enchantments, traits and other bonuses. */
 export function armorClass(pc: Character): number {
   const dex = pc.abilityModifier('dex');

@@ -140,6 +140,38 @@ export const TUNING = {
       DANGER_PCT: 8,
       FALL: 2,
     },
+    /** The Hall of Mirrors board. `MIRRORS` and how many are `FALSE` by act; `BENDS` the fewest
+     * mirrors any way through may use (light leaves the way it came in, so 5 is really 6). Burns cost what the floor's spikes do. */
+    HALL: {
+      WIDTH: 9,
+      HEIGHT: 6,
+      MIRRORS: { 1: 9, 2: 10, 3: 11 } as Record<number, number>,
+      FALSE: { 1: 2, 2: 3, 3: 4 } as Record<number, number>,
+      BENDS: { 1: 4, 2: 5, 3: 5 } as Record<number, number>,
+    },
+    /** The Collapsing Span board. `GONE` slabs at the start, and the `ROLLS` that even the best
+     * crossing owes, by act. A wedge adds `WEDGE`; a failed crossing cracks `SHOCK` slabs nearby.
+     * Falls cost what the floor's spikes do. */
+    SPAN: {
+      WIDTH: 9,
+      HEIGHT: 4,
+      GONE: { 1: 5, 2: 6, 3: 7 } as Record<number, number>,
+      ROLLS: { 1: 2, 2: 2, 3: 3 } as Record<number, number>,
+      WEDGE: 2,
+      SHOCK: 2,
+    },
+    /** The Sigil Lock board, by act: how many rings are `UNREAD` at first, and the fewest and most
+     * `TURNS` the best order may take. That order always owes one roll, which is as many as three
+     * rings ever can; four rings proved too tangled to think through. Burns cost what the floor's
+     * spikes do. */
+    LOCK: {
+      RINGS: 3,
+      UNREAD: { 1: 1, 2: 1, 3: 2 } as Record<number, number>,
+      TURNS: { 1: [3, 3], 2: [4, 4], 3: [5, 5] } as Record<number, [number, number]>,
+    },
+    /** The Sealed Vault (§6.9). `GLYPHS` the dials carry, and how many old pulls are `MARKS` on the
+     * wall. Its own rolls sit `EASE` under the set-piece tier, which is for forcing the door. */
+    VAULT: { GLYPHS: { 1: 5, 2: 5, 3: 6 } as Record<number, number>, MARKS: 1, EASE: -6 },
   },
 
   /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC

@@ -33,6 +33,7 @@ import {
   settleGear,
   unequipGear,
   withArmorClass,
+  inHeavyArmor,
 } from '../loot/equipment';
 import type { Ability, Character } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
@@ -81,23 +82,22 @@ import {
 import {
   buildPuzzleObstacles,
   pickPuzzleVariant,
-  plateSpec,
+  actsOf,
+  boardOf,
+  boardSpec,
   pickRiddle,
   puzzleById,
   puzzleView,
+  type BoardAct,
   type PendingPuzzle,
   type PuzzleVariant,
   type PuzzleView,
 } from '../rooms/puzzles';
-import {
-  buildFloor,
-  halfway,
-  reachOf,
-  refusal,
-  tryPlate,
-  type PlateAct,
-  type PressureFloor,
-} from '../rooms/pressureFloor';
+import { buildSpan } from '../rooms/collapsingSpan';
+import { buildLock } from '../rooms/sigilLock';
+import { buildVault } from '../rooms/codeVault';
+import { buildHall } from '../rooms/mirrorHall';
+import { buildFloor } from '../rooms/pressureFloor';
 import { Seed } from '../rng/seed';
 import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
@@ -1161,13 +1161,14 @@ export class GameStateManager {
           acts.push({ type: 'leavePuzzle' as const });
           return acts;
         }
-        if (p.stage === 'floor' && p.floor) {
-          const [f, free] = [p.floor, this.freeOnFloor(p.floor)];
+        const board = boardOf(p);
+        if (board && p.stage === 'board') {
+          const free = this.freeOnBoard(p);
           return [
             ...free.flatMap((pcName) =>
-              reachOf(f).flatMap((square) =>
-                (['step', 'brace', 'study'] as const)
-                  .filter((act) => !refusal(f, pcName, act, square, free))
+              board.squares(free).flatMap((square) =>
+                actsOf(board)
+                  .filter((act) => !board.refuse(pcName, act, square, free))
                   .map((act) => ({ type: 'puzzleTry' as const, pcName, act, square })),
               ),
             ),
@@ -2140,15 +2141,31 @@ export class GameStateManager {
     const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
     const riddle = variant.id === 'riddle' ? pickRiddle(`${seed}:riddle`) : undefined;
 
+    const living = this.party.members.filter((m) => !m.isDead());
+    const heroes = living.map((m) => m.name);
     const floor =
-      variant.id === 'pressure-floor'
-        ? buildFloor(`${seed}:floor`, act, this.party.members.filter((m) => !m.isDead()).map((m) => m.name))
+      variant.id === 'pressure-floor' ? buildFloor(`${seed}:floor`, act, heroes) : undefined;
+    const hall = variant.id === 'mirror-hall' ? buildHall(`${seed}:hall`, act, heroes) : undefined;
+    const span =
+      variant.id === 'collapsing-span'
+        ? buildSpan(
+            `${seed}:span`,
+            act,
+            Object.fromEntries(living.map((m) => [m.name, inHeavyArmor(m) ? 2 : 1])),
+          )
         : undefined;
+    const lock = variant.id === 'sigil-lock' ? buildLock(`${seed}:lock`, act, heroes) : undefined;
+    const vault =
+      variant.id === 'vault' ? buildVault(`${seed}:vault`, act, heroes, hasKey) : undefined;
 
     this.pendingPuzzle = {
       variant: variant.id,
-      stage: riddle ? 'riddle' : floor ? 'floor' : 'challenge',
+      stage: riddle ? 'riddle' : (floor ?? hall ?? span ?? lock ?? vault) ? 'board' : 'challenge',
       floor,
+      hall,
+      span,
+      lock,
+      vault,
       riddle,
       obstacles,
       cursor: 0,
@@ -2248,22 +2265,27 @@ export class GameStateManager {
     return { ok: true, notes };
   }
 
-  /** Heroes who can still do something on the Pressure Floor. */
-  private freeOnFloor(f: PressureFloor): string[] {
+  /** Heroes who can still do something on the room's board. */
+  private freeOnBoard(p: PendingPuzzle): string[] {
+    const { at, spent } = boardOf(p)!;
     return this.party.members
-      .filter((m) => m.name in f.at && m.hp > 0 && !m.isDead() && !f.holding.includes(m.name))
+      .filter((m) => m.name in at && m.hp > 0 && !m.isDead() && !spent(m.name))
       .map((m) => m.name);
   }
 
-  private async puzzleTry(pcName: string, act: PlateAct, square: number): Promise<ActionResult> {
+  private async puzzleTry(pcName: string, act: BoardAct, square: number): Promise<ActionResult> {
     const p = this.pendingPuzzle;
     if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
-    if (p.stage !== 'floor' || !p.floor) return { ok: false, error: 'not on the floor' };
-    const free = this.freeOnFloor(p.floor);
-    const no = refusal(p.floor, pcName, act, square, free);
+    const board = boardOf(p);
+    if (!board || p.stage !== 'board') return { ok: false, error: 'not on a board' };
+    const free = this.freeOnBoard(p);
+    const no =
+      actsOf(board).includes(act)
+        ? board.refuse(pcName, act, square, free)
+        : 'that cannot be done here';
     if (no) return { ok: false, error: no };
-    const event = tryPlate(p.floor, pcName, act, square, () =>
-      resolveAssignedCheck(this.party, plateSpec(p, act), pcName, this.partyLevel()),
+    const event = board.attempt(pcName, act, square, free, () =>
+      resolveAssignedCheck(this.party, boardSpec(p, act), pcName, this.partyLevel()),
     );
     const notes = [event.text];
     if (event.hurtPct) {
@@ -2286,11 +2308,12 @@ export class GameStateManager {
   private puzzleForce(): ActionResult {
     const p = this.pendingPuzzle;
     if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
-    if (p.stage !== 'floor') return { ok: false, error: 'nothing to force' };
+    const board = boardOf(p);
+    if (!board || p.stage !== 'board') return { ok: false, error: 'nothing to force' };
     p.stage = 'challenge';
-    p.floor = undefined;
+    p.floor = p.hall = p.span = p.lock = p.vault = undefined;
     p.forced = true;
-    return { ok: true, notes: ['You stop counting plates and run for it.'] };
+    return { ok: true, notes: [board.forced] };
   }
 
   /** Per-obstacle failure rider on the assigned PC. Guards a missing / dead PC. */
@@ -2322,7 +2345,10 @@ export class GameStateManager {
     if (outcome === 'full') {
       if (variant.size === 'setpiece') {
         const choices = [0, 1, 2].map((i) =>
-          rollOneItem(`${rseed}:c${i}`, avg, { rarityStep: TUNING.PUZZLE.FULL_RARITY_STEP }),
+          rollOneItem(`${rseed}:c${i}`, avg, {
+            rarityStep: p.forced ? 0 : TUNING.PUZZLE.FULL_RARITY_STEP,
+            gear: !!boardOf(p),
+          }),
         );
         p.reward = { outcome, text: 'The vault swings open. Take one:', choices };
         if (p.hasKey) {
@@ -2338,7 +2364,7 @@ export class GameStateManager {
       } else {
         const item = rollOneItem(rseed, avg, {
           rarityStep: p.forced ? 0 : TUNING.PUZZLE.FULL_RARITY_STEP,
-          gear: !!p.floor, // worked out rather than rolled through: always something to wear or wield
+          gear: !!boardOf(p), // worked out rather than rolled through: always something to wear or wield
         });
         const { recipient, equipped } = awardItem(this.party, item);
         p.reward = {
@@ -2403,7 +2429,7 @@ export class GameStateManager {
     }
     const notes: string[] = [];
     if (p.stage !== 'reward') {
-      if (p.stage === 'floor' && p.floor && halfway(p.floor)) p.successes = 1;
+      if (boardOf(p)?.half()) p.successes = 1;
       notes.push('You stop trying — the door grinds open regardless.');
       notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
     }

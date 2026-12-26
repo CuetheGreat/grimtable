@@ -10,7 +10,7 @@ import {
   ConeGeometry,
   Group,
   Mesh,
-  MeshBasicMaterial,
+  MeshStandardMaterial,
   type Scene,
   type Texture,
 } from 'three';
@@ -48,8 +48,9 @@ export function makePlates(
     const uv = box.getAttribute('uv');
     for (let v = 8; v < 12; v++) uv.setXY(v, (x + uv.getX(v)) / W, 1 - (y + 1 - uv.getY(v)) / H); // the top face
     const wall = paint(side);
-    const top = new MeshBasicMaterial({ map: sheet });
+    const top = new MeshStandardMaterial({ map: sheet, roughness: 0.95 });
     const mesh = new Mesh(box, [wall, wall, top, wall, wall, wall]);
+    mesh.castShadow = mesh.receiveShadow = true;
     return put(scene, mesh, at(x + 0.5, 0, y + 0.5));
   };
   const spikes = (i: number) => {
@@ -93,4 +94,21 @@ export function makePlates(
       if (points) track(0, 150, rise);
     });
   };
+}
+
+/** Posts at the corners of a bridge and a sagging rope down each side. */
+export function makeRopes(scene: Scene, W: number, H: number, color: (name: string) => string) {
+  const sag = (t: number) => 0.62 - Math.sin(Math.PI * t) * 0.34;
+  for (const z of [-0.04, H + 0.04]) {
+    for (const x of [0.95, W - 0.95])
+      put(scene, piece(new BoxGeometry(0.13, 0.8, 0.13), color('line-lit')), at(x, 0.4, z));
+    const N = 14;
+    const long = W - 1.9;
+    for (let k = 0; k < N; k++) {
+      const [a, b] = [sag(k / N), sag((k + 1) / N)];
+      const rope = piece(new BoxGeometry(long / N + 0.02, 0.05, 0.05), color('brass'));
+      rope.rotation.z = Math.atan2(b - a, long / N);
+      put(scene, rope, at(0.95 + ((k + 0.5) * long) / N, (a + b) / 2, z));
+    }
+  }
 }

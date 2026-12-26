@@ -10,6 +10,9 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { generateDungeon } from '../../src/game/dungeon/generator';
 import { SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
+import { isLit, waysThrough, type MirrorHall } from '../../src/game/rooms/mirrorHall';
+import { setAct, type CodeVault } from '../../src/game/rooms/codeVault';
+import { solveLock, type SigilLock } from '../../src/game/rooms/sigilLock';
 import type { PuzzleVariantId } from '../../src/game/rooms/puzzles';
 
 beforeAll(() => {
@@ -59,10 +62,11 @@ async function puzzleFixture(
   return { gsm, party, map, targetId };
 }
 
-/** Walk in, and past the Pressure Floor's board when there is one. */
+/** Walk in, and past the room's board when there is one. */
 async function enter(gsm: GameStateManager, roomId: string) {
   await gsm.execute({ type: 'move', roomId });
-  if (gsm.snapshot().puzzle?.stage === 'floor') await gsm.execute({ type: 'puzzleForce' });
+  if (gsm.snapshot().puzzle?.stage === 'board')
+    await gsm.execute({ type: 'puzzleForce' });
 }
 
 /** Auto-assign the best living PC until the challenge leaves the `challenge` stage. */
@@ -220,7 +224,7 @@ describe('GameStateManager — puzzle rooms', () => {
 
   /** Step on every safe plate in reach, nearest the exit first, reading the hidden traps. */
   async function crossSafely(gsm: GameStateManager) {
-    for (let n = 0; n < 40 && gsm.snapshot().puzzle!.stage === 'floor'; n++) {
+    for (let n = 0; n < 40 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
       // @ts-expect-error — private
       const traps = gsm.pendingPuzzle.floor.traps as Set<number>;
       const v = gsm.snapshot().puzzle!.floor!;
@@ -233,7 +237,7 @@ describe('GameStateManager — puzzle rooms', () => {
     for (const seed of ['pf-1', 'pf-2', 'pf-3', 'pf-4', 'pf-5']) {
       const { gsm, party, targetId } = await puzzleFixture(seed, 'pressure-floor');
       await gsm.execute({ type: 'move', roomId: targetId });
-      expect(gsm.snapshot().puzzle!.stage).toBe('floor');
+      expect(gsm.snapshot().puzzle!.stage).toBe('board');
       expect(gsm.canSave()).toBe(false);
       const hp = party.members.map((m) => m.hp);
       await crossSafely(gsm);
@@ -258,7 +262,7 @@ describe('GameStateManager — puzzle rooms', () => {
     await gsm.execute({ type: 'move', roomId: targetId });
     for (const m of party.members) m.hp = 1;
     // Everyone walks onto known traps until only one is left standing.
-    for (let n = 0; n < 60 && gsm.snapshot().puzzle?.stage === 'floor'; n++) {
+    for (let n = 0; n < 60 && gsm.snapshot().puzzle?.stage === 'board'; n++) {
       // @ts-expect-error — private
       const traps = gsm.pendingPuzzle.floor.traps as Set<number>;
       const v = gsm.snapshot().puzzle!.floor!;
@@ -269,5 +273,131 @@ describe('GameStateManager — puzzle rooms', () => {
     expect(gsm.snapshot().puzzle!.stage).toBe('reward');
     expect(party.members.filter((m) => m.hp > 0).length).toBeGreaterThan(0);
     expect(party.members.some((m) => m.hp <= 0)).toBe(true);
+  });
+
+  /** Set every mirror one real way through needs, dark ones first. */
+  async function openHall(gsm: GameStateManager) {
+    for (let n = 0; n < 60 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
+      // @ts-expect-error — private
+      const h = gsm.pendingPuzzle.hall as MirrorHall;
+      const [way] = waysThrough(h, new Set(h.mirrors.keys()));
+      const wrong = [...way].filter(([i, l]) => h.mirrors.get(i)!.lean !== l).map(([i]) => i);
+      const square = wrong.find((i) => !isLit(h, i)) ?? wrong[0];
+      const act = { type: 'puzzleTry', pcName: 'Bram', act: 'turn', square } as const;
+      expect((await gsm.execute(act)).ok).toBe(true);
+    }
+  }
+
+  test('lighting the eye in the Hall of Mirrors pays real gear', async () => {
+    for (const seed of ['mh-1', 'mh-2', 'mh-3']) {
+      const { gsm, targetId } = await puzzleFixture(seed, 'mirror-hall', 30);
+      await gsm.execute({ type: 'move', roomId: targetId });
+      const v = gsm.snapshot().puzzle!;
+      expect(v.stage).toBe('board');
+      expect(JSON.parse(JSON.stringify(v))).toEqual(v);
+      const [square] = v.hall!.reach;
+      const wrong = { type: 'puzzleTry', pcName: 'Bram', act: 'step', square } as const;
+      expect((await gsm.execute(wrong)).ok).toBe(false); // the other board's approach
+      await openHall(gsm);
+      const { reward } = gsm.snapshot().puzzle!;
+      expect(reward!.outcome).toBe('full');
+      expect(reward!.text).not.toMatch(/\(common\)|Potion/);
+    }
+  });
+
+  test('the light can drop a hero but never the last one able to act', async () => {
+    const { gsm, party, targetId } = await puzzleFixture('mh-burn', 'mirror-hall', undefined, true);
+    await gsm.execute({ type: 'move', roomId: targetId });
+    for (const m of party.members) m.hp = 1;
+    for (let n = 0; n < 60 && gsm.snapshot().puzzle?.stage === 'board'; n++) {
+      const v = gsm.snapshot().puzzle!.hall!;
+      const pcName = v.heroes.find((h) => !h.down)!.name;
+      const square = v.mirrors.find((m) => m.lit)!.square;
+      await gsm.execute({ type: 'puzzleTry', pcName, act: 'turn', square });
+    }
+    expect(party.members.filter((m) => m.hp > 0)).toHaveLength(1);
+  });
+
+  test('getting everyone over the Collapsing Span pays real gear, and nobody left over is dropped', async () => {
+    for (const [seed, hp] of [['cs-1', 99], ['cs-2', 99], ['cs-3', 1]] as const) {
+      const { gsm, party, targetId } = await puzzleFixture(seed, 'collapsing-span', hp === 1 ? undefined : 30, hp === 1);
+      party.members[0].addItem({ name: 'Plate Armor', equipped: true, slot: 'armor' });
+      await gsm.execute({ type: 'move', roomId: targetId });
+      if (hp === 1) for (const m of party.members) m.hp = 1;
+      const v = gsm.snapshot().puzzle!;
+      expect(v.stage).toBe('board');
+      expect(JSON.parse(JSON.stringify(v))).toEqual(v);
+      expect(v.span!.heroes.map((h) => h.weight)).toEqual([2, 1, 1, 1]);
+      for (let n = 0; n < 80 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
+        const { heroes, width } = gsm.snapshot().puzzle!.span!;
+        // Whoever is furthest over goes on, as far as they can.
+        const up = heroes.filter((h) => !h.down && !h.holding).sort((a, b) => (b.square % width) - (a.square % width));
+        const far = (h: (typeof up)[number]) =>
+          Object.entries(h.ways).filter(([, w]) => w.acts.includes('cross')).map(([i]) => Number(i)).sort((a, b) => (b % width) - (a % width))[0];
+        const act = { type: 'puzzleTry', pcName: up[0].name, act: 'cross', square: far(up[0]) } as const;
+        expect((await gsm.execute(act)).ok).toBe(true);
+      }
+      expect(gsm.snapshot().puzzle!.reward!.outcome).toBe('full');
+      expect(gsm.snapshot().puzzle!.reward!.text).not.toMatch(/\(common\)|Potion/);
+      expect(party.members.some((m) => m.hp > 0)).toBe(true);
+    }
+  });
+
+  test('bringing every sigil to the gate pays real gear', async () => {
+    for (const seed of ['sl-1', 'sl-2', 'sl-3']) {
+      const { gsm, targetId } = await puzzleFixture(seed, 'sigil-lock', 30);
+      await gsm.execute({ type: 'move', roomId: targetId });
+      const v = gsm.snapshot().puzzle!;
+      expect(v.stage).toBe('board');
+      expect(JSON.parse(JSON.stringify(v))).toEqual(v);
+      for (let n = 0; n < 40 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
+        // @ts-expect-error — private
+        const l = gsm.pendingPuzzle.lock as SigilLock;
+        const { cost, key } = solveLock(l.drags);
+        const [best] = l.rings
+          .flatMap((_, ring) => ([1, -1] as const).map((way) => ({ ring, way })))
+          .map((o) => {
+            const rings = [...l.rings];
+            for (const [r, w] of [[o.ring, 1], ...l.drags[o.ring]]) rings[r] = (rings[r] + w * o.way + 8) % 8;
+            return { ...o, c: cost[key(rings)] };
+          })
+          .sort((a, b) => a.c - b.c);
+        const square = gsm.snapshot().puzzle!.lock!.rings[best.ring].square;
+        const act = { type: 'puzzleTry', pcName: 'Wren', act: best.way === 1 ? 'right' : 'left', square } as const;
+        expect((await gsm.execute(act)).ok).toBe(true);
+      }
+      expect(gsm.snapshot().puzzle!.reward!.outcome).toBe('full');
+      expect(gsm.snapshot().puzzle!.reward!.text).not.toMatch(/\(common\)|Potion/);
+    }
+  });
+
+  test('working out the vault offers three pieces of real gear, spends the key, and never shows the code', async () => {
+    for (const key of [true, false]) {
+      const { gsm, party, targetId } = await puzzleFixture(`cv-${key}`, 'vault', 30);
+      if (key) party.members[0].addItem({ name: 'Vault Key' });
+      await gsm.execute({ type: 'move', roomId: targetId });
+      const v = gsm.snapshot().puzzle!;
+      expect(v.stage).toBe('board');
+      expect(JSON.parse(JSON.stringify(v))).toEqual(v);
+      expect(v.vault).not.toHaveProperty('code');
+      expect(v.vault!.locked.filter(Boolean)).toHaveLength(key ? 1 : 0);
+      // @ts-expect-error — private
+      const { code, dials } = gsm.pendingPuzzle.vault as CodeVault;
+      for (let d = 0; d < code.length; d++) {
+        if (dials[d] === code[d]) continue;
+        const act = { type: 'puzzleTry', pcName: 'Wren', act: setAct(code[d]), square: d + 1 } as const;
+        expect(gsm.availableActions()).toContainEqual(act);
+        expect((await gsm.execute(act)).ok).toBe(true);
+      }
+      const hp = party.members.map((m) => m.hp);
+      expect((await gsm.execute({ type: 'puzzleTry', pcName: 'Wren', act: 'pull', square: 6 })).ok).toBe(true);
+      expect(party.members.map((m) => m.hp)).toEqual(hp);
+      const { reward } = gsm.snapshot().puzzle!;
+      expect(reward!.choices).toHaveLength(3);
+      for (const c of reward!.choices!) expect(c.name).not.toMatch(/Potion/);
+      expect(party.members.some((m) => m.inventory.some((i) => i.name === 'Vault Key'))).toBe(false);
+      expect((await gsm.execute({ type: 'puzzleClaim', index: 2 })).notes!.join()).toContain(reward!.choices![2].name);
+      expect(gsm.snapshot().phase).toBe('exploration');
+    }
   });
 });

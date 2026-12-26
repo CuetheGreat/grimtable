@@ -11,31 +11,13 @@ import {
   type PlateAct,
   type PressureFloor,
 } from '../../src/game/rooms/pressureFloor';
-import type { CheckResultView } from '../../src/game/rooms/skillCheck';
 import { TUNING } from '../../src/game/config/tuning';
+import { die } from '../helpers/d20';
 import { deduce } from '../helpers/floorSolver';
 
 const HEROES = ['Bram', 'Wren', 'Piety', 'Sable'];
 const { WIDTH: W } = TUNING.PUZZLE.FLOOR;
 
-const die =
-  (natural: number, mod = 3, dc = 12) =>
-  (): CheckResultView => ({
-    who: '',
-    ability: 'dex',
-    proficient: false,
-    dc,
-    roll: {
-      rolls: [natural],
-      chosen: natural,
-      modifier: mod,
-      total: natural + mod,
-      mode: 'normal',
-      isCriticalHit: natural === 20,
-      isCriticalMiss: natural === 1,
-    },
-    success: natural + mod >= dc,
-  });
 const noRoll = () => {
   throw new Error('rolled for a safe plate');
 };

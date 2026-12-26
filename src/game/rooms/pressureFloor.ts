@@ -29,11 +29,12 @@ export const PLATE_CHECK: Record<PlateAct, { skill: string; tags: string[] }> = 
   study: { skill: 'Perception', tags: ['perception'] },
 };
 
-export interface FloorEvent {
+/** One thing a hero did on a puzzle board. Shared by every board room. */
+export interface BoardEvent<Act extends string = string> {
   /** Counts up, so the UI can tell a new event from a re-render. */
   n: number;
   who: string;
-  act: PlateAct;
+  act: Act;
   square: number;
   /** Squares walked, start included, ending on `square` (or beside it, to study). */
   path: number[];
@@ -44,6 +45,7 @@ export interface FloorEvent {
   crossed: boolean;
   text: string;
 }
+export type FloorEvent = BoardEvent<PlateAct>;
 
 export interface PressureFloor {
   seed: string;
@@ -59,19 +61,21 @@ export interface PressureFloor {
   last?: FloorEvent;
 }
 
-export interface FloorHeroView {
+export interface BoardHero<Act extends string = string> {
   name: string;
   square: number;
   hp: number;
   maxHp: number;
   down: boolean;
+  /** Done their part: keeping a plate down, or over the bridge. */
   holding: boolean;
   /** Chance in percent of making each roll, if it comes to one. */
-  odds: Record<PlateAct, number>;
+  odds: Record<Act, number>;
   /** Hit points the spikes would take now, and a dart. */
   spikes: number;
   dart: number;
 }
+export type FloorHeroView = BoardHero<PlateAct>;
 
 export interface FloorView {
   width: number;
