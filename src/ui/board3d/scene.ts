@@ -16,15 +16,15 @@ import {
   CanvasTexture,
   Color,
   ConeGeometry,
-  DirectionalLight,
   Group,
-  HemisphereLight,
   IcosahedronGeometry,
   Mesh,
-  MeshBasicMaterial,
+  MeshStandardMaterial,
   PerspectiveCamera,
   Plane,
+  PointLight,
   Raycaster,
+  RepeatWrapping,
   Scene,
   SphereGeometry,
   SRGBColorSpace,
@@ -32,18 +32,22 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
-  type MeshToonMaterial,
+  type Texture,
   type Object3D,
 } from 'three';
 import type { CombatEvent } from '../../game/combat/events';
 import type { HazardKind } from '../../game/combat/hazards';
+import type { SpanView } from '../../game/rooms/collapsingSpan';
+import type { Drag, RingView } from '../../game/rooms/sigilLock';
+import type { VaultView } from '../../game/rooms/codeVault';
+import type { HallView, Point } from '../../game/rooms/mirrorHall';
 import type { FloorView } from '../../game/rooms/pressureFloor';
 import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
   buildFigure,
   discard,
-  INK,
+  lightUp,
   paint,
   piece,
   put,
@@ -51,11 +55,16 @@ import {
 } from '../inventory/figure';
 import { bake } from './bake';
 import { makeEffects, styleOf } from './effects';
-import { buildGround, LIFT } from './ground';
+import { buildGround, buildRim, LIFT, RIM } from './ground';
 import { buildMonster } from './monsters';
 import { buildDie } from './die';
 import { hpLoss } from './playback';
-import { makePlates, TREAD } from './plates';
+import { makeMirrors } from './mirrors';
+import { mix, paintCourses, paintGround, roughen } from './floor';
+import { loadKit, type Kit } from './kit';
+import { makePlates, makeRopes, TREAD } from './plates';
+import { makeRings } from './rings';
+import { DOOR, makeVault } from './vault';
 
 export interface Square {
   x: number;
@@ -70,8 +79,18 @@ export interface Field {
   hazards: Array<{ index: number; kind: HazardKind }>;
   /** Ground height per square, in 5-ft steps; absent when flat. */
   elevation?: number[];
+  /** What sort of place it is: a crypt's cover is tombs. */
+  theme?: 'crypt';
   /** The ground is loose plates: `Marks.plates` says how each one stands. */
   plated?: boolean;
+  /** Those plates are a bridge: `Marks.slabs` says what each will bear. */
+  span?: boolean;
+  /** Rows a lamp shines in at and an eye watches from: `Marks.mirrors` and `light` do the rest. */
+  hall?: { lamp: number; eye: number };
+  /** How many rings a sigil lock has: `Marks.lock` says how they stand. */
+  rings?: number;
+  /** The vault door, its dials and its lever: `Marks.vault` says how they stand. */
+  vault?: boolean;
 }
 export interface Piece {
   id: string;
@@ -99,6 +118,16 @@ export interface Marks {
   targets: ReadonlySet<string>;
   locked: string | null;
   plates?: FloorView['plates'];
+  slabs?: SpanView['slabs'];
+  mirrors?: HallView['mirrors'];
+  /** The rings, and where a turn would seem to take them. */
+  lock?: { rings: RingView[]; ghosts: Drag[] };
+  vault?: VaultView;
+  light?: { line: Point[]; open: boolean };
+  /** Where the light would seem to go. */
+  ghost?: Point[];
+  /** Words painted on the floor. */
+  signs?: Array<{ square: number; text: string; color: string }>;
 }
 export interface Pick {
   square: Square | null;
@@ -132,9 +161,35 @@ export interface BoardHandle {
   dispose: () => void;
 }
 
-const PX = 64; // texture pixels per square
+export { loadKit };
+
+const PX = 64; // what the painters below measure a square in
+const FINE = 1.5; // texture pixels to each of those
 const TILT = 0.92; // radians above the table: steep enough to read squares, low enough for figures
 const WALL = 0.85;
+/** Scenery by what it means on the board: [model, how wide, how tall], in squares. */
+const ROUGH = [
+  ['rubble_half', 0.92, 0.26],
+  ['rubble_large', 1.02, 0.24],
+  ['rubble_half', 0.8, 0.3],
+  ['floor_dirt_small_weeds', 0.95, 0.12],
+] as const;
+const COVER = [
+  ['barrel_large', 0.62, 0.62],
+  ['box_large', 0.62, 0.56],
+  ['barrel_small_stack', 0.86, 0.66],
+  ['crates_stacked', 0.84, 0.78],
+  ['table_medium_broken', 0.92, 0.42],
+  ['keg', 0.66, 0.6],
+  ['barrier_half', 0.96, 0.5],
+] as const;
+const LITTER = [
+  ['rubble_half', 0.8, 0.34],
+  ['rubble_large', 1.3, 0.3],
+  ['rubble_half', 0.55, 0.26],
+  ['floor_dirt_small_weeds', 0.8, 0.14],
+  ['floor_dirt_small_weeds', 0.7, 0.12],
+] as const;
 const MAX_ZOOM = 3.5;
 /** Bigger creatures fill their squares but do not grow quite as fast upward. */
 const scaleOf = (p: Piece) => {
@@ -194,6 +249,7 @@ const grain = (i: number, k = 0) => {
 export function mountBoard(
   canvas: HTMLCanvasElement,
   field: Field,
+  kit: Kit,
   onDraw: () => void,
   onLost: () => void,
 ): BoardHandle {
@@ -204,47 +260,58 @@ export function mountBoard(
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const scene = new Scene();
   const camera = new PerspectiveCamera(26, 1, 1, 200);
-  const sun = new DirectionalLight('#fff0d2', 2.4);
-  scene.add(sun, sun.target, new HemisphereLight('#e4ecff', '#5a4a3a', 1.6));
+  const light = lightUp(renderer, scene, Math.hypot(W, H) / 2 + 1.5);
+  const sun = light.lamp;
 
   /* -- the slab and its painted top -- */
   const sheet = document.createElement('canvas');
-  sheet.width = W * PX;
-  sheet.height = H * PX;
+  sheet.width = W * PX * FINE;
+  sheet.height = H * PX * FINE;
   const g = sheet.getContext('2d')!;
+  g.scale(FINE, FINE);
+  // Whatever is in the room decides which stretch of floor it has, so it keeps it.
+  const lot = [...JSON.stringify(field)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7);
+  const bare = paintGround(W, H, RIM, PX * FINE, color, lot, kit.grain);
   const texture = new CanvasTexture(sheet);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 8;
   const heights = field.elevation ?? [];
   const steps = (i: number) => heights[i] ?? 0;
   const { geometry, owner } = buildGround(W, H, heights);
-  const cliff = paint(color('line-lit'));
-  const land = new Mesh(geometry, [new MeshBasicMaterial({ map: texture }), cliff]);
+  const painted = (from: HTMLCanvasElement) => {
+    const t = new CanvasTexture(from);
+    t.colorSpace = SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  const courses = painted(paintCourses(color, kit.grain));
+  courses.wrapS = courses.wrapT = RepeatWrapping;
+  const cliff = paint('#ffffff');
+  cliff.map = courses;
+  /** Ground as `map` paints it. */
+  const earth = (map: Texture, tint = '#ffffff') =>
+    new MeshStandardMaterial({ map, color: tint, roughness: 0.95 });
+  const top = earth(texture);
+  if (!field.plated) {
+    // The joints between the stones, felt as well as seen. Same painting, wider than the board.
+    top.bumpMap = new CanvasTexture(bare);
+    top.bumpMap.repeat.set(W / (W + 2 * RIM), H / (H + 2 * RIM));
+    top.bumpMap.offset.set(RIM / (W + 2 * RIM), RIM / (H + 2 * RIM));
+    top.bumpScale = 2;
+  }
+  const land = new Mesh(geometry, [top, cliff]);
+  land.castShadow = land.receiveShadow = true;
   scene.add(land);
   const lowest = Math.min(0, ...heights) * LIFT;
   const highest = Math.max(0, ...heights) * LIFT;
-  if (lowest === 0)
-    put(
-      scene,
-      piece(new BoxGeometry(W + 0.5, 0.7, H + 0.5), color('line')),
-      at(W / 2, -0.36, H / 2),
-    );
-  else {
-    // A pit goes through the slab, so only its rim is left.
-    const deep = 0.7 - lowest;
-    for (const x of [-0.125, W + 0.125])
-      put(
-        scene,
-        piece(new BoxGeometry(0.25, deep, H + 0.5), color('line')),
-        at(x, -deep / 2 - 0.01, H / 2),
-      );
-    for (const z of [-0.125, H + 0.125])
-      put(
-        scene,
-        piece(new BoxGeometry(W, deep, 0.25), color('line')),
-        at(W / 2, -deep / 2 - 0.01, z),
-      );
-  }
+  // Dimmer than the board itself: it is scenery, and nobody can stand on it.
+  const around = painted(bare);
+  const rim = new Mesh(buildRim(W, H, 0.7 - lowest), [
+    earth(around, '#8c8c8c'),
+    paint(mix(color('line'), '#6f6455', 0.4)),
+  ]);
+  rim.receiveShadow = true;
+  put(scene, rim, at(0, -0.012, 0));
   /** How high the ground is under a body `size` squares wide: it stands on the highest of them. */
   const groundY = (x: number, y: number, size = 1) => {
     let top = -Infinity;
@@ -259,15 +326,35 @@ export function mountBoard(
   const hazard = new Map(field.hazards.map((h) => [h.index, h.kind]));
   const difficult = new Set(field.difficult);
   const cover = new Set(field.halfCover);
+  const stone = mix(color('bone-dim'), '#ffffff', 0.35);
+  /** The pack's weeds are the green of a toy. */
+  const tint = (name: string) => (name.endsWith('weeds') ? '#b39a62' : stone);
+  const solid = (x: number, y: number) => x >= 0 && x < W && wallSet.has(y * W + x);
   const walls = new Map<number, Mesh>();
   const props = new Map<number, Group>();
   for (let i = 0; i < W * H; i++) {
     const cx = (i % W) + 0.5;
     const cz = Math.floor(i / W) + 0.5;
     if (wallSet.has(i)) {
-      const h = WALL + grain(i) * 0.12;
-      const wall = piece(new BoxGeometry(0.98, h, 0.98), color('line-lit'));
-      put(scene, wall, at(cx, steps(i) * LIFT + h / 2, cz));
+      const [x, y] = [i % W, Math.floor(i / W)];
+      const [across, along] = [
+        solid(x - 1, y) || solid(x + 1, y),
+        solid(x, y - 1) || solid(x, y + 1),
+      ];
+      // A lone block is a pillar, a straight run a wall, and anything thicker a fall of rock.
+      const wall =
+        across && along
+          ? kit.model(
+              'rubble_half',
+              stone,
+              1.3,
+              WALL + grain(i) * 0.3,
+              Math.floor(grain(i, 1) * 4) * (Math.PI / 2),
+            )
+          : across || along
+            ? kit.model('wall_half', stone, 1, WALL + 0.1, across ? 0 : Math.PI / 2)
+            : kit.model('pillar', stone, 0.86, WALL + 0.35, (grain(i) * Math.PI) / 4);
+      put(scene, wall, at(cx, steps(i) * LIFT, cz));
       walls.set(i, wall);
       continue;
     }
@@ -297,9 +384,9 @@ export function mountBoard(
           new SphereGeometry(0.2 + grain(i, k) * 0.12, 12, 10),
           paint('#9fcf6a'),
         );
-        (puff.material as MeshToonMaterial).transparent = true;
-        (puff.material as MeshToonMaterial).opacity = 0.34;
-        (puff.material as MeshToonMaterial).depthWrite = false;
+        (puff.material as MeshStandardMaterial).transparent = true;
+        (puff.material as MeshStandardMaterial).opacity = 0.34;
+        (puff.material as MeshStandardMaterial).depthWrite = false;
         put(
           prop,
           puff,
@@ -320,36 +407,113 @@ export function mountBoard(
         );
       }
     } else if (difficult.has(i)) {
-      for (let k = 0; k < 4; k++) {
-        const r = 0.09 + grain(i, k) * 0.09;
-        put(
-          prop,
-          piece(new IcosahedronGeometry(r), color('ash')),
-          at(grain(i, k + 2) * 0.62 - 0.31, r * 0.5, grain(i, k + 4) * 0.62 - 0.31),
-          at(grain(i, k + 5) * 3, grain(i, k + 6) * 3, 0),
-        );
-      }
-    } else if (cover.has(i)) {
-      put(prop, piece(new BoxGeometry(0.86, 0.36, 0.4), '#9b7a4d'), at(0, 0.18, 0));
+      const [name, wide, tall] = ROUGH[Math.floor(grain(i, 2) * ROUGH.length)];
+      const nudge = (k: number) => (grain(i, k) - 0.5) * 0.24;
       put(
         prop,
-        piece(new BoxGeometry(0.5, 0.2, 0.34), '#7f6340'),
-        at(0.12, 0.46, 0),
-        at(0, 0.14, 0),
+        kit.model(name, tint(name), wide, tall, grain(i, 3) * 7),
+        at(nudge(4), 0, nudge(5)),
       );
+    } else if (cover.has(i) && field.theme === 'crypt') {
+      put(prop, piece(new BoxGeometry(0.5, 0.4, 0.84), '#69655b'), at(0, 0.2, 0));
+      // The lid never sits quite straight.
+      const askew = at(0, (grain(i, 3) - 0.5) * 0.3, 0);
+      put(prop, piece(new BoxGeometry(0.6, 0.1, 0.94), '#858073'), at(0, 0.45, 0), askew);
+    } else if (cover.has(i)) {
+      const [name, wide, tall] = COVER[Math.floor(grain(i, 2) * COVER.length)];
+      put(prop, kit.model(name, stone, wide, tall, (grain(i, 3) - 0.5) * 1.2), at(0, 0, 0));
     } else continue;
     put(scene, prop, at(cx, steps(i) * LIFT, cz));
     props.set(i, prop);
   }
 
+  /* -- what lies about beyond the edge, low enough to see over from any side -- */
+  for (const [side, long] of [W, H, W, H].entries())
+    for (let at0 = 0.6, k = 0; at0 < long; at0 += 1.6 + grain(k, side) * 2.6, k++) {
+      const out = 0.42;
+      const [x, z] = [
+        [at0, -out],
+        [W + out, at0],
+        [at0, H + out],
+        [-out, at0],
+      ][side];
+      const [name, wide, tall] = LITTER[Math.floor(grain(k * 7 + side + lot, 6) * LITTER.length)];
+      put(scene, kit.model(name, tint(name), wide, tall, grain(k, side + 8) * 7), at(x, -0.03, z));
+    }
+  if (!field.vault && !field.rings)
+    for (const [x, z] of [
+      [-0.42, -0.42],
+      [W + 0.42, -0.42],
+      [-0.42, H + 0.42],
+      [W + 0.42, H + 0.42],
+    ]) {
+      put(scene, kit.model('column', stone, 0.42, 0.62), at(x, -0.03, z));
+      const torch = kit.model('torch_lit', '#ffffff', 0.26, 0.46);
+      const lit = torch.material as MeshStandardMaterial;
+      lit.emissive.set('#ff7a2a');
+      lit.emissiveMap = lit.map;
+      put(scene, torch, at(x, 0.5, z));
+      put(
+        scene,
+        new PointLight('#ff9a4a', 3, 5),
+        at(x * 0.98 + W * 0.01, 1.3, z * 0.98 + H * 0.01),
+      );
+    }
+
   /* -- painting the floor -- */
   let pieces: Piece[] = [];
   let marks: Marks | null = null;
 
+  // Loose plates have gaps between them; ground does not.
+  const GAP = field.plated ? 2 : 0;
   const fill = (i: number, name: string, alpha: number) => {
     g.globalAlpha = alpha;
     g.fillStyle = color(name);
-    g.fillRect((i % W) * PX + 2, Math.floor(i / W) * PX + 2, PX - 4, PX - 4);
+    g.fillRect((i % W) * PX + GAP, Math.floor(i / W) * PX + GAP, PX - 2 * GAP, PX - 2 * GAP);
+    g.globalAlpha = 1;
+  };
+  /** A stain with no straight sides, that runs into the ones next to it. */
+  const stain = (i: number, name: string, alpha: number) => {
+    const [x, y] = [((i % W) + 0.5) * PX, (Math.floor(i / W) + 0.5) * PX];
+    g.globalAlpha = alpha;
+    g.fillStyle = color(name);
+    g.beginPath();
+    for (let k = 0; k < 9; k++) {
+      const [a, r] = [(k / 9) * Math.PI * 2, PX * (0.44 + 0.16 * grain(i, k + 20))];
+      const b = a + Math.PI / 9;
+      g.quadraticCurveTo(
+        x + Math.cos(a) * r * 1.12,
+        y + Math.sin(a) * r * 1.12,
+        x + Math.cos(b) * r,
+        y + Math.sin(b) * r,
+      );
+    }
+    g.fill();
+    g.globalAlpha = 1;
+  };
+  /** One line round a whole set of squares, and only a trace of the ones inside it. */
+  const outline = (set: ReadonlySet<number>, name: string, width: number) => {
+    g.strokeStyle = color(name);
+    g.lineCap = 'round';
+    for (const inner of [true, false]) {
+      g.globalAlpha = inner ? 0.28 : 1;
+      g.lineWidth = inner ? 1.5 : width;
+      g.beginPath();
+      for (const i of set) {
+        const [x, y] = [i % W, Math.floor(i / W)];
+        for (const [ax, ay, bx, by, near] of [
+          [0, 0, 1, 0, y > 0 && set.has(i - W)],
+          [0, 1, 1, 1, y < H - 1 && set.has(i + W)],
+          [0, 0, 0, 1, x > 0 && set.has(i - 1)],
+          [1, 0, 1, 1, x < W - 1 && set.has(i + 1)],
+        ] as const) {
+          if (near !== inner) continue;
+          g.moveTo((x + ax) * PX, (y + ay) * PX);
+          g.lineTo((x + bx) * PX, (y + by) * PX);
+        }
+      }
+      g.stroke();
+    }
     g.globalAlpha = 1;
   };
   const edge = (i: number, name: string, width: number) => {
@@ -363,7 +527,7 @@ export function mountBoard(
     const y = Math.floor(i / W) * PX;
     g.save();
     g.beginPath();
-    g.rect(x + 2, y + 2, PX - 4, PX - 4);
+    g.rect(x + GAP, y + GAP, PX - 2 * GAP, PX - 2 * GAP);
     g.clip();
     g.strokeStyle = color(name);
     g.lineWidth = width;
@@ -432,40 +596,136 @@ export function mountBoard(
     });
   };
 
-  const paintFloor = () => {
+  /** A slab says what it will bear, and looks it. */
+  const paintSlabs = (slabs: SpanView['slabs']) => {
+    slabs.forEach(({ state, bears = 0, wedged }, i) => {
+      if (state === 'bank') return;
+      if (state === 'fallen') return fill(i, 'edge', 1);
+      fill(i, 'bone', [0.05, 0.12, 0.2][Math.min(2, bears)]);
+      if (bears < 2) {
+        g.strokeStyle = color('edge');
+        g.lineWidth = bears ? 3 : 7;
+        g.beginPath();
+        const [x, y] = [(i % W) * PX, Math.floor(i / W) * PX];
+        const at = (n: number) => 0.12 + 0.76 * grain(i * 7 + n);
+        for (let k = 0; k < (bears ? 1 : 3); k++) {
+          g.moveTo(x + at(k) * PX, y);
+          g.lineTo(x + at(k + 3) * PX, y + PX * 0.45);
+          g.lineTo(x + at(k + 6) * PX, y + PX);
+        }
+        g.stroke();
+      }
+      if (wedged) edge(i, 'brass', 6);
+    });
+  };
+  const signSlabs = (slabs: SpanView['slabs']) =>
+    slabs.forEach(({ state, bears = 0 }, i) => {
+      if (state === 'slab')
+        sign(
+          i,
+          String(bears),
+          marks?.provoke.has(i) ? 'bone' : ['oxblood-lit', 'brass-lit', 'bone'][Math.min(2, bears)],
+        );
+    });
+
+  /** One loose slab: dressed once, and knocked about since. */
+  const slab = (i: number) => {
+    const [x, y] = [(i % W) * PX, Math.floor(i / W) * PX];
     g.fillStyle = color('edge');
-    g.fillRect(0, 0, sheet.width, sheet.height);
+    g.fillRect(x, y, PX, PX);
+    const face = mix(color('slab-2'), '#94897a', 0.3 + grain(i) * 0.16);
+    const nick = (k: number) => 3 + 9 * grain(i, k) ** 2;
+    const trace = (inset: number, shift: number) => {
+      const [a, b] = [inset, PX - inset];
+      g.beginPath();
+      for (const [k, [cx, cy, dx, dy]] of [
+        [a, a, 1, 1],
+        [b, a, -1, 1],
+        [b, b, -1, -1],
+        [a, b, 1, -1],
+      ].entries()) {
+        const n = nick(k);
+        const ends = [
+          [cx, cy + dy * n],
+          [cx + dx * n * 1.3, cy],
+        ];
+        for (const [px, py] of k % 2 ? ends.reverse() : ends) g.lineTo(x + px, y + py + shift);
+      }
+      g.closePath();
+    };
+    for (const [inset, shift, fill] of [
+      [2, 0, mix(face, '#000000', 0.35)],
+      [3, -1, mix(face, '#e6dcc6', 0.28)],
+      [5, 1, face],
+    ] as const) {
+      trace(inset, shift);
+      g.fillStyle = fill;
+      g.fill();
+    }
+    roughen(g, kit.grain.stone, 170, grain(i, 6) * 500, grain(i, 7) * 500, grain(i, 8) * 360);
+    g.strokeStyle = mix(face, '#000000', 0.16);
+    g.lineWidth = 1.5;
+    trace(12, 0);
+    g.stroke();
+  };
+
+  const paintFloor = () => {
+    const edgePx = RIM * PX * FINE;
+    g.drawImage(bare, edgePx, edgePx, sheet.width, sheet.height, 0, 0, W * PX, H * PX);
     for (let i = 0; i < W * H; i++) {
-      fill(i, 'slab-2', 1);
-      fill(i, 'edge', grain(i) * 0.22);
+      if (field.plated) slab(i);
       const kind = hazard.get(i);
-      if (wallSet.has(i)) continue;
-      if (kind === 'emberVent') fill(i, 'brass', 0.45);
-      else if (kind === 'noxiousGas') fill(i, 'verd', 0.5);
-      else if (kind === 'spikePit') fill(i, 'edge', 0.8);
-      else if (difficult.has(i)) fill(i, 'verd', 0.28);
-      else if (cover.has(i)) fill(i, 'brass', 0.16);
+      if (wallSet.has(i)) stain(i, 'edge', 0.6);
+      else if (kind === 'emberVent') stain(i, 'brass', 0.5);
+      else if (kind === 'noxiousGas') stain(i, 'verd', 0.5);
+      else if (kind === 'spikePit') stain(i, 'edge', 0.9);
+      else if (difficult.has(i)) stain(i, 'edge', 0.42);
+      else if (cover.has(i)) stain(i, 'edge', 0.3);
+    }
+    if (!field.plated) {
+      // Where four squares meet: enough to count by.
+      g.strokeStyle = color('bone');
+      g.lineWidth = 1.5;
+      g.globalAlpha = 0.1;
+      g.beginPath();
+      for (let x = 1; x < W; x++) g.rect(x * PX, 0, 0, H * PX);
+      for (let y = 1; y < H; y++) g.rect(0, y * PX, W * PX, 0);
+      g.stroke();
+      g.globalAlpha = 0.5;
+      g.lineWidth = 2;
+      g.beginPath();
+      for (let y = 1; y < H; y++)
+        for (let x = 1; x < W; x++) {
+          g.moveTo(x * PX - 6, y * PX);
+          g.lineTo(x * PX + 6, y * PX);
+          g.moveTo(x * PX, y * PX - 6);
+          g.lineTo(x * PX, y * PX + 6);
+        }
+      g.stroke();
+      g.globalAlpha = 1;
     }
     if (marks?.plates) paintPlates(marks.plates);
+    if (marks?.slabs) paintSlabs(marks.slabs);
+    for (const s of marks?.signs ?? []) stain(s.square, 'edge', 0.5);
+    for (const s of marks?.signs ?? []) sign(s.square, s.text, s.color);
     if (marks) {
       const m = marks;
       const each = (s: ReadonlySet<number>, f: (i: number) => void) =>
         s.forEach((i) => !wallSet.has(i) && f(i));
-      each(m.zone, (i) => {
-        fill(i, 'violet', 0.6);
-        edge(i, 'violet-lit', 3);
-      });
+      each(m.zone, (i) => fill(i, 'violet', 0.5));
+      outline(m.zone, 'violet-lit', 4);
       each(m.danger, (i) => stripes(i, 'oxblood', 20, 8, -1));
       each(m.threat, (i) => fill(i, 'oxblood', 0.42));
       each(m.reach, (i) => {
         if (m.provoke.has(i)) {
           stripes(i, 'brass', 14, 4, 1);
-          edge(i, 'brass', 4);
+          if (field.plated) edge(i, 'brass', 4);
         } else {
           fill(i, 'verd', 0.4);
-          edge(i, 'verd-lit', 4);
+          if (field.plated) edge(i, 'verd-lit', 4);
         }
       });
+      if (!field.plated) outline(m.reach, 'verd-lit', 5);
       for (const s of m.aim?.squares ?? []) {
         const i = s.y * W + s.x;
         fill(i, m.aim!.legal ? 'violet' : 'oxblood', 0.62);
@@ -484,7 +744,7 @@ export function mountBoard(
           ['bone', 10],
         ] as const) {
           g.strokeStyle = color(name);
-          g.lineWidth = w;
+          g.lineWidth = field.span ? w / 2 : w; // thin enough to read the numbers over
           g.beginPath();
           m.route.forEach((s) => g.lineTo(...mid(s)));
           g.stroke();
@@ -499,6 +759,7 @@ export function mountBoard(
         const end = m.route[m.route.length - 1];
         edge(end.y * W + end.x, 'bone', 7);
       }
+      if (m.slabs) signSlabs(m.slabs);
       if (m.cursor) {
         g.setLineDash([10, 8]);
         edge(m.cursor.y * W + m.cursor.x, 'bone', 4);
@@ -634,7 +895,14 @@ export function mountBoard(
     tracks.push({ from: performance.now() + wait, ms, run, end });
 
   const effects = makeEffects(scene, track);
-  const setPlates = field.plated && makePlates(scene, texture, W, H, color('line-lit'), track);
+  /** The same colours, but what is made of stone looks it. */
+  const dressed = (name: string) =>
+    name === 'line-lit' || name === 'slab-2' ? mix(color(name), '#94897a', 0.5) : color(name);
+  const setPlates = field.plated && makePlates(scene, texture, W, H, dressed('line-lit'), track);
+  if (field.span) makeRopes(scene, W, H, dressed);
+  const mirrors = field.hall && makeMirrors(scene, W, field.hall, dressed, track);
+  const rings = field.rings && makeRings(scene, field.rings, dressed, track);
+  const vault = field.vault && makeVault(scene, texture, W, H, dressed, track);
   let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
@@ -899,11 +1167,12 @@ export function mountBoard(
     for (let k = 0; k < 14; k++) {
       const d = (near + far) / 2;
       aim(d, home);
-      const inside = [0, W].every((x) =>
-        [0, H].every((z) =>
-          [lowest - 0.7, highest + 1.2].every((y) => {
+      const inside = [-0.4, W + 0.4].every((x) =>
+        [0, H + 0.4].every((z) =>
+          [lowest - 0.7, highest + (field.vault && z === 0 ? DOOR : 1.2)].every((y) => {
             const p = at(x, y, z).project(camera);
-            return Math.abs(p.x) < 0.985 && Math.abs(p.y) < 0.985;
+            // The names over the heads in the back row need room too.
+            return Math.abs(p.x) < 0.985 && p.y > -0.985 && p.y < 0.84;
           }),
         ),
       );
@@ -931,13 +1200,13 @@ export function mountBoard(
       const x = (i % W) + bx;
       const y = Math.floor(i / W) + by;
       const hides = x >= 0 && y >= 0 && x < W && y < H && wanted.has(y * W + x);
-      const m = wall.material as MeshToonMaterial;
+      const m = wall.material as MeshStandardMaterial;
       if (m.transparent === hides) continue;
       m.transparent = hides;
       m.opacity = hides ? 0.32 : 1;
       m.depthWrite = !hides;
       m.needsUpdate = true;
-      wall.children[0].visible = !hides;
+      wall.castShadow = !hides;
     }
   };
 
@@ -955,9 +1224,8 @@ export function mountBoard(
     aim(whole / zoom, target);
     camera.position.x += jolt;
     // The light stays over the viewer's left shoulder, so figures read the same from every side.
-    sun.position.copy(target).add(at(Math.sin(angle - 0.6) * 8, 11, Math.cos(angle - 0.6) * 8));
-    sun.target.position.copy(target);
-    INK.uniforms.width.value = 0.02;
+    sun.position.copy(home).add(at(Math.sin(angle - 0.6) * 18, 22, Math.cos(angle - 0.6) * 18));
+    sun.target.position.copy(home);
     renderer.render(scene, camera);
     onDraw();
   };
@@ -1002,13 +1270,25 @@ export function mountBoard(
           next.plates.map((p) => p.state),
           lively,
         );
+      if (setPlates && next.slabs)
+        setPlates(
+          next.slabs.map(({ state }) =>
+            state === 'bank' ? 'open' : state === 'fallen' ? 'broken' : 'held',
+          ),
+          lively,
+        );
+      mirrors?.show(next, lively);
+      if (rings && next.lock) rings.show(next.lock.rings, next.lock.ghosts, lively);
+      if (vault && next.vault) vault.show(next.vault, lively);
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
     pick(clientX, clientY) {
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
-      const i = face == null ? null : owner[face >> 1];
+      // What stands on the ground is in front of the squares behind it.
+      const over = mirrors?.under(ray) ?? (rings || vault || undefined)?.under(ray);
+      const i = over ?? (face == null ? null : owner[face >> 1]);
       let id: string | null = null;
       let best = Infinity;
       for (const [key, f] of figures) {
@@ -1132,7 +1412,8 @@ export function mountBoard(
     },
     reset() {
       zoom = 1;
-      quarters = canvas.clientWidth < canvas.clientHeight ? -1 : 0; // upright: party at the near end
+      // Upright: party at the near end. The vault is read from the front, whatever the screen.
+      quarters = canvas.clientWidth < canvas.clientHeight && !field.vault ? -1 : 0;
       dirtyWalls = dirtyFloor = true;
       keepOnTable();
       redraw();
@@ -1155,7 +1436,8 @@ export function mountBoard(
         die.dispose();
       }
       discard(scene);
-      texture.dispose();
+      for (const t of [texture, around, courses, top.bumpMap]) t?.dispose();
+      light.dispose();
       renderer.dispose();
     },
   };

@@ -21,11 +21,59 @@ import type { MagicItem } from '../loot/magicItems';
 import type { Party } from '../party/Party';
 import type { Ability, Character } from '../../engine/character';
 import {
+  SPAN_CHECK,
+  isAcross,
+  someAcross,
+  spanRefusal,
+  spanView,
+  trySpan,
+  waysOf,
+  type CollapsingSpan,
+  type SpanAct,
+  type SpanView,
+} from './collapsingSpan';
+import {
+  RING_CHECK,
+  halfOpen,
+  lockRefusal,
+  lockView,
+  tryRing,
+  type LockView,
+  type RingAct,
+  type SigilLock,
+} from './sigilLock';
+import {
+  VAULT_ACTS,
+  VAULT_CHECK,
+  halfCracked,
+  tryVault,
+  vaultRefusal,
+  vaultView,
+  type CodeVault,
+  type VaultAct,
+  type VaultView,
+} from './codeVault';
+import {
+  MIRROR_CHECK,
+  halfLit,
+  hallView,
+  mirrorRefusal,
+  tryMirror,
+  type HallView,
+  type MirrorAct,
+  type MirrorHall,
+} from './mirrorHall';
+import {
   PLATE_CHECK,
   dartPct,
   floorView,
+  halfway,
+  reachOf,
+  refusal,
   spikePct,
-  type FloorHeroView,
+  tryPlate,
+  type BoardEvent,
+  type BoardHero,
   type FloorView,
   type PlateAct,
   type PressureFloor,
@@ -295,9 +343,13 @@ export function pickRiddle(seed: string): Riddle {
  * challenge is mid-resolution like combat — the pre-room autosave is the recovery point). */
 export interface PendingPuzzle {
   variant: PuzzleVariantId;
-  stage: 'riddle' | 'floor' | 'challenge' | 'reward';
-  /** The Pressure Floor's board; gone once the player forces the room instead. */
+  stage: 'riddle' | 'board' | 'challenge' | 'reward';
+  /** The room's board, when it has one; gone once the player forces the room. */
   floor?: PressureFloor;
+  hall?: MirrorHall;
+  span?: CollapsingSpan;
+  lock?: SigilLock;
+  vault?: CodeVault;
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -342,8 +394,12 @@ export interface PuzzleView {
   variant: PuzzleVariantId;
   title: string;
   blurb: string;
-  stage: 'riddle' | 'floor' | 'challenge' | 'reward';
+  stage: 'riddle' | 'board' | 'challenge' | 'reward';
   floor?: FloorView;
+  hall?: HallView;
+  span?: SpanView;
+  lock?: LockView;
+  vault?: VaultView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -385,26 +441,130 @@ function candidateFor(m: Character, ob: Obstacle): PuzzleCandidateView {
   };
 }
 
-/** The act sets how hard every roll on the floor is. */
-export const plateSpec = (p: PendingPuzzle, act: PlateAct): CheckSpec => ({
-  ...PLATE_CHECK[act],
+export type BoardAct = PlateAct | MirrorAct | SpanAct | RingAct | VaultAct;
+
+/** What the game manager needs of a room's board, whichever it is. */
+export interface Board {
+  at: Record<string, number>;
+  danger: number;
+  /** Added to the DC of everything rolled on it. */
+  ease?: number;
+  /** Everything that can be done, when some of it never rolls. */
+  acts?: BoardAct[];
+  /** What each approach rolls. */
+  checks: Record<string, { skill: string; tags: string[] }>;
+  /** Whether a hero has done their part and can do no more. */
+  spent: (who: string) => boolean;
+  /** Squares worth trying something on. */
+  squares: (free: string[]) => number[];
+  refuse: (who: string, act: BoardAct, square: number, free: string[]) => string | null;
+  attempt: (
+    who: string,
+    act: BoardAct,
+    square: number,
+    free: string[],
+    check: () => CheckResultView,
+  ) => BoardEvent;
+  /** Whether giving up now still earns something. */
+  half: () => boolean;
+  /** What is said when the party stops thinking and runs for it. */
+  forced: string;
+}
+
+export function boardOf(p: PendingPuzzle): Board | null {
+  const { floor, hall, span, lock, vault } = p;
+  if (floor)
+    return {
+      ...floor,
+      checks: PLATE_CHECK,
+      spent: (who) => floor.holding.includes(who),
+      squares: () => reachOf(floor),
+      refuse: (who, act, i, free) => refusal(floor, who, act as PlateAct, i, free),
+      attempt: (who, act, i, _, check) => tryPlate(floor, who, act as PlateAct, i, check),
+      half: () => halfway(floor),
+      forced: 'You stop counting plates and run for it.',
+    };
+  if (hall)
+    return {
+      ...hall,
+      checks: MIRROR_CHECK,
+      spent: () => false,
+      squares: () => [...hall.mirrors.keys()],
+      refuse: (who, act, i, free) => mirrorRefusal(hall, who, act as MirrorAct, i, free),
+      attempt: (who, act, i, _, check) => tryMirror(hall, who, act as MirrorAct, i, check),
+      half: () => halfLit(hall),
+      forced: 'You leave the light alone and feel your way along the glass.',
+    };
+  if (span)
+    return {
+      at: span.at,
+      danger: 0,
+      checks: SPAN_CHECK,
+      spent: (who) => isAcross(span, who),
+      squares: (free) => [
+        ...new Set(free.flatMap((n) => Object.keys(waysOf(span, n, free)).map(Number))),
+      ],
+      refuse: (who, act, i, free) => spanRefusal(span, who, act as SpanAct, i, free),
+      attempt: (who, act, i, free, check) => trySpan(span, who, act as SpanAct, i, free, check),
+      half: () => someAcross(span),
+      forced: 'You stop testing the stone and run for it.',
+    };
+  if (lock)
+    return {
+      at: lock.at,
+      danger: 0,
+      checks: RING_CHECK,
+      spent: () => false,
+      squares: () => lockView(lock, []).reach,
+      refuse: (who, act, i, free) => lockRefusal(lock, who, act as RingAct, i, free),
+      attempt: (who, act, i, _, check) => tryRing(lock, who, act as RingAct, i, check),
+      half: () => halfOpen(lock),
+      forced: 'You let the rings be and go at the seal itself.',
+    };
+  if (vault)
+    return {
+      at: vault.at,
+      danger: 0,
+      ease: TUNING.PUZZLE.VAULT.EASE,
+      acts: VAULT_ACTS,
+      checks: VAULT_CHECK,
+      spent: () => false,
+      squares: () => vaultView(vault, []).reach,
+      refuse: (who, act, i, free) => vaultRefusal(vault, who, act as VaultAct, i, free),
+      attempt: (who, act, i, _, check) => tryVault(vault, who, act as VaultAct, i, check),
+      half: () => halfCracked(vault),
+      forced: 'You leave the dials and set about the door itself.',
+    };
+  return null;
+}
+
+export const actsOf = (b: Board) => b.acts ?? (Object.keys(b.checks) as BoardAct[]);
+
+/** The act sets how hard every roll on a board is. */
+export const boardSpec = (p: PendingPuzzle, act: BoardAct): CheckSpec => ({
+  ...boardOf(p)!.checks[act],
   tier: p.obstacles[0].tier,
-  dcDelta: p.obstacles[0].dcDelta,
+  dcDelta: (p.obstacles[0].dcDelta ?? 0) + (boardOf(p)!.ease ?? 0),
 });
 
-function floorHero(p: PendingPuzzle, f: PressureFloor, m: Character, L: number): FloorHeroView {
-  const odds = (act: PlateAct) => checkOdds(m, plateSpec(p, act), L);
-  return {
-    name: m.name,
-    square: f.at[m.name],
-    hp: m.hp,
-    maxHp: m.maxHP,
-    down: m.hp <= 0 || m.isDead(),
-    holding: f.holding.includes(m.name),
-    odds: { step: odds('step'), brace: odds('brace'), study: odds('study') },
-    spikes: Math.ceil((m.maxHP * spikePct(f.danger)) / 100),
-    dart: Math.ceil((m.maxHP * dartPct) / 100),
-  };
+/** Everyone on the board, with their odds at each of its approaches. */
+function boardHeroes<A extends BoardAct>(p: PendingPuzzle, party: Party, L: number): BoardHero<A>[] {
+  const board = boardOf(p)!;
+  return party.members
+    .filter((m) => m.name in board.at)
+    .map((m) => ({
+      name: m.name,
+      square: board.at[m.name],
+      hp: m.hp,
+      maxHp: m.maxHP,
+      down: m.hp <= 0 || m.isDead(),
+      holding: board.spent(m.name),
+      odds: Object.fromEntries(
+        (Object.keys(board.checks) as A[]).map((a) => [a, checkOdds(m, boardSpec(p, a), L)]),
+      ) as Record<A, number>,
+      spikes: Math.ceil((m.maxHP * spikePct(board.danger)) / 100),
+      dart: Math.ceil((m.maxHP * dartPct) / 100),
+    }));
 }
 
 /** Project a `PendingPuzzle` to a functions-free shape for the UI. `L` is the party level, used
@@ -426,7 +586,11 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     title: variant.title,
     blurb: variant.blurb,
     stage: p.stage,
-    floor: p.floor && floorView(p.floor, party.members.filter((m) => m.name in p.floor!.at).map((m) => floorHero(p, p.floor!, m, L))),
+    floor: p.floor && floorView(p.floor, boardHeroes(p, party, L)),
+    hall: p.hall && hallView(p.hall, boardHeroes(p, party, L)),
+    span: p.span && spanView(p.span, boardHeroes(p, party, L)),
+    lock: p.lock && lockView(p.lock, boardHeroes(p, party, L)),
+    vault: p.vault && vaultView(p.vault, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,

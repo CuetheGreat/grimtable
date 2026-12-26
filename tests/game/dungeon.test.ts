@@ -1,3 +1,5 @@
+import { entriesForCRRange } from '../../src/data/monsterSource';
+import { makeBattlefield } from '../../src/game/combat/battlefieldArchetypes';
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
@@ -346,6 +348,41 @@ describe('buildEncounter', () => {
     expect(enc.monsters.length).toBeGreaterThan(0);
     const topCR = Math.max(...enc.monsters.map((m) => m.cr));
     expect(topCR).toBeGreaterThanOrEqual(4);
+  });
+
+  test('some rooms are crypts: all undead, on a crypt board with gas in it', async () => {
+    let crypts = 0;
+    for (let s = 0; s < 80; s++) {
+      const kind = (['combat', 'elite', 'boss'] as const)[s % 3];
+      const level = [1, 5, 9, 16][s % 4];
+      const enc = await buildEncounter(Array(4).fill(level), 'hard', { seed: `crypt-${s}`, kind });
+      if (!enc.theme) continue;
+      crypts++;
+      expect(enc.monsters.length).toBeGreaterThan(0);
+      expect(enc.monsters.every((m) => m.block.type === 'undead')).toBe(true);
+      const bf = makeBattlefield(kind, `crypt-${s}`, {
+        ...enc.theme,
+        monsters: enc.monsters,
+        partyLevel: level,
+      });
+      const kinds = bf.hazards!.map((h) => h.kind);
+      expect(kinds.filter((k) => k === 'noxiousGas').length).toBeGreaterThanOrEqual(2);
+      expect(kinds).not.toContain('emberVent');
+    }
+    expect(crypts).toBeGreaterThan(5);
+    expect(crypts).toBeLessThan(40);
+  });
+
+  test('nothing that needs water is ever drawn', async () => {
+    const index = await entriesForCRRange(0, 30);
+    const wet = new Set(index.filter((e) => e.aquatic).map((e) => e.name));
+    expect(wet).toContain('Reef Shark');
+    expect(wet).toContain('Killer Whale');
+    for (const dry of ['Sahuagin', 'Crocodile', 'Giant Crab']) expect(wet).not.toContain(dry);
+    for (let s = 0; s < 60; s++) {
+      const enc = await buildEncounter([3, 3, 3, 3], 'hard', { seed: `wet-${s}`, kind: 'combat' });
+      expect(enc.monsters.filter((m) => wet.has(m.block.name))).toEqual([]);
+    }
   });
 });
 

@@ -22,6 +22,8 @@ export interface MonsterIndexEntry {
   cr: number;
   type: string;
   xp: number;
+  /** Lives in water and can barely move out of it. */
+  aquatic?: boolean;
 }
 
 export interface SrdDamage {

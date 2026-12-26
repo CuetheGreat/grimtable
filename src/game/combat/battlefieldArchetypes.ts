@@ -32,7 +32,9 @@ export interface MakeBattlefieldOpts {
   partyLevel?: number;
   /** Hazard-overlay toggle; when unset the generator falls back to `TUNING.BOARD.HAZARDS_ENABLED`. */
   hazards?: boolean;
-  /** Hazard kinds the encounter/pack asks for, on top of the archetype's affinity. */
+  /** Archetype weights to use in place of the room kind's own. */
+  layouts?: Record<string, number>;
+  /** Hazard regions the encounter/pack always gets, one per entry, whatever the archetype's affinity. */
   hazardRequest?: readonly HazardKind[];
   /** Hazard kinds the encounter/pack forbids. */
   hazardForbid?: readonly HazardKind[];
@@ -339,11 +341,16 @@ const NUMEROUS_PACK = 4;
 
 /** Seeded weighted archetype pick, keyed off room kind and monster composition. Takes a seed
  *  string and builds its own `Seed`, matching `stampConnected` / `applyHazardOverlay`. */
-export function selectArchetype(features: EncounterFeatures, seed: string): Archetype {
+export function selectArchetype(
+  features: EncounterFeatures,
+  seed: string,
+  layouts: Record<string, number> = BASE_WEIGHTS[features.roomKind],
+): Archetype {
   const rng = new Seed(seed);
-  const w: Record<string, number> = { ...BASE_WEIGHTS[features.roomKind] };
-  if (features.maxFootprint >= 2 && features.monsterCount <= 2) w.pillaredHall *= 3;
-  if (features.monsterCount >= NUMEROUS_PACK) w.chokepointCorridor *= 3;
+  const w: Record<string, number> = { ...layouts };
+  if (features.maxFootprint >= 2 && features.monsterCount <= 2 && w.pillaredHall)
+    w.pillaredHall *= 3;
+  if (features.monsterCount >= NUMEROUS_PACK && w.chokepointCorridor) w.chokepointCorridor *= 3;
 
   const ids = Object.keys(w);
   const total = ids.reduce((s, id) => s + w[id], 0);
@@ -404,12 +411,12 @@ export function applyHazardOverlay(
 ): void {
   const rng = new Seed(seed);
   const [lo, hi] = HAZARD_BUDGET[features.roomKind];
-  const budget = rng.nextInt(lo, hi);
+  const allowed = (k: HazardKind) => !(opts.forbid ?? []).includes(k);
+  const request = (opts.request ?? []).filter(allowed);
+  const budget = Math.max(rng.nextInt(lo, hi), request.length);
   if (budget <= 0) return;
 
-  const pool = [...new Set([...archetype.hazardAffinity, ...(opts.request ?? [])])].filter(
-    (k) => !(opts.forbid ?? []).includes(k),
-  );
+  const pool = [...new Set([...archetype.hazardAffinity, ...request])].filter(allowed);
   if (pool.length === 0) return;
 
   // Off-limits squares: a footprint-sized ring around every deployment square (so a Large+
@@ -441,7 +448,7 @@ export function applyHazardOverlay(
 
   bf.hazards ??= [];
   for (let i = 0; i < budget; i++) {
-    const kind = pool[rng.nextInt(0, pool.length - 1)];
+    const kind = request[i] ?? pool[rng.nextInt(0, pool.length - 1)];
     // Find a free anchor, then grow a 1–3 square cluster around it.
     let anchor: Coord | null = null;
     for (let tries = 0; tries < 80 && !anchor; tries++) {
@@ -543,7 +550,7 @@ export function makeBattlefield(
 ): Battlefield {
   const base = `${seed}:battlefield:${kind}`;
   const features = deriveFeatures(opts.monsters ?? [], opts.partyLevel ?? 1, kind);
-  const selected = selectArchetype(features, `${base}:select`);
+  const selected = selectArchetype(features, `${base}:select`, opts.layouts);
   const { bf, archetypeId } = stampConnected(selected, `${base}:stamp`, features);
   const archetype = ARCHETYPES[archetypeId];
   const bands = archetype.startBands(bf);

@@ -339,6 +339,84 @@ Rules in `rooms/pressureFloor.ts`, numbers in `TUNING.PUZZLE.FLOOR`.
 - Simulated at 55% a roll: careful play costs 7 to 14% of one hero's hit points by act, stepping
   blindly 34 to 50%.
 
+### 6.6 The Hall of Mirrors board (2026-12)
+
+Same bargain as §6.5, and the same screen (`PuzzleBoard`, with each room's words in `puzzleKinds`).
+Rules in `rooms/mirrorHall.ts`, numbers in `TUNING.PUZZLE.HALL`.
+
+- Light enters a 9 by 6 hall from a lamp on the left and has to reach the eye on the right. Each
+  mirror leans one of two ways. A way through always exists, and never through fewer than four.
+- **A dark mirror turns for free, without a roll.** The thinking is in setting those first, so that
+  as few turns as possible are made with the light on the glass.
+- Turning a lit mirror: Sleight of Hand to get clear of the light. It turns either way.
+  Smashing one: Athletics, refused when the light has no way through without it.
+  Looking into one: Insight, one look per mirror, tells whether it is false.
+- **False glass bends light the other way from how it leans.** Each row says how many are still
+  unfound, light shows any it touches, and a row its count settles is shown at once.
+- Failing hurts, raises the danger, and swings a dark mirror round. **Natural 20:** shows the whole
+  row. **Natural 1:** double danger, two mirrors swing.
+- Pointing at a lit mirror draws where the light would seem to go, taking all glass at its word.
+- Simulated at 55% a roll: careful play costs 17 to 19% of one hero's hit points by act, taking the
+  glass at its word 28 to 33%.
+
+### 6.7 The Collapsing Span board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/collapsingSpan.ts`, numbers in
+`TUNING.PUZZLE.SPAN`. Nothing is hidden here: the thinking is in who goes, in what order and where.
+
+- Everyone still standing has to cross a 9 by 4 bridge. Each slab shows the weight it will still
+  bear. Heroes weigh 1, or 2 in heavy armour, and wear that much off every slab they cross.
+- **A slab that will bear you never asks for a roll.** The bridge never bears the whole party: the
+  best crossing still owes two rolls, or three in act 3.
+- Crossing a slab that will not hold: Acrobatics. Leaping two squares onto one that will: Athletics,
+  and only the landing wears. Wedging a slab that bears 1 or less: Investigation, one try each, and
+  it bears 2 more.
+- A failed crossing hurts and cracks slabs nearby, and cracked ones fall, but the hero still gets
+  there. Falls do not get worse: the bridge does. The last way over never falls.
+- **Natural 20:** the slab is no worse for it, or the wedge steadies everything around.
+  **Natural 1:** twice as much stone cracks.
+- Simulated at 55% a roll, without leaps or wedges: planned crossings cost 16 to 24% of one hero's
+  hit points by act, good routes in any old order 19 to 29%, ignoring the numbers 84 to 93%.
+
+### 6.8 The Sigil Lock board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/sigilLock.ts`, numbers in
+`TUNING.PUZZLE.LOCK`. The thinking is in cause and effect: every ring moves others.
+
+- Three rings, each with a sigil that stands at one of eight notches. All three have to be at the
+  gate at once. Turning a ring one notch drags one or both of the others a notch, either way round.
+- **A turn that moves nothing burning is free.** A sigil at the gate burns, and moving it, directly
+  or by dragging, takes Arcana. The rings turn either way. The best order of turns always owes one
+  roll: three rings never owe more.
+- Hold a ring still through the next turn: Athletics. Some rings start unread, and say how many
+  they drag but not which: listening (Perception, one try) tells, and so does turning them.
+- Burns do not get worse. **Natural 20:** every ring is read. **Natural 1:** a ring that was not
+  moving slips a notch.
+- Pointing at a ring shows where a turn would take every sigil, as far as is known.
+- Simulated at 55% a roll: the best order costs 10 to 16% of one hero's hit points by act, planning
+  three turns ahead 30 to 46%, going one turn at a time over 100%. Four rings were tried and were
+  too tangled to think through.
+
+### 6.9 The Sealed Vault board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/codeVault.ts`, numbers in
+`TUNING.PUZZLE.VAULT`. The thinking is in deduction: make every pull of the lever count.
+
+- Four dials, five glyphs (six in Act 3), no glyph twice. Setting a dial is free, and a glyph that
+  is already on another dial trades places with it.
+- **A wrong pull always answers**: how many glyphs are in place, how many belong on another dial.
+  It also springs the blades: Acrobatics, or take what the floor's spikes do. The right code takes
+  no roll. Every pull is written on the floor, under one left by somebody who failed here before,
+  so even the first pull can be reasoned out.
+- Each dial can be felt once (Sleight of Hand: is this glyph right here?) and studied once
+  (Investigation: is it in the code at all?). A miss costs a dart and teaches nothing.
+- **Natural 20 on the lever:** a dial drops home and stays. **Natural 1:** the blades cut twice.
+- **A Vault Key** starts one dial home, and is spent when the door opens. Without one every DC is
+  +2. Rolls here sit at the act's own tier or a little under; forcing the door is still brutal.
+- Opening it offers three pieces of gear, one to keep. Forced, the three are plainer.
+- Simulated: checking each code against every line costs 10 to 25% of one hero's hit points,
+  against only the newest line 18 to 93%, guessing over 75%. A key about halves it.
+
 ---
 
 ## 7. Forge Rooms
@@ -894,3 +972,38 @@ squares never differ by more than 10 ft, so the slowest walker can always make t
   ground if it can get there this turn. If it must cross, it waits at the edge until its next turn when
   it can't clear the hazard in one move, then goes. A boss never ends an out-of-turn move in one.
   A hazard that can't hurt it is ignored. Heroes on auto-play don't avoid hazards.
+
+### Board scenery (2026-12)
+
+The 3D boards are drawn as places rather than grids; the rules still run on squares.
+
+- The floor (`board3d/floor.ts`) is irregular flagstone, worn to dirt in places, that ignores the
+  grid. Faint marks where four squares meet are enough to count by. Each room shows its own stretch.
+- Walls, cover, rough ground and what lies round the edge are models from the KayKit dungeon pack
+  (CC0, `board3d/dungeon.LICENSE.txt`). A lone wall square is a pillar, a straight run a wall, and
+  anything thicker a rockfall. Scenery is picked by square, and only ever stands for its rule.
+- Where a hero can move is one outlined area, not a box per square. Loose plates keep their boxes:
+  there, each square is a choice.
+- Nothing is outlined. One lamp throws real shadows, torches warm the corners, and metal reflects a
+  room (`lightUp` in `inventory/figure.ts`); paint is muted and worn by a little noise in the shader.
+  The stone and dirt carry the grain of two CC0 photographs. Highlights and numbers stay the
+  brightest things on the board: realism stops where it would hide a rule.
+- Miniatures are about seven heads tall with modelled faces, hands and hanging cloth. Pale stone
+  bases are the party's, red ones their foes'.
+
+## 18. Themed rooms (2026-12)
+
+A theme picks who is in a fight, then cuts the board to suit them (`dungeon/themes.ts`). It covers one
+room, not a stretch of floors. There is one so far; the rest are drawn from everything of a fitting
+challenge rating, as before.
+
+- **Crypt**: undead only, in a pillared hall or round a dais, with two pockets of noxious gas and no
+  fire vents. Most undead can't be poisoned, so they stand in air the party has to avoid. Cover is
+  stone tombs.
+- One fight in four is a crypt (`TUNING.THEMES`), wherever at least three sorts of undead suit the
+  party's level. A boss room also needs one strong enough to lead it, which rules out levels 5-8 and
+  15 up: the last boss is never in a crypt.
+
+**Who can turn up at all.** Monsters move at the faster of their walk and their flight. Anything that
+lives in water and can barely leave it (`aquatic` in the monster index: sharks, whales, merfolk, the
+aboleth) is never drawn, until there is a room with water in it.

@@ -16,6 +16,7 @@ import { Monster } from '../combat/Monster';
 import { ELITE_AFFIXES } from '../combat/eliteAffixes';
 
 import { TUNING } from '../config/tuning';
+import { CRYPT, type Theme } from './themes';
 
 
 /** A CR window appropriate for a party of `avgLevel`. */
@@ -30,6 +31,8 @@ export interface BuiltEncounter {
   targetDifficulty: EncounterDifficulty;
   achievedDifficulty: EncounterDifficulty;
   totalXP: number;
+  /** Set when the room is themed: the board should be cut to match. */
+  theme?: Theme;
 }
 
 /**
@@ -54,9 +57,24 @@ export async function buildEncounter(
   const [minCR, maxCR] = crWindow(avgLevel, opts.kind);
   const cap = opts.maxMonsters ?? (opts.kind === 'boss' ? 5 : 8);
 
-  const pool = await entriesForCRRange(minCR, maxCR);
+  // Nothing here has water in it.
+  let pool = (await entriesForCRRange(minCR, maxCR)).filter((e) => !e.aquatic);
   if (pool.length === 0) {
     return { monsters: [], targetDifficulty: target, achievedDifficulty: 'trivial', totalXP: 0 };
+  }
+
+  const isApex = (e: MonsterIndexEntry) => e.cr >= avgLevel + TUNING.BOSS.APEX_OVER[0];
+  // Its own seed, so rooms that stay unthemed draw what they always did.
+  let theme: Theme | undefined;
+  if (new Seed(`${opts.seed}:theme`).nextFloat() < TUNING.THEMES.CRYPT_CHANCE) {
+    const dwellers = pool.filter((e) => e.type === CRYPT.type);
+    if (
+      dwellers.length >= TUNING.THEMES.MIN_KINDS &&
+      (opts.kind !== 'boss' || dwellers.some(isApex))
+    ) {
+      theme = CRYPT;
+      pool = dwellers;
+    }
   }
 
   const chosen: MonsterIndexEntry[] = [];
@@ -64,7 +82,7 @@ export async function buildEncounter(
   if (opts.kind === 'boss') {
     // Any creature clearly above the party can be the boss, so the last room isn't the same
     // stat block every run.
-    const apexPool = pool.filter((e) => e.cr >= avgLevel + TUNING.BOSS.APEX_OVER[0]);
+    const apexPool = pool.filter(isApex);
     chosen.push(
       apexPool.length ? rng.choice(apexPool) : pool.reduce((a, b) => (b.cr > a.cr ? b : a)),
     );
@@ -124,5 +142,6 @@ export async function buildEncounter(
       monsters.map((m) => m.xp),
     ).difficulty,
     totalXP: finalXP,
+    theme,
   };
 }
