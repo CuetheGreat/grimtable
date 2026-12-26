@@ -100,6 +100,9 @@ export function RunScreen() {
 
   const room = map.rooms[snapshot.currentRoomId];
   const inCombat = snapshot.phase === 'combat' && combat;
+  const notesFeed = (
+    <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
+  );
   const roster = !inCombat ? (snapshot.pendingEncounter?.monsters ?? []) : [];
   const dread = computeDread(party, snapshot.floor, map.floors.length);
 
@@ -175,18 +178,16 @@ export function RunScreen() {
             >
               <RoomBand kind={headerKind} title={headerTitle} />
 
-              {/* The Pressure Floor shows its own, once the die has landed. */}
-              {!snapshot.puzzle?.floor && (
-                <NotesFeed
-                  notes={notes}
-                  classes={party.members.map((m) => m.characterClass ?? '')}
-                />
-              )}
+              {/* The Pressure Floor shows its own, once the die has landed; a fight has them below. */}
+              {!snapshot.puzzle?.floor && !inCombat && notesFeed}
 
               {roster.length > 0 && <MonsterRoster monsters={roster} />}
 
               {inCombat ? (
-                <CombatView />
+                <>
+                  <CombatView />
+                  {notesFeed}
+                </>
               ) : snapshot.phase === 'spoils' ? (
                 <SpoilsView />
               ) : snapshot.phase === 'shop' ? (
@@ -730,6 +731,8 @@ function CombatView() {
     animated && !stage,
   );
   const playing = animated && !!combat && (acting || revealed < combat.events.length);
+  // Once every blow has landed the player may act: the last swing finishes behind their back.
+  const busy = playing && revealed < combat.events.length;
   // Hit points at the last moment nothing was playing, for the bars to count down from.
   const [before, setBefore] = useState<ReadonlyMap<string, number>>(new Map());
   const [settled, setSettled] = useState<unknown>(null);
@@ -744,14 +747,15 @@ function CombatView() {
     const t = window.setTimeout(leaveFight, animated ? 650 : 0);
     return () => window.clearTimeout(t);
   }, [over, playing, animated, leaveFight]);
-  const [previewed, setPreviewed] = useState<string[]>(EMPTY_PREVIEW);
+  /** The area attack being placed. Everything else is chosen from a creature's own menu. */
   const [pending, setPending] = useState<TrayAction | null>(null);
-  const [moving, setMoving] = useState(false);
-  const [zoneHint, setZoneHint] = useState<Array<{ x: number; y: number }>>(EMPTY_ZONE);
+  /** Whose menu is open, and what had the focus before it. */
+  const [menu, setMenu] = useState<string | null>(null);
+  const opener = useRef<Element | null>(null);
   // Free-aim reticle: cursor position over the battlemap in content px (border- and scroll-
   // adjusted), or null when the pointer is away / no action is being aimed.
   const [aimPx, setAimPx] = useState<{ x: number; y: number } | null>(null);
-  // The *latched* last reachable square the pointer was over in move-mode. It survives the
+  // The *latched* last reachable square the pointer was over. It survives the
   // pointer moving onto a token or dead space so the route stays drawn while the player reads
   // an enemy's threat wash.
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -765,8 +769,7 @@ function CombatView() {
   if (actorId !== seenActor) {
     setSeenActor(actorId);
     setPending(null);
-    setMoving(false);
-    setZoneHint(EMPTY_ZONE);
+    setMenu(null);
     setAimPx(null);
     setHoverIdx(null);
     // `hoveredEnemyId` is deliberately NOT reset here — the wash render is gated on the PC turn
@@ -781,7 +784,12 @@ function CombatView() {
     }
   }, [combat, hoveredEnemyId]);
 
-  // Escape cancels a half-picked action or move-mode. Registered through the keybind registry
+  const closeMenu = () => {
+    setMenu(null);
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+  };
+
+  // Escape closes the open menu or gives up an aim. Registered through the keybind registry
   // (KTD3) — the provider owns the only run-screen keydown listener and only dispatches here
   // when no overlay is open, so a panel-closing Escape never also cancels an aim. A no-op when
   // there is nothing to cancel.
@@ -789,18 +797,17 @@ function CombatView() {
     key: 'Escape',
     label: 'Cancel',
     action: () => {
-      if (!pending && !moving) return;
-      setPending(null);
-      setMoving(false);
-      setAimPx(null);
-      setHoverIdx(null);
-      setHoveredEnemyId(null);
+      if (menu) closeMenu();
+      else if (pending) {
+        setPending(null);
+        setAimPx(null);
+      }
     },
   });
 
   if (!combat) return null;
   const intentByMonster = new Map(combat.intents.map((i) => [i.monsterId, i]));
-  const groups = groupByAction(combat.choices);
+  const isPCTurn = !!combat.turn?.isPC;
   const moveChoice = combat.choices.find(
     (c): c is Extract<CombatChoice, { kind: 'move' }> => c.kind === 'move',
   );
@@ -809,7 +816,9 @@ function CombatView() {
   const diffSet = new Set(bf.difficult);
   const coverSet = new Set(bf.halfCover);
   const hazardMap = new Map<number, HazardGlyphKind>(bf.hazards.map((h) => [h.index, h.kind]));
-  // Move-mode reachable squares, keyed by flat index; the highlight boundary and the per-square
+  // Where the hero can go is always lit on their turn, unless an area is being placed.
+  const moving = isPCTurn && !pending && !busy;
+  // Reachable squares, keyed by flat index; the highlight boundary and the per-square
   // provoke tint both read from this one map.
   const reachByIndex = new Map<number, ReachableSquare>(
     moving && moveChoice ? moveChoice.reachable.map((s) => [s.pos.y * bf.width + s.pos.x, s]) : [],
@@ -817,7 +826,7 @@ function CombatView() {
 
   // The latched hover route: `hoveredPath` looks the entry up by `hoverIdx` and each entry's
   // path ends on its own square, so the head cell's flat index is exactly `hoverIdx`.
-  const hp = hoveredPath(reachByIndex, moving ? hoverIdx : null);
+  const hp = hoveredPath(reachByIndex, menu ? null : hoverIdx);
   // Path cells (excluding the actor's own start square) and the subset that provoke.
   const pathCells = new Set(hp ? hp.path.slice(1).map((c) => c.y * bf.width + c.x) : []);
   const provokeCells = new Set(
@@ -828,7 +837,6 @@ function CombatView() {
 
   // Enemy threat wash — only the hovered enemy's squares are ever consulted, read straight from
   // the per-snapshot DTO field.
-  const isPCTurn = !!combat.turn?.isPC;
   const hoveredEnemyThreat =
     hoveredEnemyId && isPCTurn ? combat.threats.find((t) => t.id === hoveredEnemyId) : undefined;
   const threatSet: ReadonlySet<number> = hoveredEnemyThreat
@@ -837,32 +845,16 @@ function CombatView() {
 
   // --- free-aim reticle state (derived; recomputed as the cursor moves) ---
   const pendingFirst = pending?.subChoices[0];
-  // 'aoe' = a templated spell or Breath Weapon being placed; 'token' = single-target pick.
-  const aimKind: 'token' | 'aoe' | null =
-    !pending || moving
-      ? null
-      : pendingFirst?.kind === 'breathWeapon' ||
-          (pendingFirst?.kind === 'cast' && !!pendingFirst.zone)
-        ? 'aoe'
-        : 'token';
-  const aimCell = aimKind && aimPx ? pxToCell(aimPx.x, aimPx.y, STRIDE, bf.width, bf.height) : null;
-  const snappedId =
-    aimKind === 'token' && aimCell && pending
-      ? snapToToken(aimCell, combat.tokens, pending.targetIds)
-      : null;
-  const snapTok = snappedId ? combat.tokens.find((t) => t.id === snappedId) : undefined;
+  const aiming = !!pending;
+  const aimCell = aiming && aimPx ? pxToCell(aimPx.x, aimPx.y, STRIDE, bf.width, bf.height) : null;
   const aoe =
-    aimKind === 'aoe' && aimCell && pendingFirst
+    aimCell && pendingFirst
       ? pendingFirst.kind === 'breathWeapon'
         ? breathPreview(aimCell)
         : pendingFirst.kind === 'cast'
           ? aoePreview(pendingFirst.spellSlug, aimCell)
           : null
       : null;
-
-  // While free-aiming an AoE the live reticle draws coverage, so suppress the static blob.
-  const zoneCells = aimKind === 'aoe' ? EMPTY_ZONE : (pending?.zone ?? zoneHint);
-  const zoneSet = new Set(zoneCells.map((p) => p.y * bf.width + p.x));
   const tokenAt = new Map(combat.tokens.map((c) => [c.y * bf.width + c.x, c]));
   // Squares a foe's announced area attack would cover as the board stands now.
   const dangerSet = new Set(
@@ -905,71 +897,57 @@ function CombatView() {
     setAimPx(null);
   };
 
-  const pickAction = (a: TrayAction) => {
-    // The button may unmount under the pointer, so its hover preview has to be dropped by hand.
-    setPreviewed(EMPTY_PREVIEW);
-    setZoneHint(EMPTY_ZONE);
-    const first = a.subChoices[0];
-    if (first?.kind === 'move') {
-      setMoving(true);
-      setPending(null);
-      setHoverIdx(null);
-      return;
-    }
-    // Templated spell / Breath Weapon: enter free-aim mode so the reticle places it, rather
-    // than firing at a pre-baked enemy-anchored placement.
-    if (first?.kind === 'breathWeapon' || (first?.kind === 'cast' && first.zone)) {
-      setPending(a);
-      setAimPx(null);
-      return;
-    }
-    if (a.noTarget || a.subChoices.length === 1) {
-      execute({ type: 'combatChoice', choice: a.subChoices[0] } as GameAction);
-      setPending(null);
-    } else {
-      setPending(a);
-    }
+  const byId = new Map(combat.tokens.map((t) => [t.id, t]));
+  /** Someone the hero can do something to, or at least ask about. */
+  const mayAsk = (t: CombatToken | undefined) =>
+    isPCTurn && !pending && !!t && !(t.down && t.side === 'monsters');
+  const openMenu = (id: string) => {
+    if (!mayAsk(byId.get(id))) return;
+    if (menu === id) return closeMenu();
+    if (!menu) opener.current = document.activeElement;
+    setHoverIdx(null);
+    setMenu(id);
   };
-  const selectTarget = (id: string) => {
-    if (!pending) return;
-    const sub = pending.subChoices.find((s) => targetsOf(s).includes(id));
-    if (sub) execute({ type: 'combatChoice', choice: sub } as GameAction);
-    setPending(null);
+  const menuTok = menu && !busy && mayAsk(byId.get(menu)) ? byId.get(menu)! : null;
+  const choose = (o: MenuOption) => {
+    closeMenu();
+    if (!o.aim) return execute({ type: 'combatChoice', choice: o.choice } as GameAction);
+    // An area starts over whoever was asked about, so confirming is often all that is left.
+    setPending(o.aim);
+    setAimPx(menuTok && { x: (menuTok.x + 0.5) * STRIDE, y: (menuTok.y + 0.5) * STRIDE });
   };
   const moveTo = (x: number, y: number) => {
     execute({
       type: 'combatChoice',
       choice: { kind: 'moveTo', dest: { x, y }, path: [], label: 'Move' },
     } as GameAction);
-    setMoving(false);
+    setMenu(null);
     setHoverIdx(null);
   };
 
   /* -- the 3D board speaks in squares; the flat one's pixel handlers below do the same jobs -- */
   const pointAt = (sq: Coord | null) => {
-    if (aimKind) setAimPx(sq && { x: (sq.x + 0.5) * STRIDE, y: (sq.y + 0.5) * STRIDE });
-    else if (moving) {
-      const idx = sq ? sq.y * bf.width + sq.x : null;
-      if (idx == null || reachByIndex.has(idx)) setHoverIdx(idx);
+    if (aiming) {
+      // Leaving the board keeps the aim, so the button under it can still place it.
+      if (sq) setAimPx({ x: (sq.x + 0.5) * STRIDE, y: (sq.y + 0.5) * STRIDE });
+      return;
     }
+    const idx = sq ? sq.y * bf.width + sq.x : null;
+    if (idx == null || reachByIndex.has(idx)) setHoverIdx(idx);
   };
-  const actAt = (sq: Coord) => {
-    if (aimKind === 'token' && pending) {
-      const id = snapToToken(sq, combat.tokens, pending.targetIds);
-      if (id) selectTarget(id);
-    } else if (aimKind === 'aoe') {
+  const actAt = (sq: Coord, id: string | null) => {
+    if (aiming) {
       if (aimCell?.x === sq.x && aimCell.y === sq.y && aoe?.legal) dispatchAoe(aimCell);
-    } else if (reachByIndex.has(sq.y * bf.width + sq.x)) moveTo(sq.x, sq.y);
+    } else if (id && mayAsk(byId.get(id))) openMenu(id);
+    else if (menu) closeMenu();
+    else if (reachByIndex.has(sq.y * bf.width + sq.x)) moveTo(sq.x, sq.y);
   };
-  const targeted = new Set(
-    aimKind === 'token' ? pending?.targetIds : aimKind === 'aoe' ? aoe?.caughtIds : previewed,
-  );
-  const byId = new Map(combat.tokens.map((t) => [t.id, t]));
+  const targeted = new Set(aiming ? aoe?.caughtIds : menuTok ? [menuTok.id] : []);
   // Part-way through a playback the board shows the past, and none of the choices to come.
-  const shown = playing ? asShown(combat.tokens, combat.events.slice(revealed), before) : combat.tokens;
+  const shown = busy ? asShown(combat.tokens, combat.events.slice(revealed), before) : combat.tokens;
   const shownById = new Map(shown.map((t) => [t.id, t]));
   const turnsSeen = combat.events.slice(0, revealed).flatMap((e) => (e.kind === 'turn' ? [e.actor] : []));
-  const actingId = (playing && turnsSeen.at(-1)) || actorId;
+  const actingId = (busy && turnsSeen.at(-1)) || actorId;
   const describe = (sq: Coord | null, id: string | null) => {
     const t = id ? byId.get(id) : undefined;
     const i = sq ? sq.y * bf.width + sq.x : -1;
@@ -978,6 +956,38 @@ function CombatView() {
       ? 'wall'
       : (hazardMap.get(i) ?? (diffSet.has(i) ? 'difficult' : coverSet.has(i) ? 'cover' : null));
     return [kind && terrainLabel(kind), heightLabel(bf.elevation?.[i])].filter(Boolean).join('. ');
+  };
+
+  const menuBox = menuTok && (
+    <CreatureMenu
+      key={menuTok.id}
+      tok={menuTok}
+      options={menuFor(menuTok, actorId!, groupByAction(combat.choices)).sort(
+        (a, b) => +!!a.aim - +!!b.aim, // what is aimed at them comes before what has to be placed
+      )}
+      nothing={
+        menuTok.side === 'party'
+          ? menuTok.id === actorId
+            ? 'Nothing left but to move or end the turn.'
+            : 'Nothing to do for them from here.'
+          : combat.turn?.actionLeft
+            ? 'Nothing reaches from here. Move closer, or find a clear line.'
+            : 'Your action is spent.'
+      }
+      onChoose={choose}
+    />
+  );
+  /** Beside the token if there is room, else under it. The 3D board places its own. */
+  const placeFlat = (el: HTMLDivElement | null) => {
+    const grid = gridRef.current;
+    if (!el || !grid || !menuTok) return;
+    const at = tokenCenterPx(menuTok, STRIDE, CELL);
+    const half = (menuTok.size * STRIDE) / 2 + 6;
+    const [x, y] = [at.x - grid.scrollLeft, at.y - grid.scrollTop];
+    const [w, h, room] = [el.offsetWidth, el.offsetHeight, grid.offsetWidth];
+    const beside = x + half + w <= room ? x + half : x - half - w >= 0 ? x - half - w : null;
+    el.style.left = `${beside ?? Math.max(0, Math.min(room - w, x - w / 2))}px`;
+    el.style.top = `${beside == null ? y + half : Math.max(0, y - h / 2)}px`;
   };
 
   return (
@@ -1019,21 +1029,22 @@ function CombatView() {
               ...provokeCells,
             ]),
             route: hp?.path ?? [],
-            threat: playing ? EMPTY_THREAT : threatSet,
-            danger: playing ? EMPTY_THREAT : dangerSet,
-            zone: zoneSet,
-            aim: aimKind === 'aoe' && aoe ? { squares: aoe.zone, legal: aoe.legal } : null,
-            cursor: aimKind === 'aoe' ? aimCell : null,
+            threat: busy ? EMPTY_THREAT : threatSet,
+            danger: busy ? EMPTY_THREAT : dangerSet,
+            zone: EMPTY_THREAT,
+            aim: aoe ? { squares: aoe.zone, legal: aoe.legal } : null,
+            cursor: aimCell,
             active: actingId,
             targets: targeted,
-            locked: snappedId,
+            locked: menuTok?.id ?? null,
           }}
           chip={
             hp && headCostFt != null
               ? { square: hp.path[hp.path.length - 1], text: `${headCostFt} ft` }
               : null
           }
-          aiming={aimKind === 'token' ? 'creature' : aimKind || moving ? 'square' : null}
+          aiming={aiming ? 'square' : isPCTurn ? 'walk' : null}
+          pinned={menuBox && { square: menuTok, content: menuBox }}
           plate={(id) => {
             const t = shownById.get(id);
             return (
@@ -1042,10 +1053,10 @@ function CombatView() {
                   c={t}
                   active={id === actingId}
                   targeted={targeted.has(id)}
-                  selectable={aimKind === 'token' && targeted.has(id)}
+                  selectable={mayAsk(byId.get(id))}
                   fx={fx.filter((f) => f.targetId === id)}
-                  onSelect={selectTarget}
-                  intent={!playing && t.side === 'monsters' ? intentByMonster.get(id) : undefined}
+                  onSelect={openMenu}
+                  intent={!busy && t.side === 'monsters' ? intentByMonster.get(id) : undefined}
                 />
               )
             );
@@ -1056,7 +1067,10 @@ function CombatView() {
           onHoverFoe={setHoveredEnemyId}
           onFail={() => setNo3D(true)}
           playing={playing}
-          onSkip={skip}
+          onSkip={() => {
+            skip();
+            return !busy;
+          }}
           onReady={(b) => setStage(b && { play: b.play })}
           lively={lively}
           onLively={(on) => {
@@ -1066,45 +1080,30 @@ function CombatView() {
         />
       )}
       {flat && (
+      <div className="gt-flatstage">
       <div
         ref={gridRef}
         className="gt-board"
-        onPointerMove={
-          aimKind
-            ? (e) => {
-                const p = readLocal(e);
-                if (p) setAimPx(p);
-              }
-            : moving
-              ? (e) => {
-                  const p = readLocal(e);
-                  const cell = p && pxToCell(p.x, p.y, STRIDE, bf.width, bf.height);
-                  if (!cell) return;
-                  const idx = cell.y * bf.width + cell.x;
-                  // Latch: only follow the pointer onto another *reachable* square. Moving onto a
-                  // token or dead space keeps the last route drawn (F2).
-                  if (reachByIndex.has(idx)) setHoverIdx(idx);
-                }
-              : undefined
-        }
-        onPointerLeave={
-          aimKind
-            ? () => setAimPx(null)
-            : moving
-              ? () => {
-                  setHoverIdx(null);
-                  setHoveredEnemyId(null);
-                }
-              : undefined
-        }
-        onClick={
-          aimKind
-            ? () => {
-                if (aimKind === 'token' && snappedId) selectTarget(snappedId);
-                else if (aimKind === 'aoe' && aimCell && aoe?.legal) dispatchAoe(aimCell);
-              }
-            : undefined
-        }
+        onPointerMove={(e) => {
+          const p = readLocal(e);
+          if (!p) return;
+          if (aiming) return setAimPx(p);
+          if (e.pointerType === 'touch') return; // a finger picks its route by tapping
+          const cell = pxToCell(p.x, p.y, STRIDE, bf.width, bf.height);
+          const idx = cell && cell.y * bf.width + cell.x;
+          // Latch: only follow the pointer onto another *reachable* square. Moving onto a
+          // token or dead space keeps the last route drawn (F2).
+          if (idx != null && reachByIndex.has(idx)) setHoverIdx(idx);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'touch' || aiming) return;
+          setHoverIdx(null);
+          setHoveredEnemyId(null);
+        }}
+        onClick={() => {
+          if (aimCell && aoe?.legal) dispatchAoe(aimCell);
+          else if (menu) closeMenu();
+        }}
         style={{
           display: 'grid',
           gridTemplateColumns: `repeat(${bf.width}, ${CELL}px)`,
@@ -1116,7 +1115,7 @@ function CombatView() {
           maxHeight: '62vh',
           overflow: 'auto',
           position: 'relative',
-          cursor: aimKind ? 'crosshair' : undefined,
+          cursor: aiming ? 'crosshair' : undefined,
         }}
       >
         {Array.from({ length: bf.width * bf.height }, (_, i) => {
@@ -1125,11 +1124,6 @@ function CombatView() {
           const tok = tokenAt.get(i);
           const isReach = reachByIndex.has(i);
           const isWall = wallSet.has(i);
-          const inZone = zoneSet.has(i) && !isWall;
-          const isTarget =
-            !!tok && aimKind === 'token' && !!pending && pending.targetIds.includes(tok.id);
-          // AoE free-aim: ring whoever the live template currently catches.
-          const isCaught = !!tok && aimKind === 'aoe' && !!aoe?.caughtIds.includes(tok.id);
           // Precedence: wall > hazard > difficult > cover > open. Briar is the exception — it
           // keeps the `difficult` glyph (double-move-cost cue) and layers on a hazard tint.
           const hazKind = hazardMap.get(i);
@@ -1155,14 +1149,12 @@ function CombatView() {
           const relief = reliefAt(bf.elevation, bf.width, i);
           const bg = isWall
             ? 'var(--line-lit)'
-            : inZone
-              ? 'color-mix(in srgb, var(--violet) 55%, var(--slab))'
-              : (hazTint ??
-                (terrain === 'difficult'
-                  ? 'color-mix(in srgb, var(--verd) 30%, var(--slab))'
-                  : terrain === 'cover'
-                    ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
-                    : 'var(--slab)'));
+            : (hazTint ??
+              (terrain === 'difficult'
+                ? 'color-mix(in srgb, var(--verd) 30%, var(--slab))'
+                : terrain === 'cover'
+                  ? 'color-mix(in srgb, var(--brass) 24%, var(--slab))'
+                  : 'var(--slab)'));
           // Tactical overlay: the per-square safe/provoke tint, the hovered route's per-step
           // tint, and the hovered enemy's threat wash — resolveCellOverlay composes them so a
           // cell that is both a provoke step and inside the wash reads as both.
@@ -1181,7 +1173,16 @@ function CombatView() {
           return (
             <div
               key={i}
-              onClick={isReach ? () => moveTo(x, y) : undefined}
+              onClick={
+                isReach && !menu
+                  ? (e) => {
+                      // A finger has no hover: the first tap shows the route, the second walks it.
+                      const { pointerType } = e.nativeEvent as globalThis.PointerEvent;
+                      if (pointerType === 'touch' && hoverIdx !== i) setHoverIdx(i);
+                      else moveTo(x, y);
+                    }
+                  : undefined
+              }
               title={describe({ x, y }, null) || undefined}
               style={{
                 width: CELL,
@@ -1194,19 +1195,13 @@ function CombatView() {
                   ovStyle.outline ??
                   (isReach
                     ? '1px solid var(--brass-lit)'
-                    : inZone
-                      ? '1px solid color-mix(in srgb, var(--violet) 90%, white)'
-                      : isWall
-                        ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
-                        : '1px solid color-mix(in srgb, var(--line) 40%, transparent)'),
+                    : isWall
+                      ? '1px solid color-mix(in srgb, var(--line-lit) 60%, transparent)'
+                      : '1px solid color-mix(in srgb, var(--line) 40%, transparent)'),
                 outlineOffset: -1,
                 boxShadow:
                   ovStyle.boxShadow ??
-                  (inZone
-                    ? 'inset 0 0 6px color-mix(in srgb, var(--violet) 60%, transparent)'
-                    : isWall
-                      ? 'inset 0 -7px 0 var(--line)'
-                      : undefined),
+                  (isWall ? 'inset 0 -7px 0 var(--line)' : undefined),
                 cursor: isReach ? 'pointer' : undefined,
                 display: 'flex',
                 alignItems: 'center',
@@ -1291,13 +1286,9 @@ function CombatView() {
                       c={tok}
                       active={tok.id === actorId}
                       fx={fx.filter((f) => f.targetId === tok.id)}
-                      previewed={isTarget || isCaught || (!pending && previewed.includes(tok.id))}
-                      selectable={isTarget}
-                      // Hand pointer clicks to the grid container only once the reticle is
-                      // actually tracking a cursor; a plain tap with no pointer-move still
-                      // resolves through the token's own onClick.
-                      aimActive={aimKind === 'token' && aimPx != null}
-                      onSelect={selectTarget}
+                      previewed={targeted.has(tok.id)}
+                      selectable={mayAsk(tok)}
+                      onSelect={openMenu}
                       intent={tok.side === 'monsters' ? intentByMonster.get(tok.id) : undefined}
                     />
                   </span>
@@ -1306,32 +1297,37 @@ function CombatView() {
             </div>
           );
         })}
-        {aimKind && (
+        {aiming && (
           <PointerAim
             px={aimPx}
-            snap={
-              aimKind === 'token' && snapTok
-                ? {
-                    ...tokenCenterPx(snapTok, STRIDE, CELL),
-                    foot: snapTok.size * CELL + (snapTok.size - 1),
-                  }
-                : null
-            }
-            aoeZone={aimKind === 'aoe' && aimCell ? (aoe?.zone ?? EMPTY_ZONE) : null}
+            aoeZone={aimCell ? (aoe?.zone ?? EMPTY_ZONE) : null}
             aoeLegal={aoe?.legal ?? false}
           />
         )}
       </div>
+      {menuBox && (
+        <div ref={placeFlat} className="gt-pinned" style={{ opacity: 1 }}>
+          {menuBox}
+        </div>
+      )}
+      </div>
       )}
 
       {/* Giving an order while the last turn is still playing out skips to now, then acts. */}
-      <div className="gt-frame gt-orders" onClickCapture={playing ? skip : undefined}>
+      <div className="gt-frame gt-orders" onClickCapture={busy ? skip : undefined}>
         {pending ? (
           <div style={S.targetBanner}>
             <span>
-              <b style={{ color: 'var(--brass-lit)' }}>{pending.label}</b> —{' '}
-              {aimKind === 'aoe' ? 'aim, then click to place' : 'point at a target'}
+              <b style={{ color: 'var(--brass-lit)' }}>{pending.label}</b>: aim, then click to place
+              it.{aoe && !aoe.legal && aoe.reason ? ` ${aoe.reason}` : ''}
             </span>
+            <button
+              className="gt-chip"
+              disabled={!aoe?.legal}
+              onClick={() => aimCell && dispatchAoe(aimCell)}
+            >
+              Place it here
+            </button>
             <button
               className="gt-chip"
               onClick={() => {
@@ -1345,60 +1341,23 @@ function CombatView() {
         ) : combat.turn?.isPC ? (
           <>
             <div className="gt-economy">
+              <b>{actorId}</b>
               <span data-spent={!combat.turn.actionLeft}>Action</span>
               <span data-spent={!combat.turn.bonusLeft}>Bonus action</span>
               <span data-spent={combat.turn.feetLeft <= 0}>{combat.turn.feetLeft} ft</span>
-              {/* Up here because a caster's spell list would push it off the screen. */}
-              <button
-                className="gt-chip"
-                onClick={() =>
-                  execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End turn' } })
-                }
-              >
-                End turn
-              </button>
             </div>
-            {groups.map((g) => (
-              <div key={g.title} className="gt-orders__group">
-                <span className="gt-eyebrow">{g.title}</span>
-                {g.actions.map((a) => {
-                  const chip = (
-                    <button
-                      className="gt-chip"
-                      onMouseEnter={() => {
-                        if (a.targetIds.length) setPreviewed(a.targetIds);
-                        if (a.zone) setZoneHint(a.zone);
-                      }}
-                      onMouseLeave={() => {
-                        setPreviewed(EMPTY_PREVIEW);
-                        setZoneHint(EMPTY_ZONE);
-                      }}
-                      onFocus={() => {
-                        if (a.targetIds.length) setPreviewed(a.targetIds);
-                        if (a.zone) setZoneHint(a.zone);
-                      }}
-                      onBlur={() => {
-                        setPreviewed(EMPTY_PREVIEW);
-                        setZoneHint(EMPTY_ZONE);
-                      }}
-                      onClick={() => pickAction(a)}
-                    >
-                      {a.label}
-                      {a.marker && <small>{a.marker}</small>}
-                    </button>
-                  );
-                  return a.preview ? (
-                    <Tip key={a.key} content={a.preview} placement="top">
-                      {chip}
-                    </Tip>
-                  ) : (
-                    <span key={a.key} style={{ display: 'inline-flex' }}>
-                      {chip}
-                    </span>
-                  );
-                })}
-              </div>
-            ))}
+            <p className="gt-orders__hint">Pick a foe to attack, or a lit square to move.</p>
+            <button className="gt-chip" aria-haspopup="dialog" onClick={() => openMenu(actorId!)}>
+              Other actions
+            </button>
+            <button
+              className="gt-chip"
+              onClick={() =>
+                execute({ type: 'combatChoice', choice: { kind: 'endTurn', label: 'End turn' } })
+              }
+            >
+              End turn
+            </button>
           </>
         ) : (
           <span style={S.dim}>Resolving…</span>
@@ -1408,6 +1367,7 @@ function CombatView() {
           disabled={over}
           onClick={() => {
             setPending(null);
+            setMenu(null);
             execute({ type: 'resolveCombat' });
           }}
         >
@@ -1612,7 +1572,6 @@ export function groupByAction(
   ].filter((g) => g.actions.length > 0);
 }
 
-const EMPTY_PREVIEW: string[] = [];
 const EMPTY_ZONE: Array<{ x: number; y: number }> = [];
 const EMPTY_THREAT: ReadonlySet<number> = new Set();
 
@@ -1697,29 +1656,6 @@ export function reliefAt(
  * `validIds`) whose footprint contains `cell`, ties broken by nearest Chebyshev centre. Null
  * when the cell is over no valid target. Pure; exported for tests.
  */
-export function snapToToken(
-  cell: { x: number; y: number },
-  tokens: ReadonlyArray<{ id: string; x: number; y: number; size: number }>,
-  validIds: readonly string[],
-): string | null {
-  const valid = new Set(validIds);
-  let best: string | null = null;
-  let bestD = Infinity;
-  for (const t of tokens) {
-    if (!valid.has(t.id)) continue;
-    if (cell.x < t.x || cell.x > t.x + t.size - 1 || cell.y < t.y || cell.y > t.y + t.size - 1) {
-      continue;
-    }
-    const cx = t.x + (t.size - 1) / 2;
-    const cy = t.y + (t.size - 1) / 2;
-    const d = Math.max(Math.abs(cell.x - cx), Math.abs(cell.y - cy));
-    if (d < bestD) {
-      bestD = d;
-      best = t.id;
-    }
-  }
-  return best;
-}
 
 /* ---------------------------------------------------------------------------------------------- */
 /*  Tactical overlay — pure helpers (exported for unit tests; no React/DOM)                        */
@@ -1877,6 +1813,94 @@ function targetsOf(choice: CombatChoice): string[] {
   return [];
 }
 
+export interface MenuOption {
+  key: string;
+  name: string;
+  /** Said under the name: what it does and what it spends. */
+  note: string;
+  hitPct?: number;
+  choice: CombatChoice;
+  /** An area, which still has to be placed on the board. */
+  aim?: TrayAction;
+}
+
+/** Everything the acting hero can do to `who`, or by themselves when `who` is the hero. Moving is
+ *  not here: the lit squares are for that. Exported for unit testing. */
+export function menuFor(
+  who: { id: string; side: 'party' | 'monsters' },
+  actorId: string,
+  groups: ReturnType<typeof groupByAction>,
+): MenuOption[] {
+  const self = who.id === actorId;
+  return groups
+    .flatMap((g) => g.actions)
+    .flatMap((a): MenuOption[] => {
+      const first = a.subChoices[0];
+      if (first.kind === 'move') return [];
+      const area = first.kind === 'breathWeapon' || (first.kind === 'cast' && !!first.zone);
+      const mine = area
+        ? self || who.side === 'monsters'
+          ? [first]
+          : []
+        : a.subChoices.filter((c) => (a.noTarget ? self : targetsOf(c).includes(who.id)));
+      return mine.map((c, i) => {
+        const more = /\[\+(\d+)\]/.exec(a.marker ?? '')?.[1];
+        return {
+          key: `${a.key}-${i}`,
+          name: mine.length > 1 ? c.label : a.label,
+          note: [
+            'preview' in c && c.preview,
+            c.kind === 'cast' && c.slotLevel > 0 && `level ${c.slotLevel} slot`,
+            c.bonus && 'bonus action',
+            area && 'you place it',
+            more && `${more} more after this`,
+          ]
+            .filter(Boolean)
+            .join(', '),
+          hitPct: 'hitPct' in c ? c.hitPct : undefined,
+          choice: c,
+          ...(area ? { aim: a } : {}),
+        };
+      });
+    });
+}
+
+function CreatureMenu({
+  tok,
+  options,
+  nothing,
+  onChoose,
+}: {
+  tok: CombatToken;
+  options: MenuOption[];
+  /** Said when nothing can be done to them directly. */
+  nothing: string;
+  onChoose: (o: MenuOption) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  // Without scrolling, which would jump the page on a phone.
+  useEffect(() => {
+    (box.current?.querySelector('button') ?? box.current)?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={box} className="gt-platemenu" role="dialog" aria-label={tok.id} tabIndex={-1}>
+      <p className="gt-platemenu__title">
+        <b>{tok.id}</b> {tok.hp}/{tok.maxHp} HP
+      </p>
+      {options.map((o) => (
+        <button key={o.key} className="gt-choice" onClick={() => onChoose(o)}>
+          <span className="gt-choice__name">
+            {o.name}
+            {o.hitPct != null && <small>{o.hitPct}% to hit</small>}
+          </span>
+          {o.note && <span className="gt-choice__desc">{o.note}</span>}
+        </button>
+      ))}
+      {options.every((o) => o.aim) && <p className="gt-platemenu__none">{nothing}</p>}
+    </div>
+  );
+}
+
 const EMPTY_EVENTS: CombatEvent[] = [];
 
 function MonsterRoster({
@@ -2023,12 +2047,10 @@ function ConditionBadges({ names, hideDown = false }: { names: string[]; hideDow
  */
 function PointerAim({
   px,
-  snap,
   aoeZone,
   aoeLegal,
 }: {
   px: { x: number; y: number } | null;
-  snap: { x: number; y: number; foot: number } | null;
   aoeZone: Array<{ x: number; y: number }> | null;
   aoeLegal: boolean;
 }) {
@@ -2061,21 +2083,6 @@ function PointerAim({
         ))}
         {crosshair}
       </>
-    );
-  }
-
-  if (snap) {
-    const size = snap.foot + 8;
-    return (
-      <div
-        className="gt-reticle gt-reticle--lock"
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          transform: `translate(${snap.x - size / 2}px, ${snap.y - size / 2}px)`,
-        }}
-      />
     );
   }
 
@@ -2140,6 +2147,7 @@ function Plate({
       data-down={c.down}
       role={selectable ? 'button' : undefined}
       tabIndex={selectable ? 0 : undefined}
+      aria-haspopup={selectable ? 'dialog' : undefined}
       aria-label={label}
       onKeyDown={
         selectable
@@ -2184,7 +2192,6 @@ function Token({
   fx,
   previewed,
   selectable = false,
-  aimActive = false,
   onSelect,
   intent,
 }: {
@@ -2193,10 +2200,6 @@ function Token({
   fx: Fx[];
   previewed: boolean;
   selectable?: boolean;
-  /** True while the free-aim reticle is driving single-target selection — pointer clicks are
-   *  handled by the grid container instead, so the token's own onClick is suppressed. Keyboard
-   *  selection (Tab + Enter/Space) is unaffected. */
-  aimActive?: boolean;
   onSelect?: (id: string) => void;
   intent?: MonsterIntent;
 }) {
@@ -2208,14 +2211,23 @@ function Token({
   // The counter fills its footprint, less a margin so neighbours stay separate pieces.
   const size = Math.max(1, c.size ?? 1);
   const DIAM = size * CELL + (size - 1) - 6;
-  const ring = active ? 'var(--brass-lit)' : previewed || selectable ? 'var(--oxblood-lit)' : null;
+  const ring = active ? 'var(--brass-lit)' : previewed ? 'var(--oxblood-lit)' : null;
 
   return (
     <span
       className={classes || undefined}
       role={selectable ? 'button' : undefined}
       tabIndex={selectable ? 0 : undefined}
-      onClick={selectable && !aimActive ? () => onSelect?.(c.id) : undefined}
+      aria-label={selectable ? `${c.id}, ${c.hp} of ${c.maxHp} hit points` : undefined}
+      aria-haspopup={selectable ? 'dialog' : undefined}
+      onClick={
+        selectable
+          ? (e) => {
+              e.stopPropagation(); // the square under it would close the menu again
+              onSelect?.(c.id);
+            }
+          : undefined
+      }
       onKeyDown={
         selectable
           ? (e) => {

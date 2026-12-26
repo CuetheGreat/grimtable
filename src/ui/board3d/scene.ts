@@ -108,7 +108,7 @@ export interface BoardHandle {
   setPieces: (pieces: Piece[]) => void;
   setMarks: (marks: Marks) => void;
   /** With `only`, creatures not in it are looked straight through. */
-  pick: (clientX: number, clientY: number, only?: ReadonlySet<string>) => Pick;
+  pick: (clientX: number, clientY: number) => Pick;
   /** Canvas pixels for a point `height` above the ground at a (fractional) board position. */
   project: (x: number, y: number, height: number) => { x: number; y: number };
   /** Canvas pixels just over a piece's head, wherever it has got to. */
@@ -1005,14 +1005,13 @@ export function mountBoard(
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
-    pick(clientX, clientY, only) {
+    pick(clientX, clientY) {
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
       const i = face == null ? null : owner[face >> 1];
       let id: string | null = null;
       let best = Infinity;
       for (const [key, f] of figures) {
-        if (only && !only.has(key)) continue;
         const hit = ray.ray.intersectBox(f.box, new Vector3());
         const d = hit ? hit.distanceTo(ray.ray.origin) : Infinity;
         if (d < best) [best, id] = [d, key];

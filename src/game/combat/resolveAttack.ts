@@ -143,6 +143,49 @@ interface AttackShape {
   weaponDieSides?: number;
 }
 
+/** Everything about an attack roll that is settled before the die: what `runAttack` rolls with,
+ * and what `pcHitChance` tells the player beforehand. */
+function sizeUp(
+  enc: GridEncounter,
+  attackerId: string,
+  targetId: string,
+  shape: Pick<AttackShape, 'ranged' | 'rangeFeet' | 'attackerConds'>,
+  extra?: AdvState,
+) {
+  const target = enc.slot(targetId)!.ref;
+  const withinMelee = enc.isAdjacent(attackerId, targetId);
+  const rangedInMelee = shape.ranged && enc.adjacentEnemies(attackerId).length > 0;
+  // Beyond normal range (but within long range) is at disadvantage.
+  const longShot = enc.feetBetween(attackerId, targetId) > shape.rangeFeet[0];
+  const tgt = targetAdvDis(combatantConditions(target), withinMelee);
+  const adv = mergeAdvDis(
+    selfAdvDis(shape.attackerConds),
+    tgt,
+    extra ?? {},
+    rangedInMelee ? { disadvantage: true } : {},
+    longShot ? { disadvantage: true } : {},
+  );
+  let targetAC = target instanceof Character ? target.effectiveAC() : (target as Monster).ac;
+  // Board obstacles between the attacker and a non-adjacent target raise the AC the attack faces.
+  const cover = withinMelee ? 'none' : enc.coverBetween(attackerId, targetId);
+  if (cover === 'half') targetAC += 2;
+  else if (cover === 'three-quarters') targetAC += 5;
+  const above = enc.highGroundBonus(attackerId, targetId);
+  return { adv, withinMelee, autoCrit: tgt.autoCrit, targetAC, cover, above };
+}
+
+/** Percent chance an attack roll lands: a natural 1 never does, `critRange` and up always. */
+export function chanceToHit(
+  toHit: number,
+  ac: number,
+  { advantage, disadvantage }: AdvState = {},
+  critRange = 20,
+): number {
+  const once = (21 - Math.max(2, Math.min(critRange, ac - toHit))) / 20;
+  if (!!advantage === !!disadvantage) return Math.round(once * 100);
+  return Math.round((advantage ? 1 - (1 - once) ** 2 : once ** 2) * 100);
+}
+
 function runAttack(
   enc: GridEncounter,
   attackerId: string,
@@ -154,9 +197,7 @@ function runAttack(
 ): CombatEvent {
   const attackerSlot = enc.slot(attackerId)!;
   const targetSlot = enc.slot(targetId)!;
-  const withinMelee = enc.isAdjacent(attackerId, targetId);
-  const [normalRange, longRange] = shape.rangeFeet;
-  const gapFt = enc.feetBetween(attackerId, targetId);
+  const [, longRange] = shape.rangeFeet;
 
   // Range/reach gating: past the weapon's long range, or with no line of sight, is an auto-miss.
   if (!enc.canReach(attackerId, targetId, longRange)) {
@@ -176,12 +217,8 @@ function runAttack(
     log.push(ev);
     return ev;
   }
-  const rangedInMelee = shape.ranged && enc.adjacentEnemies(attackerId).length > 0;
-  // Beyond normal range (but within long range) is at disadvantage.
-  const longShot = gapFt > normalRange;
-
-  const tgt = targetAdvDis(combatantConditions(targetSlot.ref), withinMelee);
-  const self = selfAdvDis(shape.attackerConds);
+  const sized = sizeUp(enc, attackerId, targetId, shape, extra);
+  const { withinMelee, autoCrit, cover, above } = sized;
   // Reaction window: attack-declared — Fighting Style: Protection imposes disadvantage here.
   let reactionAdv: AdvState = {};
   if (hooks) {
@@ -196,23 +233,8 @@ function runAttack(
       }
     }
   }
-  const { advantage, disadvantage } = mergeAdvDis(
-    self,
-    tgt,
-    extra ?? {},
-    reactionAdv,
-    rangedInMelee ? { disadvantage: true } : {},
-    longShot ? { disadvantage: true } : {},
-  );
-
-  let targetAC =
-    targetSlot.ref instanceof Character
-      ? targetSlot.ref.effectiveAC()
-      : (targetSlot.ref as Monster).ac;
-  // Board obstacles between the attacker and a non-adjacent target raise the AC the attack faces.
-  const cover = withinMelee ? 'none' : enc.coverBetween(attackerId, targetId);
-  if (cover === 'half') targetAC += 2;
-  else if (cover === 'three-quarters') targetAC += 5;
+  const { advantage, disadvantage } = mergeAdvDis(sized.adv, reactionAdv);
+  let { targetAC } = sized;
   const critRange = shape.critRange ?? 20;
   const wouldHit = (r: {
     chosen: number;
@@ -223,7 +245,6 @@ function runAttack(
     r.chosen >= critRange
       ? !r.isCriticalMiss
       : r.isCriticalHit || (!r.isCriticalMiss && r.total >= targetAC);
-  const above = enc.highGroundBonus(attackerId, targetId);
   const toHit = shape.toHit + above;
   let roll = rollD20({ modifier: toHit, advantage, disadvantage });
   // Halfling Luck / Heroic Inspiration: PC attacker rerolls a natural 1 or a miss.
@@ -231,7 +252,7 @@ function runAttack(
     roll = attackerSlot.ref.applyLuck(roll, { failed: !wouldHit(roll) });
   }
   const rolledCrit = roll.chosen >= critRange && !roll.isCriticalMiss;
-  let isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+  let isCrit = rolledCrit || (autoCrit && withinMelee && !roll.isCriticalMiss);
   let hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= targetAC);
 
   // Reaction window: attack-hit — Shield (+5 AC / negate the hit), Cutting Words (-die to the
@@ -264,7 +285,7 @@ function runAttack(
     }
     if (recompute) {
       // A natural crit still lands; Shield/Cutting Words only turn an ordinary hit into a miss.
-      isCrit = rolledCrit || (tgt.autoCrit && withinMelee && !roll.isCriticalMiss);
+      isCrit = rolledCrit || (autoCrit && withinMelee && !roll.isCriticalMiss);
       hit = rolledCrit || roll.isCriticalHit || (!roll.isCriticalMiss && effTotal >= targetAC);
     }
   }
@@ -502,6 +523,46 @@ function giantBoonOf(pc: Character): 'fire' | 'frost' | 'hill' | undefined {
   return undefined;
 }
 
+/** A PC's flat numbers with a weapon, before anything that is spent or rolled. */
+function pcSwing(pc: Character, weapon: ResolvedWeapon, damageBonus = 0) {
+  const { stats } = weapon;
+  const feat = featureState(pc);
+  const abilityMod = pc.abilityModifier(weapon.ability);
+  const archery = stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
+  const oneHandedMelee = !stats.ranged && !stats.versatile && !stats.twoHanded;
+  const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
+  const rage = !stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
+  return {
+    toHit: abilityMod + pc.proficiencyBonus + pc.equipmentAttackBonus() + archery,
+    damageDice: withMod(
+      weapon.dice,
+      abilityMod + pc.equipmentDamageBonus() + dueling + rage + damageBonus,
+    ),
+  };
+}
+
+/** What a swing at `targetId` is worth as things stand, to show before it is chosen.
+ * shortcut: leaves out luck, a held Bardic Inspiration die and enemy reactions; add them if the
+ * number shown ever drives a decision they would change. */
+export function sizeUpPcAttack(
+  enc: GridEncounter,
+  pcId: string,
+  targetId: string,
+  weapon: ResolvedWeapon,
+  bonus: AdvState & { toHitBonus?: number; damageBonus?: number },
+): { hitPct: number; damageDice: string } {
+  const pc = enc.slot(pcId)!.ref as Character;
+  const { toHit, damageDice } = pcSwing(pc, weapon, bonus.damageBonus);
+  const shape = {
+    ranged: !!weapon.stats.ranged,
+    rangeFeet: weaponRange(weapon.stats),
+    attackerConds: pc.conditions,
+  };
+  const { above, targetAC, adv } = sizeUp(enc, pcId, targetId, shape, bonus);
+  const total = toHit + (bonus.toHitBonus ?? 0) + above;
+  return { hitPct: chanceToHit(total, targetAC, adv, featureState(pc).critRange), damageDice };
+}
+
 export function resolvePcAttack(
   enc: GridEncounter,
   pcId: string,
@@ -519,12 +580,7 @@ export function resolvePcAttack(
   const pc = enc.slot(pcId)!.ref as Character;
   const weapon = opts?.weapon ?? resolvePrimaryWeapon(pc);
   const feat = featureState(pc);
-  const abilityMod = pc.abilityModifier(weapon.ability);
-
-  const archery = weapon.stats.ranged && feat.fightingStyle === 'archery' ? 2 : 0;
-  const oneHandedMelee = !weapon.stats.ranged && !weapon.stats.versatile && !weapon.stats.twoHanded;
-  const dueling = feat.fightingStyle === 'dueling' && oneHandedMelee ? 2 : 0;
-  const rage = !weapon.stats.ranged && pc.hasCondition('Raging') ? feat.rageDamage : 0;
+  const swing = pcSwing(pc, weapon, opts?.damageBonus);
   // Bard Bardic Inspiration: an unspent die on this attacker is consumed on their own attack
   // roll, whichever character granted it.
   const inspiration = pc.consumeBardicInspiration();
@@ -533,17 +589,7 @@ export function resolvePcAttack(
   const greatWeaponFighting =
     !weapon.stats.ranged && feat.fightingStyle === 'great-weapon' && weapon.wieldedTwoHanded;
 
-  const toHit =
-    abilityMod +
-    pc.proficiencyBonus +
-    pc.equipmentAttackBonus() +
-    archery +
-    inspiration +
-    (opts?.toHitBonus ?? 0);
-  const damageDice = withMod(
-    weapon.dice,
-    abilityMod + pc.equipmentDamageBonus() + dueling + rage + (opts?.damageBonus ?? 0),
-  );
+  const toHit = swing.toHit + inspiration + (opts?.toHitBonus ?? 0);
 
   // Ranger Hunter — Hunter's Prey (Colossus Slayer): +1d8 against a creature already below its
   // HP maximum. Approximated as once per attack (like Savage Attacker), not strictly per turn.
@@ -564,7 +610,7 @@ export function resolvePcAttack(
       attackerName: pc.name,
       weapon: weapon.stats.name,
       toHit,
-      damageDice,
+      damageDice: swing.damageDice,
       damageType: weapon.stats.type,
       ranged: !!weapon.stats.ranged,
       rangeFeet: weaponRange(weapon.stats),

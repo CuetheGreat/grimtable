@@ -14,7 +14,7 @@ import type { CombatLog } from './events';
 import { diceForCast, targetCountForCast, type SpellEffect } from '../../data/spellParser';
 import { casterTier, spellcastingAbility } from '../progression/spellSlots';
 import { applyCondition, dealDamage, healTarget } from './spellDamage';
-import { spellAttackAdvDis } from './resolveAttack';
+import { chanceToHit, spellAttackAdvDis } from './resolveAttack';
 import { templateSquares, within, type Coord, type Template } from './grid';
 
 export interface CastOptions {
@@ -67,6 +67,22 @@ export function spellSaveDC(caster: Character): number {
 
 function targetAC(ref: Character | Monster): number {
   return ref instanceof Character ? ref.effectiveAC() : ref.ac;
+}
+
+/** A spell attack's roll, settled before the die is thrown. */
+function sizeUpSpell(enc: GridEncounter, casterId: string, targetId: string) {
+  const above = enc.highGroundBonus(casterId, targetId);
+  return {
+    above,
+    modifier: spellAttackBonus(enc.slot(casterId)!.ref as Character) + above,
+    advDis: spellAttackAdvDis(enc, casterId, targetId),
+  };
+}
+
+/** Percent chance a spell attack lands as things stand, to show before it is cast. */
+export function spellHitChance(enc: GridEncounter, casterId: string, targetId: string): number {
+  const { modifier, advDis } = sizeUpSpell(enc, casterId, targetId);
+  return chanceToHit(modifier, targetAC(enc.slot(targetId)!.ref), advDis);
 }
 
 /** Exported for resolveAttack.ts's Stunning Strike save — same save-resolution shape spells use. */
@@ -275,9 +291,7 @@ export function resolveSpell(
         }
         // Spell attack rolls honour the target's / caster's conditions and casting in melee,
         // exactly as weapon attacks do (previously this roll was always flat).
-        const advDis = spellAttackAdvDis(enc, casterId, targetId);
-        const above = enc.highGroundBonus(casterId, targetId);
-        const modifier = spellAttackBonus(caster) + above;
+        const { above, modifier, advDis } = sizeUpSpell(enc, casterId, targetId);
         let roll = rollD20({ modifier, ...advDis });
         roll = caster.applyLuck(roll, {
           failed: !(roll.isCriticalHit || (!roll.isCriticalMiss && roll.total >= ac)),
