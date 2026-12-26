@@ -70,7 +70,7 @@ implementation units noted.
 - R12. Hazards are placed outside both deployment bands and never on the only crossing of a chasm
   archetype. → U7
 - R13. Hazards affect every combatant identically; monster AI is unchanged and monsters path
-  through hazards. → U8
+  through hazards. → U8 (Superseded 2026-12: monsters avoid hazards, see design doc §17.)
 
 ### Combat integration
 

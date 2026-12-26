@@ -851,7 +851,6 @@ item, so saves needed no new data; a DEX increase now raises AC.
 height, from three layouts: a **ledge** along one side (10 ft, two sets of steps), a **dais** between
 the lines (5 ft, then 10 ft) and a **sunken pit** (10 ft down, steps on both sides). Neighbouring
 squares never differ by more than 10 ft, so the slowest walker can always make the climb.
-Monsters climb to reach a target but do not yet seek high ground.
 
 - **Climbing** costs 5 ft extra per step, up or down. One step down is free. Creatures with a climb or
   fly speed ignore it. Nothing is too steep to climb, so height can never cut a board in two.
@@ -863,3 +862,14 @@ Monsters climb to reach a target but do not yet seek high ground.
   10 ft ledge and a goblin does not.
 - **Sight**: ground that hides a target's feet gives cover; ground above its head blocks sight.
 - **Areas** fill their squares at every height.
+
+**How monsters use the ground.** Costs are the same for everyone; these are only choices.
+
+- **High ground**: a monster with a ranged attack climbs before it shoots if it can get above its target
+  this turn, at better odds than from where it stands (cover, long range and foes beside it count).
+  It won't leave a foe's reach or touch a hazard to do it, or give up a weaker target. Once above its
+  target it stays. The intent preview says "Moves to high ground, then attacks".
+- **Hazards**: a monster walks up to 10 ft further per hazard square to go round, and stops on safe
+  ground if it can get there this turn. If it must cross, it waits at the edge until its next turn when
+  it can't clear the hazard in one move, then goes. A boss never ends an out-of-turn move in one.
+  A hazard that can't hurt it is ignored. Heroes on auto-play don't avoid hazards.

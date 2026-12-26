@@ -61,6 +61,13 @@ export const HAZARDS: Record<HazardKind, HazardSpec> = {
   },
 };
 
+export const HAZARD_DAMAGE_TYPE: Record<HazardKind, string> = {
+  emberVent: 'fire',
+  spikePit: 'piercing',
+  briar: 'slashing',
+  noxiousGas: 'poison',
+};
+
 /** One placed hazard region on a board: the squares it covers, its kind, and the act it was cut for. */
 export interface HazardZone {
   squares: { x: number; y: number }[];

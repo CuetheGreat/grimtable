@@ -128,7 +128,8 @@ describe('R16. the auto-player always reaches a terminal state', () => {
 describe('a Large mover takes a hazard under its footprint', () => {
   test('a Large brown bear closing across a briar band is nicked (footprint, not just anchor)', async () => {
     // A full-height 2-wide briar band: a melee-only Large brown bear (2x2) closing on the party
-    // from the right must cross it, and its body — not just its anchor — should trigger the briar.
+    // from its right edge has no way round, and its body — not just its anchor — should trigger the
+    // briar. (From further back it would wait at the edge and could be killed there.)
     const bf = blankBattlefield();
     const briar: { x: number; y: number }[] = [];
     for (let y = 0; y < bf.height; y++) briar.push({ x: 11, y }, { x: 12, y });
@@ -137,7 +138,7 @@ describe('a Large mover takes a hazard under its footprint', () => {
     const { session } = await scenario({
       seed: 'bear-briar',
       battlefield: bf,
-      monsters: [{ slug: 'brown-bear', label: 'Bear', at: { x: 17, y: 7 } }],
+      monsters: [{ slug: 'brown-bear', label: 'Bear', at: { x: 13, y: 7 } }],
       partyAt: { Bram: { x: 2, y: 7 }, Wren: { x: 2, y: 6 }, Piety: { x: 2, y: 8 }, Sable: { x: 3, y: 7 } },
     });
     session.runToEnd();

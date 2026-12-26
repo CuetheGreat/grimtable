@@ -38,7 +38,7 @@ import {
   type Battlefield,
   type Zone,
 } from './battlefield';
-import type { HazardZone } from './hazards';
+import { HAZARD_DAMAGE_TYPE, HAZARDS, type HazardZone } from './hazards';
 
 export type Side = 'party' | 'monsters';
 
@@ -609,6 +609,7 @@ export class GridEncounter {
         entryCostFt(bf, a) * (n >= 3 && footprint(a).some((c) => isWallAt(bf, c)) ? 2 : 1) +
         climbFt(a, from),
       blockStop: (a) => footprint(a).some((c) => occupied.has(`${c.x},${c.y}`)),
+      avoid: (a) => this.inHarm(moverId, a),
       heightGap: (a, dest) => {
         const there = occupied.get(`${dest.x},${dest.y}`);
         return this.heightGap(
@@ -619,6 +620,25 @@ export class GridEncounter {
         );
       },
     };
+  }
+
+  /** Whether monster `id` standing at `anchor` would be in a hazard that can hurt it. */
+  inHarm(id: string, anchor: Coord): boolean {
+    const { ref } = this.mustSlot(id);
+    if (!(ref instanceof Monster) || !this.battlefield.hazards?.length) return false;
+    const n = ref.footprint;
+    return this.battlefield.hazards.some(({ kind, squares }) => {
+      const { damageByAct, save } = HAZARDS[kind];
+      const harmful =
+        (damageByAct && ref.damageMultiplier(HAZARD_DAMAGE_TYPE[kind]) > 0) ||
+        (save && !ref.conditionImmunities().includes(save.onFail.toLowerCase()));
+      return (
+        harmful &&
+        squares.some(
+          (s) => s.x >= anchor.x && s.x < anchor.x + n && s.y >= anchor.y && s.y < anchor.y + n,
+        )
+      );
+    });
   }
 
   /** Every square `id` can reach this turn, keyed by `"x,y"`, each with cost and path. */

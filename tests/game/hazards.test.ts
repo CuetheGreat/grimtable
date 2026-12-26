@@ -10,6 +10,7 @@ import { makeBattlefield } from '../../src/game/combat/battlefieldArchetypes';
 import { Seed } from '../../src/game/rng/seed';
 import { installSrdShims, removeSrdShims, scenario, advanceTo } from '../helpers/combatScenario';
 import { CombatLog, type CombatEvent } from '../../src/game/combat/events';
+import type { Coord } from '../../src/game/combat/grid';
 import { resolveHazard } from '../../src/game/combat/resolveHazard';
 
 beforeAll(installSrdShims);
@@ -341,5 +342,70 @@ describe('hazard resolution in the turn loop', () => {
     resolveHazard(enc, 'Goblin 1', zone, 'onEnter', log);
     expect(goblin.hp).toBeLessThan(before);
     expect(hazardLines(log.events, 'Briar', 'Goblin 1').length).toBe(1);
+  });
+});
+
+describe('monsters and hazards', () => {
+  const BRAM = { x: 3, y: 7 };
+  const column = (xs: number[], ys: number[]) => xs.flatMap((x) => ys.map((y) => ({ x, y })));
+  const ALL_ROWS = Array.from({ length: blankBattlefield().height }, (_, y) => y);
+
+  /** Bram and one monster; everyone else is far off in a corner. */
+  const facing = async (kind: HazardKind, squares: Coord[], slug: string, at: Coord) => {
+    const { enc } = await scenario({
+      seed: 'wary',
+      battlefield: withHazards([{ squares, kind, act: 1 }]),
+      monsters: [{ slug, label: 'Foe' }],
+    });
+    ['Wren', 'Piety', 'Sable'].forEach((id, i) => enc.setPos(id, { x: 0, y: i }));
+    enc.setPos('Bram', BRAM);
+    enc.setPos('Foe', at);
+    const walk = (feet?: number) => {
+      const { path, end } = enc.stepToward('Foe', BRAM, feet);
+      enc.setPos('Foe', end);
+      return path.slice(1).filter((c) => enc.inHarm('Foe', c)).length;
+    };
+    return { enc, walk };
+  };
+
+  test('go round one, on the whole footprint, and still arrive', async () => {
+    for (const slug of ['goblin', 'ogre']) {
+      const { enc, walk } = await facing('emberVent', column([6], [6, 7, 8]), slug, { x: 8, y: 7 });
+      expect(walk(60)).toBe(0);
+      expect(enc.isAdjacent('Foe', 'Bram')).toBe(true);
+    }
+  });
+
+  test('walk straight through one that cannot hurt them; heroes are never rerouted', async () => {
+    const vent = column([5, 6], [5, 6, 7, 8, 9]);
+    const { enc } = await facing('emberVent', vent, 'hell-hound', { x: 8, y: 7 });
+    expect(enc.stepToward('Foe', BRAM).path).toHaveLength(5);
+    const hero = enc.stepToward('Bram', { x: 7, y: 7 }).path;
+    expect(hero).toHaveLength(5);
+    expect(hero.some((c) => enc.hazardAt(c))).toBe(true);
+  });
+
+  test('with no way round, stop at the edge and then cross, even one wider than a move', async () => {
+    const wall = column([6, 7, 8, 9, 10, 11, 12, 13], ALL_ROWS);
+    const { enc, walk } = await facing('emberVent', wall, 'goblin', { x: 17, y: 7 });
+    expect(walk()).toBe(0);
+    expect(enc.posOf('Foe').x).toBe(14);
+    expect(walk()).toBeGreaterThan(0);
+    walk();
+    expect(enc.isAdjacent('Foe', 'Bram')).toBe(true);
+  });
+
+  test('stop beside a target on safe ground, unless there is none', async () => {
+    // Every square on the near side of Bram burns; the far side is free and close.
+    const near = column([4], [6, 7, 8]);
+    const wide = await facing('emberVent', near, 'goblin', { x: 6, y: 7 });
+    wide.walk();
+    expect(wide.enc.isAdjacent('Foe', 'Bram')).toBe(true);
+    expect(wide.enc.inHarm('Foe', wide.enc.posOf('Foe'))).toBe(false);
+    const around = column([2, 3, 4], [6, 7, 8]);
+    const ringed = await facing('emberVent', around, 'goblin', { x: 6, y: 7 });
+    ringed.walk();
+    expect(ringed.enc.isAdjacent('Foe', 'Bram')).toBe(true);
+    expect(ringed.enc.inHarm('Foe', ringed.enc.posOf('Foe'))).toBe(true);
   });
 });
