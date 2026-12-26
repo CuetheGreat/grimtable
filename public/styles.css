@@ -952,6 +952,192 @@ option {
   white-space: nowrap;
   pointer-events: none;
 }
+/* ---- the Pressure Floor ---- */
+.gt-floorstage {
+  position: relative;
+}
+.gt-floorexit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.gt-floorsay {
+  min-height: 3.2rem; /* so the board does not jump as the words change */
+}
+.gt-floorsay > * {
+  display: inline !important; /* one running line, not a stack */
+  margin: 0 0.35em 0 0 !important;
+}
+.gt-floorroom .gt-plate__body {
+  pointer-events: none; /* labels cover the plates behind them */
+}
+.gt-floorroom .gt-board3d__stage {
+  max-height: 66vh;
+}
+.gt-floorprice {
+  color: var(--bone-dim);
+}
+.gt-floorprize {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  pointer-events: none;
+}
+.gt-floorprize > * {
+  pointer-events: auto;
+  max-width: 26rem;
+}
+/* what the board shows at a square: the menu for a plate, or what just happened on it */
+.gt-pinned {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6000;
+  opacity: 0; /* until it has been placed; still able to take focus */
+  width: max-content;
+  user-select: text;
+}
+.gt-floor > .gt-pinned {
+  opacity: 1;
+  transform: translate(-50%, -100%);
+}
+.gt-floor > .gt-pinned[data-below='true'] {
+  transform: translate(-50%, 0);
+}
+.gt-platemenu {
+  display: grid;
+  gap: 0.35rem;
+  width: 260px;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--slab);
+  box-shadow:
+    0 0 0 2px var(--edge),
+    0 6px 0 var(--edge);
+}
+.gt-platemenu__who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.gt-platemenu__who .gt-tool {
+  flex: 1;
+  padding: 0.3rem 0.4rem;
+}
+.gt-platemenu .gt-choice {
+  gap: 0;
+  padding: 0.4rem 0.6rem;
+}
+.gt-platemenu .gt-choice__name {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 1rem;
+}
+.gt-platemenu .gt-choice__name small {
+  font-weight: 500;
+}
+.gt-platemenu .gt-choice__desc {
+  font-size: 0.85rem;
+  line-height: 1.25;
+}
+.gt-verdict {
+  margin: 0;
+  padding: 0.15rem 0.6rem;
+  border-radius: 4px;
+  background: var(--edge);
+  color: var(--oxblood-lit);
+  font-weight: 700;
+  pointer-events: none;
+  animation: gt-verdict-out 0.4s 2.4s forwards;
+}
+.gt-pinned:has(> .gt-verdict) {
+  pointer-events: none;
+}
+.gt-verdict[data-good='true'] {
+  color: var(--verd-lit);
+}
+@keyframes gt-verdict-out {
+  to {
+    opacity: 0;
+  }
+}
+.gt-floortag {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  line-height: 1.1;
+}
+.gt-floortag b {
+  color: var(--brass-lit);
+}
+.gt-floorsay strong {
+  color: var(--oxblood-lit);
+}
+.gt-floorsay strong[data-good='true'] {
+  color: var(--verd-lit);
+}
+.gt-floor {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  width: 100%;
+  max-width: 640px;
+}
+.gt-floor__plate {
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: var(--slab-2);
+  color: var(--bone);
+  font-size: clamp(0.8rem, 3vw, 1.3rem);
+  font-weight: 700;
+  line-height: 1.05;
+  cursor: default;
+}
+.gt-floor__plate small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: clamp(0.6rem, 2vw, 0.75rem);
+  font-weight: 600;
+}
+.gt-floor__plate small[data-active='true'] {
+  color: var(--brass-lit);
+}
+.gt-floor__plate[data-state='hidden'] {
+  background: var(--line-lit);
+}
+.gt-floor__plate[data-state='safe'] {
+  background: var(--verd);
+}
+.gt-floor__plate[data-state='held'] {
+  background: var(--brass);
+}
+.gt-floor__plate[data-state='trap'],
+.gt-floor__plate[data-state='sprung'] {
+  background: var(--oxblood);
+}
+.gt-floor__plate[data-state='broken'] {
+  background: var(--edge);
+}
+.gt-floor__plate[data-reach='true'] {
+  cursor: pointer;
+  box-shadow: inset 0 0 0 3px var(--verd-lit);
+}
+.gt-floor__plate[data-reach='true']:hover {
+  background: var(--bone);
+  color: var(--on-card);
+}
 /* a creature's label, pinned over its head: zero-size anchor, body grows up from it */
 .gt-plate {
   position: absolute;
@@ -1101,6 +1287,17 @@ option {
     position: absolute;
     top: 0;
     right: 0;
+  }
+  .gt-floorroom .gt-board3d__view {
+    top: auto; /* heroes start under the top corner here */
+    bottom: 0.5rem;
+  }
+  .gt-combat.gt-floorroom {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+  .gt-floorsay {
+    padding-right: 11rem; /* clear of the board switch */
   }
   .gt-combat > .gt-combathead {
     grid-column: 1 / -1;

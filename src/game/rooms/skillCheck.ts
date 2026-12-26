@@ -14,7 +14,7 @@
  */
 
 import { type D20RollResult } from '../../engine/dice';
-import type { Ability, Character } from '../../engine/character';
+import { activeConditionEffects, type Ability, type Character } from '../../engine/character';
 import { SKILL_NAMES } from '../../engine/srd2024parse';
 import type { Party } from '../party/Party';
 
@@ -250,6 +250,25 @@ export function resolveAssignedCheck(
   const prof = isProficient(pc, spec.skill);
   const result = pc.rollAbilityCheck(ability, dc, rollOptsFor(pc, spec, prof));
   return toView(pc, ability, spec.skill, prof, dc, result.roll);
+}
+
+/** Percent chance of `resolveAssignedCheck`, where a natural 20 always passes and a 1 never does.
+ * shortcut: leaves out rerolls (Halfling Luck, Inspiration), so those heroes do a little better. */
+export function checkOdds(pc: Character, spec: CheckSpec, partyLevel: number): number {
+  const dc = Math.max(5, dcFor(spec.tier, partyLevel) + (spec.dcDelta ?? 0));
+  const opts = rollOptsFor(pc, spec, isProficient(pc, spec.skill));
+  const mod =
+    displayCheckModifier(pc, abilityOf(spec), spec.skill) +
+    (opts.bonus ?? 0) +
+    pc.equipmentAbilityCheckBonus() -
+    2 * pc.exhaustionLevel();
+  const once = Math.max(1, Math.min(19, 21 - (dc - mod))) / 20;
+  const worse =
+    !!opts.disadvantage ||
+    activeConditionEffects(pc.conditions).some((e) => e.disadvantageOnAbilityChecks);
+  const p =
+    !!opts.advantage === worse ? once : worse ? once * once : 1 - (1 - once) * (1 - once);
+  return Math.round(p * 100);
 }
 
 /** Approximate ability-check modifier for display (the roll adds gear/trait bonuses on top). */

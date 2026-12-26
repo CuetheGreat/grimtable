@@ -43,7 +43,9 @@ import { useIsNarrow } from '../hooks/useMediaQuery';
 import { KeybindProvider, useKeybind } from '../keybinds/KeybindProvider';
 import { MapPanel, MapButton, OverlayButton } from '../keybinds/MapPanel';
 import { Board3D } from '../board3d/Board3D';
+import { PressureFloor } from './PressureFloor';
 import { asShown, hpLoss } from '../board3d/playback';
+import { remember, savedBoard, savedLively } from '../board3d/prefs';
 import type { BoardHandle } from '../board3d/scene';
 import { GEAR_OVERLAY_ID, figureSpec, InventoryPanel } from '../inventory/InventoryPanel';
 import {
@@ -173,7 +175,13 @@ export function RunScreen() {
             >
               <RoomBand kind={headerKind} title={headerTitle} />
 
-              <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
+              {/* The Pressure Floor shows its own, once the die has landed. */}
+              {!snapshot.puzzle?.floor && (
+                <NotesFeed
+                  notes={notes}
+                  classes={party.members.map((m) => m.characterClass ?? '')}
+                />
+              )}
 
               {roster.length > 0 && <MonsterRoster monsters={roster} />}
 
@@ -1049,7 +1057,7 @@ function CombatView() {
           onFail={() => setNo3D(true)}
           playing={playing}
           onSkip={skip}
-          onReady={(play) => setStage(play && { play })}
+          onReady={(b) => setStage(b && { play: b.play })}
           lively={lively}
           onLively={(on) => {
             setLively(on);
@@ -2170,34 +2178,6 @@ function Plate({
 
 const PLATE_PILL: CSSProperties = { pointerEvents: 'auto', whiteSpace: 'nowrap', fontSize: '0.8rem', lineHeight: 1, fontWeight: 700 };
 
-function remember(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* not saved: the choice lasts until the fight ends */
-  }
-}
-
-/** Animation is on unless the player, or their system's reduced-motion setting, says otherwise. */
-function savedLively(): boolean {
-  let saved: string | null = null;
-  try {
-    saved = localStorage.getItem('gt-lively');
-  } catch {
-    /* fall through to the system setting */
-  }
-  return saved ? saved === '1' : !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-}
-
-/** The player's choice of board, kept between visits like the sound setting. */
-function savedBoard(): 'flat' | '3d' {
-  try {
-    return localStorage.getItem('gt-board') === 'flat' ? 'flat' : '3d';
-  } catch {
-    return '3d';
-  }
-}
-
 function Token({
   c,
   active,
@@ -2892,9 +2872,31 @@ function ForgeView() {
 }
 
 function PuzzleRoomView() {
-  const { snapshot, execute, actionsNow } = useGame();
+  const { snapshot, party, notes, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.puzzle) return null;
   const p = snapshot.puzzle;
+  if (p.floor && party)
+    return (
+      <PressureFloor
+        floor={p.floor}
+        party={party}
+        execute={execute}
+        log={notes.map((n, i) => (
+          <NoteLine
+            key={i}
+            note={classifyNote(n)}
+            classes={party.members.map((m) => m.characterClass ?? '')}
+          />
+        ))}
+      >
+        {p.reward && (
+          <button className="gt-choice" onClick={() => execute({ type: 'puzzleClaim' })}>
+            <span className="gt-choice__name">Move on</span>
+            <span className="gt-choice__desc">{p.reward.text}</span>
+          </button>
+        )}
+      </PressureFloor>
+    );
   const prog = p.progress;
   const bypasses = actionsNow().filter(
     (a): a is Extract<GameAction, { type: 'puzzleBypass' }> => a.type === 'puzzleBypass',

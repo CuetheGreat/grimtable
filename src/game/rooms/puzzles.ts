@@ -21,11 +21,23 @@ import type { MagicItem } from '../loot/magicItems';
 import type { Party } from '../party/Party';
 import type { Ability, Character } from '../../engine/character';
 import {
+  PLATE_CHECK,
+  dartPct,
+  floorView,
+  spikePct,
+  type FloorHeroView,
+  type FloorView,
+  type PlateAct,
+  type PressureFloor,
+} from './pressureFloor';
+import {
   SKILL_ABILITY,
+  checkOdds,
   dcFor,
   displayCheckModifier,
   isSkillProficient,
   type CheckResultView,
+  type CheckSpec,
   type Obstacle,
 } from './skillCheck';
 
@@ -283,7 +295,11 @@ export function pickRiddle(seed: string): Riddle {
  * challenge is mid-resolution like combat — the pre-room autosave is the recovery point). */
 export interface PendingPuzzle {
   variant: PuzzleVariantId;
-  stage: 'riddle' | 'challenge' | 'reward';
+  stage: 'riddle' | 'floor' | 'challenge' | 'reward';
+  /** The Pressure Floor's board; gone once the player forces the room instead. */
+  floor?: PressureFloor;
+  /** Forced past its board: a full solve pays a plainer item. */
+  forced?: boolean;
   riddle?: Riddle;
   answerCorrect?: boolean;
   obstacles: Obstacle[];
@@ -326,7 +342,8 @@ export interface PuzzleView {
   variant: PuzzleVariantId;
   title: string;
   blurb: string;
-  stage: 'riddle' | 'challenge' | 'reward';
+  stage: 'riddle' | 'floor' | 'challenge' | 'reward';
+  floor?: FloorView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -368,6 +385,28 @@ function candidateFor(m: Character, ob: Obstacle): PuzzleCandidateView {
   };
 }
 
+/** The act sets how hard every roll on the floor is. */
+export const plateSpec = (p: PendingPuzzle, act: PlateAct): CheckSpec => ({
+  ...PLATE_CHECK[act],
+  tier: p.obstacles[0].tier,
+  dcDelta: p.obstacles[0].dcDelta,
+});
+
+function floorHero(p: PendingPuzzle, f: PressureFloor, m: Character, L: number): FloorHeroView {
+  const odds = (act: PlateAct) => checkOdds(m, plateSpec(p, act), L);
+  return {
+    name: m.name,
+    square: f.at[m.name],
+    hp: m.hp,
+    maxHp: m.maxHP,
+    down: m.hp <= 0 || m.isDead(),
+    holding: f.holding.includes(m.name),
+    odds: { step: odds('step'), brace: odds('brace'), study: odds('study') },
+    spikes: Math.ceil((m.maxHP * spikePct(f.danger)) / 100),
+    dart: Math.ceil((m.maxHP * dartPct) / 100),
+  };
+}
+
 /** Project a `PendingPuzzle` to a functions-free shape for the UI. `L` is the party level, used
  * only to surface the current obstacle's DC. */
 export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleView {
@@ -387,6 +426,7 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     title: variant.title,
     blurb: variant.blurb,
     stage: p.stage,
+    floor: p.floor && floorView(p.floor, party.members.filter((m) => m.name in p.floor!.at).map((m) => floorHero(p, p.floor!, m, L))),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,
