@@ -48,9 +48,9 @@ export function Board3D({
   chip: { square: Square; text: string } | null;
   /**
    * Anything to show at a square, kept inside the board: a menu, a result.
-   * `aside` keeps it to the edge of the board instead of close by.
+   * `aside` keeps it to the edge of the board instead of close by; `far`, to the other edge.
    */
-  pinned?: { square: Square; content: ReactNode; aside?: boolean } | null;
+  pinned?: { square: Square; content: ReactNode; aside?: boolean | 'far' } | null;
   /** 'square' reads the floor; 'walk' does too, but whoever stands in front of it comes first. */
   aiming: 'walk' | 'square' | null;
   plate: (id: string) => ReactNode;
@@ -143,7 +143,7 @@ export function Board3D({
               ? s.y + 30
               : s.y - 30 - h;
         // To the near side where the board is wide; over or under the square where it is not.
-        if (aside && wide) x = s.x > cw / 2 ? cw - w - 6 : 6;
+        if (aside && wide) x = s.x > cw / 2 !== (aside === 'far') ? cw - w - 6 : 6;
         else if (aside) y = s.y > ch / 2 ? 0 : ch;
         box.style.transform = `translate(${x}px, ${keep(y, canvas.clientHeight - h)}px)`;
         box.style.opacity = '1';

@@ -44,7 +44,34 @@ import {
   type VaultAct,
   type VaultView,
 } from '../../game/rooms/codeVault';
+import {
+  DARK_CHECK,
+  HUNTER,
+  foreseen,
+  isBeside,
+  plan,
+  type DarkAct,
+  type DarkHero,
+  type DarkView,
+} from '../../game/rooms/darkHall';
+import {
+  TOME_CHECK,
+  traceTo,
+  type TomeAct,
+  type TomeView,
+} from '../../game/rooms/cursedTome';
+import {
+  FACE_CHECK,
+  faceAt,
+  type FaceAct,
+  type FacesView,
+} from '../../game/rooms/stoneFaces';
+import type { PuzzleView } from '../../game/rooms/puzzles';
 import type { RoomKind } from './PuzzleBoard';
+
+/** The room's board, whichever it has, until the party forces its way past it. */
+export const boardIn = (p: PuzzleView | null | undefined) =>
+  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces;
 
 export const FLOOR_KIND: RoomKind<PlateAct, FloorView> = {
   acts: () => ['step', 'brace', 'study'],
@@ -491,4 +518,281 @@ export const VAULT_KIND: RoomKind<VaultAct, VaultView> = {
         : paint && <span style={{ color: `var(--${paint.color})` }}>{paint.text}</span>,
     };
   },
+};
+
+const centre = (v: { width: number }, i: number): Point => [
+  (i % v.width) + 0.5,
+  Math.floor(i / v.width) + 0.5,
+];
+/** Everywhere this hero could do `act`, and whether that takes a roll. */
+const darkPlans = (v: DarkView, h: DarkHero | undefined, act: DarkAct) =>
+  v.reach.flatMap((square) => {
+    const p = h && plan(v, h, square, act);
+    return p ? [{ square, roll: p.roll }] : [];
+  });
+/** What the thing would do about it: only worth showing once an approach is being weighed. */
+const huntOf = (v: DarkView, eyed: number | null, h?: DarkHero, act?: DarkAct) =>
+  eyed != null && h && act && plan(v, h, eyed, act) ? foreseen(v, h, eyed, act) : [];
+
+export const DARK_KIND: RoomKind<DarkAct, DarkView> = {
+  acts: () => ['creep', 'dash', 'throw'],
+  name: (a) => ({ creep: 'Creep there', dash: 'Dash there', throw: 'Throw a stone there' })[a],
+  odds: (v, h, i, a) => {
+    const way = plan(v, h as DarkHero, i, a);
+    return way && !way.roll ? 'No roll' : `${DARK_CHECK[a].skill} ${h.odds[a]}%`;
+  },
+  price: (v, h, i, a) => {
+    if (a === 'throw')
+      return `It goes to the noise. Fumble it, and it comes to ${h.name}. ${v.stones} left.`;
+    const chain = v.barred && i === v.hunter.den ? ' Pulls the chain, and it hears that.' : '';
+    const cost = `Be heard, and take ${h.spikes} damage.`;
+    if (a === 'dash') return `Far and fast, and past it if need be. ${cost}${chain}`;
+    return `${plan(v, h as DarkHero, i, a)?.roll ? `Right beside it. ${cost}` : 'Well clear of it.'}${chain}`;
+  },
+  refuse: (v, i, a, _, h) => {
+    if (plan(v, h as DarkHero, i, a)) return null;
+    if (a === 'throw' && !v.stones) return 'No stones left.';
+    if (a !== 'throw' && v.heroes.some((o) => o.square === i)) return 'Taken.';
+    return a === 'throw' && i === h.square
+      ? 'That is where they stand.'
+      : a === 'creep' && i === v.hunter.square
+        ? 'It is standing there.'
+        : 'Too far.';
+  },
+  reach: (h, v) => [
+    ...new Set(
+      (['creep', 'dash', 'throw'] as const).flatMap((a) =>
+        darkPlans(v, h as DarkHero, a).map((p) => p.square),
+      ),
+    ),
+  ],
+  say: (v, i) => {
+    if (v.pillars.includes(i)) return 'Pillar';
+    return [
+      i === v.hunter.square && HUNTER,
+      i === v.hunter.den && (v.barred ? 'The chain, in its den' : 'The den, its chain pulled'),
+      i === v.hunter.heard && 'where it is listening',
+      i === v.door && (v.barred ? 'The door, barred' : 'The door, unbarred'),
+      i !== v.hunter.square && isBeside(v.hunter.square, i) && 'right beside it',
+    ]
+      .filter(Boolean)
+      .join(', ');
+  },
+  intro:
+    'Something blind lives here, and it hunts by sound. Pull the chain in its den to lift the bar, then get anybody to the door. Creeping is silent unless you pass right beside it: those squares are striped. A thrown stone draws it off, and it is slow to go home. Anyone with darksight creeps further.',
+  note: (v) =>
+    `${v.stones} ${v.stones === 1 ? 'stone' : 'stones'} left. The door is ${v.barred ? 'barred' : 'unbarred'}.`,
+  dangerNote: (v) => `its claws now take ${spikePct(v.danger)}% of a hero's hit points.`,
+  hurt: 'Claws slashing',
+  linger: 700,
+  others: (v) => [
+    {
+      id: HUNTER,
+      side: 'monsters',
+      x: v.hunter.square % v.width,
+      y: Math.floor(v.hunter.square / v.width),
+      size: 1,
+      down: false,
+      model: {
+        creature: { name: 'Ghast', type: 'undead', size: 'Medium', flies: false, actions: [] },
+      },
+    },
+  ],
+  sorted: true,
+  field: (v) => ({ walls: v.pillars, dark: true }),
+  marks: (v, eyed, hero, a) => {
+    const h = hero as DarkHero | undefined;
+    const creeps = darkPlans(v, h, 'creep');
+    const way = eyed != null && h && a && a !== 'throw' ? plan(v, h, eyed, a) : null;
+    const at = (i: number) => ({ x: i % v.width, y: Math.floor(i / v.width) });
+    return {
+      reach: new Set(creeps.map((p) => p.square)),
+      provoke: new Set(creeps.flatMap((p) => (p.roll ? [p.square] : []))),
+      danger: new Set(v.reach.filter((i) => isBeside(v.hunter.square, i))),
+      threat: new Set(huntOf(v, eyed, h, a)),
+      route: (way?.path ?? []).map(at),
+      words: [
+        { square: v.door, wide: 1, text: 'Door', color: v.barred ? 'oxblood-lit' : 'verd-lit' },
+        { square: v.hunter.den, wide: 1, text: 'Chain', color: v.barred ? 'brass-lit' : 'ash' },
+      ],
+    };
+  },
+  cell: (v, i) => {
+    if (v.pillars.includes(i)) return { state: 'broken', content: null };
+    const text =
+      i === v.hunter.square ? (i === v.hunter.den ? '☠ Chain' : '☠') : i === v.hunter.den ? 'Chain' : i === v.door ? 'Door' : null;
+    return {
+      state: isBeside(v.hunter.square, i) ? 'heard' : text ? 'word' : 'bare',
+      content: text,
+    };
+  },
+  overlay: (v, eyed, hero, a) => {
+    const h = hero as DarkHero | undefined;
+    const way = eyed != null && h && a && a !== 'throw' ? plan(v, h, eyed, a)?.path : null;
+    const hunt = huntOf(v, eyed, h, a);
+    return (
+      <svg className="gt-hall" viewBox={`0 0 ${v.width} ${v.height}`} aria-hidden="true">
+        {way && <polyline data-light="ghost" points={points(way.map((i) => centre(v, i)))} />}
+        {hunt.length > 1 && (
+          <polyline data-light="hunt" points={points(hunt.map((i) => centre(v, i)))} />
+        )}
+      </svg>
+    );
+  },
+  tag: (_, h) => ((h as DarkHero).pace > 2 ? <b>darksight</b> : null),
+};
+
+export const TOME_KIND: RoomKind<TomeAct, TomeView> = {
+  acts: (v, i) => {
+    const state = v.page[i];
+    return state === 'blot' ? ['scrape'] : state === 'read' ? ['unsay'] : ['trace', 'leap'];
+  },
+  name: (a) =>
+    ({
+      trace: 'Read on to here',
+      leap: 'Lift the quill to here',
+      scrape: 'Scrape the blot away',
+      unsay: 'Take it back to here',
+    })[a],
+  odds: (_, h, __, a) => (a === 'trace' ? 'No roll' : `${TOME_CHECK[a].skill} ${h.odds[a]}%`),
+  price: (_, h, __, a) =>
+    ({
+      trace: 'Straight on, over runes nobody has read.',
+      leap: `It moves either way. Fail, and take ${h.spikes} damage and be shaken.`,
+      scrape: `The line could cross here. Fail, and take ${h.dart} damage and be shaken. One try.`,
+      unsay: `All that was read since is unread again. Fail, and take ${h.dart} damage and be shaken.`,
+    })[a],
+  refuse: (v, i, a) => {
+    if (a === 'trace') return traceTo(v, i) ? null : 'The line cannot run straight there.';
+    if (a === 'leap')
+      return v.page[i] !== 'rune'
+        ? 'Nothing to read there.'
+        : traceTo(v, i)
+          ? 'No need: the line reaches it.'
+          : null;
+    return null;
+  },
+  direct: (v, i) => (traceTo(v, i) ? 'trace' : null),
+  say: (v, i) =>
+    ({
+      margin: '',
+      rune: 'Unread rune',
+      read: i === v.quill ? 'Where the quill rests' : 'Rune already read',
+      blot: v.scraped.includes(i) ? 'Blot that will not shift' : 'Blot',
+      clean: 'Scraped clean: the line may cross',
+    })[v.page[i]],
+  intro:
+    'Read every rune once, in one line, and the book lets go. Pick a rune straight on from the quill to read up to it, for free. Blots are in the way. Lifting the quill to start again elsewhere takes a roll, and this page cannot be read without doing it, so plan where. Whoever fails is shaken until somebody else has rolled.',
+  note: (v) => `${v.left} ${v.left === 1 ? 'rune' : 'runes'} left to read.`,
+  dangerNote: (v) => `lifting the quill now risks ${spikePct(v.danger)}% of a hero's hit points.`,
+  spent: 'shaken',
+  hurt: 'Curse psychic',
+  linger: 500,
+  sorted: true,
+  field: () => ({}),
+  marks: (v) => ({
+    ink: { page: v.page, strokes: v.strokes },
+    // Lit up: what can be read for free. Everything else takes a roll.
+    reach: new Set(v.reach.filter((i) => traceTo(v, i))),
+  }),
+  cell: (v, i) => ({
+    state: v.page[i] === 'margin' ? 'bare' : `page-${v.page[i]}`,
+    content: v.page[i] === 'rune' ? '◆' : null,
+  }),
+  overlay: (v) => (
+    <svg className="gt-hall" viewBox={`0 0 ${v.width} ${v.height}`} aria-hidden="true">
+      {v.strokes.map((line) => (
+        <g key={line[0]}>
+          <polyline data-light="open" points={points(line.map((i) => centre(v, i)))} />
+          <circle data-light="open" cx={centre(v, line[0])[0]} cy={centre(v, line[0])[1]} r={0.13} />
+        </g>
+      ))}
+      <circle data-light="ghost" cx={centre(v, v.quill)[0]} cy={centre(v, v.quill)[1]} r={0.3} />
+    </svg>
+  ),
+  tag: (_, h) => (h.holding ? <b>shaken</b> : null),
+};
+
+/** What a face has said, with what is known of it, as written on the floor beside it. */
+const lineFor = (v: FacesView, f: number) => {
+  const { name, words, known, wrong } = v.faces[f];
+  const what =
+    v.keeper === f ? 'keeper' : known === 'false' ? 'liar' : known === 'true' ? 'true' : '';
+  const notes = [what, wrong ? 'not the keeper' : ''].filter(Boolean).join(', ');
+  return {
+    text: `${name}${notes ? ` (${notes})` : ''}: ${words ?? 'says nothing.'}`,
+    color:
+      v.keeper === f
+        ? 'brass-lit'
+        : known === 'false'
+          ? 'oxblood-lit'
+          : known === 'true'
+            ? 'verd-lit'
+            : words
+              ? 'bone'
+              : 'ash',
+  };
+};
+/** How many squares of floor the words run over. */
+const WORDS = 6;
+
+export const FACES_KIND: RoomKind<FaceAct, FacesView> = {
+  acts: () => ['name', 'ask', 'read'],
+  name: (a) => ({ name: 'Name it the keeper', ask: 'Bid it speak', read: 'Look it in the eye' })[a],
+  odds: (_, h, __, a) =>
+    a === 'name'
+      ? `${FACE_CHECK.name.skill} ${h.odds.name}%, or no roll`
+      : `${FACE_CHECK[a].skill} ${h.odds[a]}%`,
+  price: (_, h, __, a) =>
+    ({
+      name: `If it is, the door opens. If not, stand your ground or take ${h.spikes} damage.`,
+      ask: `Hear what it has to say, or take ${h.dart} damage. It is asked once.`,
+      read: `Learn whether it lies, or take ${h.dart} damage. One look.`,
+    })[a],
+  refuse: (v, i, a) => {
+    const f = v.faces[faceAt(i)];
+    if (a === 'name') return f.wrong ? 'It has already said no.' : null;
+    if (a === 'ask')
+      return f.words ? 'It has said its piece.' : f.asked ? 'It will not be asked again.' : null;
+    if (f.known) return 'You already know if it lies.';
+    return f.studied ? 'Already tried. Nothing more to read.' : null;
+  },
+  say: (v, i) => {
+    const f = faceAt(i);
+    return f < 0 ? '' : lineFor(v, f).text;
+  },
+  intro:
+    'One of these faces keeps the door. Name it, and the door opens without a roll. Some always lie and the rest never do. Work out who can be believed. A silent face can be asked to speak, and any face can be looked in the eye.',
+  note: (v) => `Exactly ${v.liars} of the ${v.faces.length} faces lie.`,
+  dangerNote: (v) => `a wrong name now risks ${spikePct(v.danger)}% of a hero's hit points.`,
+  hurt: 'Gale bludgeoning',
+  linger: 900,
+  aside: 'far',
+  field: (v) => ({ faces: v.faces.length }),
+  marks: (v) => ({
+    faces: v.faces,
+    words: v.faces.map((f, k) => ({ square: f.square + 1, wide: WORDS, ...lineFor(v, k) })),
+    reach: new Set(),
+  }),
+  cell: (v, i) => {
+    const f = v.faces[faceAt(i)];
+    return f
+      ? {
+          state: v.keeper === faceAt(i) ? 'held' : f.wrong ? 'broken' : 'face',
+          content: f.name,
+        }
+      : { state: 'bare', content: null };
+  },
+  overlay: (v) => (
+    <svg className="gt-hall gt-words" viewBox={`0 0 ${v.width} ${v.height}`} aria-hidden="true">
+      {v.faces.map((_, f) => {
+        const { text, color } = lineFor(v, f);
+        return (
+          <text key={f} x={1.12} y={f + 0.6} style={{ fill: `var(--${color})` }}>
+            {text}
+          </text>
+        );
+      })}
+    </svg>
+  ),
 };

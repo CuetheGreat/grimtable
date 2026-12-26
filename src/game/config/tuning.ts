@@ -176,6 +176,38 @@ export const TUNING = {
     /** The Sealed Vault (§6.9). `GLYPHS` the dials carry, and how many old pulls are `MARKS` on the
      * wall. Its own rolls sit `EASE` under the set-piece tier, which is for forcing the door. */
     VAULT: { GLYPHS: { 1: 5, 2: 5, 3: 6 } as Record<number, number>, MARKS: 1, EASE: -6 },
+    /** The Hall of Darkness (§6.10). Squares a turn: a creeping hero goes `PACE`, or `SIGHTED` with
+     * darksight, a dashing one `DASH`; what hunts them goes `HUNT` toward a noise and `HOME` back.
+     * Stones fly `THROW` squares. By act: `PILLARS`, how many `STONES` there are, and the
+     * `DANGER` it starts at. Claws cost what spikes do. */
+    DARK: {
+      WIDTH: 9,
+      HEIGHT: 6,
+      PACE: 2,
+      SIGHTED: 3,
+      DASH: 4,
+      THROW: 4,
+      HUNT: 3,
+      HOME: 1,
+      PILLARS: { 1: 14, 2: 14, 3: 16 } as Record<number, number>,
+      STONES: { 1: 2, 2: 2, 3: 1 } as Record<number, number>,
+      DANGER: { 1: 1, 2: 2, 3: 3 } as Record<number, number>,
+    },
+    /** The Cursed Tome (§6.11). `STROKES` the page takes at the very least, by act: every one after
+     * the first owes a roll. `BLOTS` is the fewest and most of the page that is spoilt. */
+    TOME: {
+      WIDTH: 7,
+      HEIGHT: 5,
+      STROKES: { 1: 2, 2: 2, 3: 3 } as Record<number, number>,
+      BLOTS: [5, 11] as [number, number],
+    },
+    /** The Riddle Door (§6.12), by act: how many of the six faces lie, and how many are `SILENT` until
+     * asked. `OPEN` is the fewest and most keepers their first words leave possible. */
+    FACES: {
+      LIARS: { 1: 2, 2: 2, 3: 3 } as Record<number, number>,
+      SILENT: { 1: 1, 2: 2, 3: 2 } as Record<number, number>,
+      OPEN: [3, 5] as [number, number],
+    },
   },
 
   /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC

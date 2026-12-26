@@ -5,6 +5,9 @@
  * (full → a magic item a rarity step above treasure parity; partial → gold + a consumable;
  * zero → gold but every PC takes a bite of damage).
  *
+ * Every variant is met first as a board (§6.5 to §6.12), whose rules live in a module of their own
+ * and are adapted by `boardOf`. The skill challenge is what is left for a party that forces it.
+ *
  * Mirrors `pantheon.ts`: a static catalog of variants, a seeded picker, and a pure builder that
  * turns a variant + act into the `Obstacle[]` the challenge runs on. The `PendingPuzzle` struct
  * is transient GSM state (never serialized — like an in-flight combat), and `puzzleView`
@@ -20,6 +23,37 @@ import type { Act } from './events';
 import type { MagicItem } from '../loot/magicItems';
 import type { Party } from '../party/Party';
 import type { Ability, Character } from '../../engine/character';
+import {
+  DARK_CHECK,
+  darkRefusal,
+  darkView,
+  halfDark,
+  tryDark,
+  type DarkAct,
+  type DarkHall,
+  type DarkView,
+} from './darkHall';
+import {
+  TOME_ACTS,
+  TOME_CHECK,
+  halfRead,
+  tomeRefusal,
+  tomeView,
+  tryTome,
+  type CursedTome,
+  type TomeAct,
+  type TomeView,
+} from './cursedTome';
+import {
+  FACE_CHECK,
+  faceRefusal,
+  facesView,
+  halfAnswered,
+  tryFace,
+  type FaceAct,
+  type FacesView,
+  type StoneFaces,
+} from './stoneFaces';
 import {
   SPAN_CHECK,
   isAcross,
@@ -350,6 +384,9 @@ export interface PendingPuzzle {
   span?: CollapsingSpan;
   lock?: SigilLock;
   vault?: CodeVault;
+  dark?: DarkHall;
+  tome?: CursedTome;
+  faces?: StoneFaces;
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -400,6 +437,9 @@ export interface PuzzleView {
   span?: SpanView;
   lock?: LockView;
   vault?: VaultView;
+  dark?: DarkView;
+  tome?: TomeView;
+  faces?: FacesView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -441,7 +481,15 @@ function candidateFor(m: Character, ob: Obstacle): PuzzleCandidateView {
   };
 }
 
-export type BoardAct = PlateAct | MirrorAct | SpanAct | RingAct | VaultAct;
+export type BoardAct =
+  | PlateAct
+  | MirrorAct
+  | SpanAct
+  | RingAct
+  | VaultAct
+  | DarkAct
+  | TomeAct
+  | FaceAct;
 
 /** What the game manager needs of a room's board, whichever it is. */
 export interface Board {
@@ -472,7 +520,7 @@ export interface Board {
 }
 
 export function boardOf(p: PendingPuzzle): Board | null {
-  const { floor, hall, span, lock, vault } = p;
+  const { floor, hall, span, lock, vault, dark, tome, faces } = p;
   if (floor)
     return {
       ...floor,
@@ -535,6 +583,43 @@ export function boardOf(p: PendingPuzzle): Board | null {
       half: () => halfCracked(vault),
       forced: 'You leave the dials and set about the door itself.',
     };
+  if (dark)
+    return {
+      at: dark.at,
+      danger: dark.danger,
+      checks: DARK_CHECK,
+      spent: () => false,
+      squares: () => darkView(dark, []).reach,
+      refuse: (who, act, i, free) => darkRefusal(dark, who, act as DarkAct, i, free),
+      attempt: (who, act, i, _, check) => tryDark(dark, who, act as DarkAct, i, check),
+      half: () => halfDark(dark),
+      forced: 'You give up on quiet, link hands and blunder through.',
+    };
+  if (tome)
+    return {
+      at: tome.at,
+      danger: tome.danger,
+      acts: TOME_ACTS,
+      checks: TOME_CHECK,
+      spent: (who) => tome.shaken === who,
+      squares: () => tomeView(tome, []).reach,
+      refuse: (who, act, i, free) => tomeRefusal(tome, who, act as TomeAct, i, free),
+      attempt: (who, act, i, free, check) => tryTome(tome, who, act as TomeAct, i, free, check),
+      half: () => halfRead(tome),
+      forced: 'You put the quill down and tear at the chain instead.',
+    };
+  if (faces)
+    return {
+      at: faces.at,
+      danger: faces.danger,
+      checks: FACE_CHECK,
+      spent: () => false,
+      squares: () => facesView(faces, []).reach,
+      refuse: (who, act, i, free) => faceRefusal(faces, who, act as FaceAct, i, free),
+      attempt: (who, act, i, _, check) => tryFace(faces, who, act as FaceAct, i, check),
+      half: () => halfAnswered(faces),
+      forced: 'You stop weighing their words. The door itself has an older question.',
+    };
   return null;
 }
 
@@ -591,13 +676,17 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     span: p.span && spanView(p.span, boardHeroes(p, party, L)),
     lock: p.lock && lockView(p.lock, boardHeroes(p, party, L)),
     vault: p.vault && vaultView(p.vault, boardHeroes(p, party, L)),
+    dark: p.dark && darkView(p.dark, boardHeroes(p, party, L)),
+    tome: p.tome && tomeView(p.tome, boardHeroes(p, party, L)),
+    faces: p.faces && facesView(p.faces, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,
       failures: p.failures,
       failuresAllowed: p.failuresAllowed,
     },
-    riddle: p.riddle ? { prompt: p.riddle.prompt, answers: [...p.riddle.answers] } : undefined,
+    // Only once it is asked: the faces come first.
+    riddle: p.riddle && p.stage !== 'board' ? { prompt: p.riddle.prompt, answers: [...p.riddle.answers] } : undefined,
     currentObstacle,
     candidates,
     steps: p.steps.map((s) => ({

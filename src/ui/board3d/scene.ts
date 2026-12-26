@@ -18,6 +18,7 @@ import {
   ConeGeometry,
   Group,
   IcosahedronGeometry,
+  Light,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
@@ -40,6 +41,8 @@ import type { HazardKind } from '../../game/combat/hazards';
 import type { SpanView } from '../../game/rooms/collapsingSpan';
 import type { Drag, RingView } from '../../game/rooms/sigilLock';
 import type { VaultView } from '../../game/rooms/codeVault';
+import type { TomeView } from '../../game/rooms/cursedTome';
+import type { FacesView } from '../../game/rooms/stoneFaces';
 import type { HallView, Point } from '../../game/rooms/mirrorHall';
 import type { FloorView } from '../../game/rooms/pressureFloor';
 import type { CreatureLook } from '../../game/state/GameStateManager';
@@ -59,6 +62,7 @@ import { buildGround, buildRim, LIFT, RIM } from './ground';
 import { buildMonster } from './monsters';
 import { buildDie } from './die';
 import { hpLoss } from './playback';
+import { makeFaces } from './faces';
 import { makeMirrors } from './mirrors';
 import { mix, paintCourses, paintGround, roughen } from './floor';
 import { loadKit, type Kit } from './kit';
@@ -91,6 +95,10 @@ export interface Field {
   rings?: number;
   /** The vault door, its dials and its lever: `Marks.vault` says how they stand. */
   vault?: boolean;
+  /** Stone faces down the left side: `Marks.faces` says what is known of them. */
+  faces?: number;
+  /** Little light to see by. */
+  dark?: boolean;
 }
 export interface Piece {
   id: string;
@@ -128,6 +136,11 @@ export interface Marks {
   ghost?: Point[];
   /** Words painted on the floor. */
   signs?: Array<{ square: number; text: string; color: string }>;
+  /** Longer ones, starting on `square` and running `wide` squares. */
+  words?: Array<{ square: number; wide: number; text: string; color: string }>;
+  /** A page being read: its blots, and the line through it. */
+  ink?: { page: TomeView['page']; strokes: number[][] };
+  faces?: FacesView['faces'];
 }
 export interface Pick {
   square: Square | null;
@@ -440,7 +453,11 @@ export function mountBoard(
       const [name, wide, tall] = LITTER[Math.floor(grain(k * 7 + side + lot, 6) * LITTER.length)];
       put(scene, kit.model(name, tint(name), wide, tall, grain(k, side + 8) * 7), at(x, -0.03, z));
     }
-  if (!field.vault && !field.rings)
+  if (field.dark)
+    scene.traverse((o) => {
+      if (o instanceof Light) o.intensity *= 0.55;
+    });
+  if (!field.vault && !field.rings && !field.dark)
     for (const [x, z] of [
       [-0.42, -0.42],
       [W + 0.42, -0.42],
@@ -582,6 +599,49 @@ export function mountBoard(
     g.fillText(text, 0, 2);
     g.restore();
   };
+  /** Something written across several squares, always the same way up. */
+  const write = (i: number, wide: number, text: string, name: string) => {
+    const room = wide * PX - 16;
+    g.font = `600 27px ${font}`;
+    g.textAlign = wide > 1 ? 'left' : 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = color(name);
+    const x = (i % W) * PX + (wide > 1 ? 10 : PX / 2);
+    g.fillText(text, x, (Math.floor(i / W) + 0.5) * PX + 2, wide > 1 ? room : PX - 6);
+  };
+  /** Blots as spilt, runes as written, and the line that has been drawn through them. */
+  const paintPage = ({ page, strokes }: NonNullable<Marks['ink']>) => {
+    page.forEach((state, i) => {
+      if (state === 'margin') return;
+      if (state === 'blot') return stain(i, 'edge', 0.95);
+      fill(i, 'bone', state === 'clean' ? 0.05 : 0.16);
+      if (state === 'clean') edge(i, 'brass', 3);
+      if (state === 'rune') sign(i, '◆', 'violet-lit');
+    });
+    const mid = (i: number) => [((i % W) + 0.5) * PX, (Math.floor(i / W) + 0.5) * PX] as const;
+    g.lineJoin = g.lineCap = 'round';
+    for (const [name, w] of [
+      ['edge', 20],
+      ['verd-lit', 11],
+    ] as const) {
+      g.strokeStyle = g.fillStyle = color(name);
+      g.lineWidth = w;
+      for (const line of strokes) {
+        g.beginPath();
+        line.forEach((i) => g.lineTo(...mid(i)));
+        g.stroke();
+        g.beginPath();
+        g.arc(...mid(line[0]), w * 0.9, 0, 7);
+        g.fill();
+      }
+    }
+    // The quill.
+    g.strokeStyle = color('brass-lit');
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(...mid(strokes[strokes.length - 1].slice(-1)[0]), 20, 0, 7);
+    g.stroke();
+  };
   const paintPlates = (plates: FloorView['plates']) => {
     plates.forEach(({ state, traps }, i) => {
       if (state === 'broken') return fill(i, 'edge', 1);
@@ -706,6 +766,11 @@ export function mountBoard(
     }
     if (marks?.plates) paintPlates(marks.plates);
     if (marks?.slabs) paintSlabs(marks.slabs);
+    if (marks?.ink) paintPage(marks.ink);
+    for (const s of marks?.words ?? []) {
+      if (s.wide > 1) for (let k = 0; k < s.wide; k++) fill(s.square + k, 'edge', 0.5);
+      write(s.square, s.wide, s.text, s.color);
+    }
     for (const s of marks?.signs ?? []) stain(s.square, 'edge', 0.5);
     for (const s of marks?.signs ?? []) sign(s.square, s.text, s.color);
     if (marks) {
@@ -903,6 +968,7 @@ export function mountBoard(
   const mirrors = field.hall && makeMirrors(scene, W, field.hall, dressed, track);
   const rings = field.rings && makeRings(scene, field.rings, dressed, track);
   const vault = field.vault && makeVault(scene, texture, W, H, dressed, track);
+  const faces = field.faces && makeFaces(scene, W, field.faces, dressed);
   let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
@@ -1280,6 +1346,7 @@ export function mountBoard(
       mirrors?.show(next, lively);
       if (rings && next.lock) rings.show(next.lock.rings, next.lock.ghosts, lively);
       if (vault && next.vault) vault.show(next.vault, lively);
+      if (faces && next.faces) faces.show(next.faces);
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
@@ -1287,7 +1354,7 @@ export function mountBoard(
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
       // What stands on the ground is in front of the squares behind it.
-      const over = mirrors?.under(ray) ?? (rings || vault || undefined)?.under(ray);
+      const over = mirrors?.under(ray) ?? (rings || vault || faces || undefined)?.under(ray);
       const i = over ?? (face == null ? null : owner[face >> 1]);
       let id: string | null = null;
       let best = Infinity;
@@ -1413,7 +1480,7 @@ export function mountBoard(
     reset() {
       zoom = 1;
       // Upright: party at the near end. The vault is read from the front, whatever the screen.
-      quarters = canvas.clientWidth < canvas.clientHeight && !field.vault ? -1 : 0;
+      quarters = canvas.clientWidth < canvas.clientHeight && !field.vault && !field.faces ? -1 : 0;
       dirtyWalls = dirtyFloor = true;
       keepOnTable();
       redraw();

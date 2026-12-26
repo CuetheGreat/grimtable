@@ -417,6 +417,49 @@ Same bargain and same screen as §6.5. Rules in `rooms/codeVault.ts`, numbers in
 - Simulated: checking each code against every line costs 10 to 25% of one hero's hit points,
   against only the newest line 18 to 93%, guessing over 75%. A key about halves it.
 
+### 6.10 The Hall of Darkness board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/darkHall.ts`, numbers in
+`TUNING.PUZZLE.DARK`. The thinking is in where to make a noise, when, and who makes it.
+
+- Something blind hunts by sound. The door is barred until somebody pulls the chain in its den,
+  which clanks and brings it running. Then anyone who reaches the door opens it for everybody.
+- **Creeping is free**, two squares or three with darksight, unless the way runs right beside the
+  creature: then it takes Stealth. Those squares are striped.
+- Dashing always takes Acrobatics, goes four squares and can pass the creature, so nobody is ever
+  walled in. A failed roll hurts, and it comes to the noise.
+- Throwing a stone takes Sleight of Hand and draws it off. It is slow to go home. A fumbled stone
+  lands at the thrower's own feet. **Natural 20:** the stone is not spent.
+- Nothing is hidden: pointing at a choice shows where the creature would go.
+- Simulated: careful play costs 3 to 8% of one hero's hit points, running for it 23 to 34%.
+
+### 6.11 The Cursed Tome board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/cursedTome.ts`, numbers in
+`TUNING.PUZZLE.TOME`. The thinking is in finding a route: read every rune in as few lines as possible.
+
+- The line runs from rune to rune and never crosses itself or a blot. **Drawing on is free.**
+- Lifting the quill to start again elsewhere takes Arcana, and the quill moves whether or not the
+  roll holds. Every page needs at least one lift, two in Act 3.
+- Scraping a blot away (Religion) or unsaying part of the line (Persuasion) can save a lift. A miss
+  on either costs a dart.
+- **Whoever fails is shaken**, and cannot act again until another hero has rolled.
+- Simulated: planning the route costs 8 to 16% of one hero's hit points, drawing without a plan 29
+  to 42%.
+
+### 6.12 The Riddle Door board (2026-12)
+
+Same bargain and same screen as §6.5. Rules in `rooms/stoneFaces.ts`, numbers in
+`TUNING.PUZZLE.FACES`. The thinking is in deduction: who is lying, and so who keeps the door.
+
+- Six stone faces, one of them the keeper. The party is told how many lie, not which. Most have
+  spoken already; the silent ones speak when asked.
+- **Naming the keeper takes no roll.** A wrong name does, Athletics, and each one hurts more.
+- Asking a face (Persuasion) gets words out of it. Reading a face (Insight) tells whether it lies.
+- What has been said always leaves several keepers possible at first, and enough to settle it.
+- The written riddles are kept as the forced way through.
+- Simulated: working it out costs 12 to 13% of one hero's hit points, guessing 23 to 33%.
+
 ---
 
 ## 7. Forge Rooms
