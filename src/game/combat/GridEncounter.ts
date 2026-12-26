@@ -551,7 +551,7 @@ export class GridEncounter {
   /*  Movement                                                              */
   /* ---------------------------------------------------------------------- */
 
-  /** A combatant's speed in feet (Character speed, reduced by conditions; monster walk speed). */
+  /** A combatant's speed in feet (Character speed, reduced by conditions; a monster's faster of walking and flying). */
   moveBudgetFt(id: string): number {
     const ref = this.mustSlot(id).ref;
     if (ref instanceof Character) return ref.effectiveSpeed() ?? DEFAULT_SPEED_FT;
@@ -767,9 +767,9 @@ export class GridEncounter {
   }
 
   private monsterSpeed(mon: Monster): number {
-    const walk = mon.block.speed?.walk;
-    const n = walk ? parseInt(walk, 10) : DEFAULT_SPEED_FT;
-    return (Number.isFinite(n) ? n : DEFAULT_SPEED_FT) + (mon.affix?.speedBonus ?? 0);
+    const { walk, fly } = mon.block.speed ?? {};
+    const feet = [walk, fly].map((s) => parseInt(s ?? '', 10)).filter(Number.isFinite);
+    return (feet.length ? Math.max(...feet) : DEFAULT_SPEED_FT) + (mon.affix?.speedBonus ?? 0);
   }
 
   private mustSlot(id: string): GridSlot {

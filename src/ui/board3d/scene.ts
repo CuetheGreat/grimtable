@@ -12,6 +12,7 @@
 
 import {
   Box3,
+  BoxGeometry,
   CanvasTexture,
   Color,
   ConeGeometry,
@@ -78,6 +79,8 @@ export interface Field {
   hazards: Array<{ index: number; kind: HazardKind }>;
   /** Ground height per square, in 5-ft steps; absent when flat. */
   elevation?: number[];
+  /** What sort of place it is: a crypt's cover is tombs. */
+  theme?: 'crypt';
   /** The ground is loose plates: `Marks.plates` says how each one stands. */
   plated?: boolean;
   /** Those plates are a bridge: `Marks.slabs` says what each will bear. */
@@ -411,6 +414,11 @@ export function mountBoard(
         kit.model(name, tint(name), wide, tall, grain(i, 3) * 7),
         at(nudge(4), 0, nudge(5)),
       );
+    } else if (cover.has(i) && field.theme === 'crypt') {
+      put(prop, piece(new BoxGeometry(0.5, 0.4, 0.84), '#69655b'), at(0, 0.2, 0));
+      // The lid never sits quite straight.
+      const askew = at(0, (grain(i, 3) - 0.5) * 0.3, 0);
+      put(prop, piece(new BoxGeometry(0.6, 0.1, 0.94), '#858073'), at(0, 0.45, 0), askew);
     } else if (cover.has(i)) {
       const [name, wide, tall] = COVER[Math.floor(grain(i, 2) * COVER.length)];
       put(prop, kit.model(name, stone, wide, tall, (grain(i, 3) - 0.5) * 1.2), at(0, 0, 0));

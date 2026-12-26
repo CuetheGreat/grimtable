@@ -990,3 +990,20 @@ The 3D boards are drawn as places rather than grids; the rules still run on squa
   brightest things on the board: realism stops where it would hide a rule.
 - Miniatures are about seven heads tall with modelled faces, hands and hanging cloth. Pale stone
   bases are the party's, red ones their foes'.
+
+## 18. Themed rooms (2026-12)
+
+A theme picks who is in a fight, then cuts the board to suit them (`dungeon/themes.ts`). It covers one
+room, not a stretch of floors. There is one so far; the rest are drawn from everything of a fitting
+challenge rating, as before.
+
+- **Crypt**: undead only, in a pillared hall or round a dais, with two pockets of noxious gas and no
+  fire vents. Most undead can't be poisoned, so they stand in air the party has to avoid. Cover is
+  stone tombs.
+- One fight in four is a crypt (`TUNING.THEMES`), wherever at least three sorts of undead suit the
+  party's level. A boss room also needs one strong enough to lead it, which rules out levels 5-8 and
+  15 up: the last boss is never in a crypt.
+
+**Who can turn up at all.** Monsters move at the faster of their walk and their flight. Anything that
+lives in water and can barely leave it (`aquatic` in the monster index: sharks, whales, merfolk, the
+aboleth) is never drawn, until there is a room with water in it.

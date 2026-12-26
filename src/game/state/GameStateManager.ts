@@ -105,6 +105,7 @@ import { floorDifficulty } from '../dungeon/config';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { GridEncounter } from '../combat/GridEncounter';
+import type { Theme } from '../dungeon/themes';
 import { makeBattlefield } from '../combat/battlefieldArchetypes';
 import type { HazardKind } from '../combat/hazards';
 import { Monster } from '../combat/Monster';
@@ -884,6 +885,8 @@ export class GameStateManager {
       halfCover: number[];
       /** Environmental hazard squares, each flattened to `y * width + x` with its kind. */
       hazards: Array<{ index: number; kind: HazardKind }>;
+      /** What sort of place the room is, when it is anywhere in particular. */
+      theme?: Theme['id'];
       /** Ground height per square in 5-ft steps. Absent when the board is flat. */
       elevation?: number[];
     };
@@ -1004,6 +1007,7 @@ export class GameStateManager {
         hazards: (bf.hazards ?? []).flatMap((z) =>
           z.squares.map((s) => ({ index: s.y * bf.width + s.x, kind: z.kind })),
         ),
+        theme: this.pendingEncounter?.theme?.id,
         elevation: bf.elevation && [...bf.elevation],
       },
       tokens,
@@ -1528,7 +1532,7 @@ export class GameStateManager {
       });
       if (settled) return { ok: true, notes: [...notes, ...(settled.notes ?? [])] };
       notes.push(
-        `${next.kind === 'boss' ? 'The boss chamber' : 'A hostile room'}: ${this.pendingEncounter.monsters
+        `${next.kind === 'boss' ? 'The boss chamber' : (this.pendingEncounter.theme?.name ?? 'A hostile room')}: ${this.pendingEncounter.monsters
           .map((m) => m.name)
           .join(', ')} (${this.pendingEncounter.achievedDifficulty}).`,
       );
@@ -2861,6 +2865,7 @@ export class GameStateManager {
         : undefined,
       seed: encSeed,
       battlefield: makeBattlefield(opts.kind ?? 'combat', encSeed, {
+        ...enc.theme,
         monsters: enc.monsters,
         partyLevel: this.partyLevel(),
       }),

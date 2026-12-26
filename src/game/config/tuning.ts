@@ -64,6 +64,10 @@ export const TUNING = {
     HAZARDS_ENABLED: true,
   },
 
+  /** Themed rooms (docs/core-gameplay-design.md §18). A fight is a crypt this often, if at least
+   * `MIN_KINDS` sorts of undead suit the party's level. */
+  THEMES: { CRYPT_CHANCE: 0.25, MIN_KINDS: 3 },
+
   /** Displayed lifetime XP is scaled down from the raw budget sum — cosmetic only (`stats.xpEarned`). */
   XP_DISPLAY_SCALE: 0.15,
 

@@ -267,3 +267,13 @@ test('a whole fight on broken ground plays to the end', async () => {
   const session = new CombatSession(enc);
   expect(session.runToEnd()).toBe(true);
 });
+
+describe('speed', () => {
+  test('a monster moves at the faster of its walk and its flight', async () => {
+    const speed = async (slug: string) =>
+      (await setup(board(() => 0), { x: 2, y: 2 }, FAR, slug)).enc.moveBudgetFt('Foe');
+    expect(await speed('goblin')).toBe(30);
+    expect(await speed('specter')).toBe(50); // walks 0 ft
+    expect(await speed('air-elemental')).toBe(90); // no walking speed at all
+  });
+});
