@@ -48,7 +48,8 @@ export function Board3D({
   chip: { square: Square; text: string } | null;
   /** 'creature' snaps the pointer to whoever it is over; 'square' reads the floor. */
   /** Anything to show at a square, kept inside the board: a menu, a result. */
-  pinned?: { square: Square; content: ReactNode } | null;
+  /** `aside` keeps it to the edge of the board instead of close by. */
+  pinned?: { square: Square; content: ReactNode; aside?: boolean } | null;
   aiming: 'creature' | 'square' | null;
   plate: (id: string) => ReactNode;
   describe: (square: Square | null, id: string | null) => string;
@@ -75,9 +76,10 @@ export function Board3D({
   const repin = useRef(() => {});
   const [board, setBoard] = useState<BoardHandle | null>(null);
   const [zoomed, setZoomed] = useState(false);
-  // What the draw callback reads. Declared first, so it is fresh before the effects below run.
+  // What the draw callback reads. A layout effect, declared first, so it is fresh before the
+  // effects below run: a menu opened on a still board is placed from it.
   const latest = useRef({ pieces, marks, chip, pinned, onFail, onReady });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { pieces, marks, chip, pinned, onFail, onReady };
   });
 
@@ -124,17 +126,23 @@ export function Board3D({
         const gap = canvas.clientWidth / 14;
         const right = s.x + gap + w < canvas.clientWidth;
         const left = s.x - gap - w > 0;
-        const x = right
+        const [cw, ch] = [canvas.clientWidth, canvas.clientHeight];
+        const wide = cw > w * 2.2;
+        const aside = latest.current.pinned?.aside;
+        let x = right
           ? s.x + gap
           : left
             ? s.x - gap - w
             : keep(s.x - w / 2, canvas.clientWidth - w);
-        const y =
+        let y =
           right || left
             ? s.y - h / 2
             : s.y + 30 + h < canvas.clientHeight
               ? s.y + 30
               : s.y - 30 - h;
+        // To the near side where the board is wide; over or under the square where it is not.
+        if (aside && wide) x = s.x > cw / 2 ? cw - w - 6 : 6;
+        else if (aside) y = s.y > ch / 2 ? 0 : ch;
         box.style.transform = `translate(${x}px, ${keep(y, canvas.clientHeight - h)}px)`;
         box.style.opacity = '1';
       }
@@ -143,9 +151,10 @@ export function Board3D({
     repin.current = pin;
     const fail = () => !gone && latest.current.onFail();
     import('./scene')
-      .then((m) => {
+      .then(async (m) => {
+        const kit = await m.loadKit();
         if (gone) return;
-        handle = m.mountBoard(canvas, JSON.parse(fieldKey) as Field, pin, fail);
+        handle = m.mountBoard(canvas, JSON.parse(fieldKey) as Field, kit, pin, fail);
         setBoard(handle);
         latest.current.onReady(handle);
       })

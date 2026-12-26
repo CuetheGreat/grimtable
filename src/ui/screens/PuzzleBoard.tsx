@@ -1,46 +1,95 @@
 /**
- * The Pressure Floor: pick a plate and the ways to try it open beside it, with who goes, the odds
- * and the cost, so the eye never has to leave the board. On the 3D board the walk, the die and what comes of it play
- * out in that order, and nothing here gives the result away before the die has settled.
+ * A puzzle room played on a board: pick a square and the ways to try it open beside it, with who
+ * goes, the odds and the cost, so the eye never has to leave the board. On the 3D board the walk,
+ * the die and what comes of it play out in that order, and nothing here gives the result away
+ * before the die has settled. What each room says and draws comes from its `RoomKind`
+ * (`puzzleKinds`).
  *
- * @module ui/screens/PressureFloor
+ * @module ui/screens/PuzzleBoard
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Party } from '../../game/party/Party';
 import type { GameAction } from '../../game/state/actions';
-import {
-  PLATE_CHECK,
-  spikePct,
-  type FloorHeroView,
-  type FloorView,
-  type PlateAct,
-} from '../../game/rooms/pressureFloor';
+import type { BoardEvent, BoardHero } from '../../game/rooms/pressureFloor';
 import { Board3D } from '../board3d/Board3D';
 import { remember, savedBoard, savedLively } from '../board3d/prefs';
-import type { BoardHandle, Square } from '../board3d/scene';
+import type { BoardHandle, Field, Marks, Square } from '../board3d/scene';
 import { figureSpec } from '../inventory/InventoryPanel';
 
-const APPROACH: Record<PlateAct, string> = {
-  step: 'Step on it',
-  brace: 'Pin it down',
-  study: 'Study it',
-};
+/** What every puzzle board shows, whatever its rules. */
+export interface RoomView<A extends string> {
+  width: number;
+  height: number;
+  heroes: BoardHero<A>[];
+  reach: number[];
+  danger: number;
+  last?: BoardEvent<A>;
+}
+
+/** One room's words and pictures. */
+export interface RoomKind<A extends string, V extends RoomView<A>> {
+  acts: (v: V, i: number) => readonly A[];
+  /** Small free choices, shown as a row of tiles over the approaches. */
+  tiles?: (
+    v: V,
+    i: number,
+  ) => Array<{ act: A; mark: string; label: string; state?: string; note?: string; no: boolean }>;
+  /** What the approach is called on square `i`. */
+  name: (a: A) => string;
+  /** The roll and its chance, or that there is none. */
+  odds: (v: V, h: V['heroes'][number], i: number, a: A) => string;
+  /** What it costs or risks. */
+  price: (v: V, h: V['heroes'][number], i: number, a: A) => string;
+  /** Why it cannot be done, for anyone. `free` is how many heroes can still act. */
+  refuse: (v: V, i: number, a: A, free: number, h: V['heroes'][number]) => string | null;
+  /** An approach so plainly right that the menu would be in the way. */
+  direct?: (v: V, i: number, h: V['heroes'][number]) => A | null;
+  /** Where this hero can do something, when it is not the same for everyone. */
+  reach?: (h: V['heroes'][number]) => number[];
+  /** What is on a square, in words. */
+  say: (v: V, i: number) => string;
+  intro: string;
+  /** What the danger does, in rooms that get more dangerous. */
+  dangerNote?: (v: V) => string;
+  /** What a hero who can do no more is doing. */
+  spent?: string;
+  /** How damage reads as an effect, and how long to look at a solved board before leaving it. */
+  hurt: string;
+  linger: number;
+  field: (v: V) => Partial<Field>;
+  /** `eyed` is the square being weighed up, and `act` the approach, once one is. */
+  marks: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => Partial<Marks>;
+  cell: (v: V, i: number) => { state: string; content: ReactNode };
+  /** Drawn across the whole flat board. */
+  overlay?: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => ReactNode;
+  /** On the 3D board, keep the menu to the edge: what it would do shows all over the board. */
+  aside?: boolean;
+  /** On the flat board, open the menu under this many rows: they are needed to choose by. */
+  below?: (v: V) => number;
+  /** Where things on a square really stand on the 3D board, when that is not its middle. */
+  spot?: (v: V, i: number) => Square;
+  /** Beside a hero's name on the 3D board. */
+  tag?: (v: V, h: V['heroes'][number]) => ReactNode;
+}
+
 const NONE: ReadonlySet<number> = new Set();
 
-export function PressureFloor({
-  floor,
+export function PuzzleBoard<A extends string, V extends RoomView<A>>({
+  kind,
+  view: floor,
   party,
   execute,
   log,
   children,
 }: {
-  floor: FloorView;
+  kind: RoomKind<A, V>;
+  view: V;
   party: Party;
   execute: (action: GameAction) => unknown;
   /** The room's own notes: held back while the board is still acting out what they say. */
   log: ReactNode;
-  /** The reward, once the floor is crossed. */
+  /** The reward, once the room is solved. */
   children?: ReactNode;
 }) {
   const [board, setBoard] = useState(savedBoard);
@@ -49,10 +98,12 @@ export function PressureFloor({
   const [lively, setLively] = useState(savedLively);
   const [stage, setStage] = useState<BoardHandle | null>(null);
   const [who, setWho] = useState<string | null>(null);
-  /** The plate whose menu is open. */
+  /** The square whose menu is open. */
   const [asked, setAsked] = useState<number | null>(null);
   const opener = useRef<Element | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  /** The approach under the pointer or focus in the menu. */
+  const [act, setAct] = useState<A>();
 
   /* -- acting out the last event: `settled` is the floor before it, `landed` once the die is down -- */
   const n = floor.last?.n ?? 0;
@@ -66,6 +117,7 @@ export function PressureFloor({
 
   const W = floor.width;
   const sq = (i: number): Square => ({ x: i % W, y: Math.floor(i / W) });
+  const spot = (i: number) => kind.spot?.(floor, i) ?? sq(i);
 
   useEffect(() => {
     const e = floor.last;
@@ -73,7 +125,7 @@ export function PressureFloor({
     const timers: number[] = [];
     const later = (ms: number, run: () => void) => timers.push(window.setTimeout(run, ms));
     const walk = (actor: string, path: number[]) =>
-      path.length < 2
+      path.length < 2 || path[0] === path[path.length - 1]
         ? 0
         : (stage.play(
             {
@@ -89,7 +141,7 @@ export function PressureFloor({
     let t = walk(e.who, e.path);
     if (e.roll) {
       const { natural } = e.roll;
-      later(t, () => stage.throwDie(natural, sq(e.square), 0.75));
+      later(t, () => stage.throwDie(natural, spot(e.square), 0.75));
       t += 940; // the throw, and a breath to read it
     }
     later(t, () => {
@@ -104,14 +156,14 @@ export function PressureFloor({
             natural: 0,
             total: 0,
             success: false,
-            effect: `Spikes (${e.damage} piercing)`,
+            effect: `${kind.hurt.split(' ')[0]} (${e.damage} ${kind.hurt.split(' ')[1]})`,
           },
           1,
         );
     });
     t += 240;
     if (e.crossed)
-      later(t, () => {
+      later(t + kind.linger, () => {
         for (const h of floor.heroes)
           if (!h.down)
             walk(h.name, [
@@ -119,41 +171,45 @@ export function PressureFloor({
               h.square,
             ]);
       });
-    else if (e.path[e.path.length - 1] !== end) later(t, () => walk(e.who, [...e.path].reverse()));
-    later(t + (e.crossed ? 700 : 260), () => setSeen(n));
+    else if (e.path[e.path.length - 1] !== end)
+      later(t, () => walk(e.who, e.path.slice(e.path.lastIndexOf(end)).reverse()));
+    later(t + (e.crossed ? kind.linger + 700 : 260), () => setSeen(n));
     return () => timers.forEach(clearTimeout);
     // One event, one playback: re-renders part-way through must not start it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, n]);
 
-  const plates = playing && !landed ? settled.plates : floor.plates;
+  /** The board as it stands on screen. */
+  const now = playing && !landed ? settled : floor;
   const heroes = playing ? settled.heroes : floor.heroes;
-  const shownHp = new Map((playing && !landed ? settled : floor).heroes.map((h) => [h.name, h]));
+  const shownHp = new Map(now.heroes.map((h) => [h.name, h]));
   const last = playing && !landed ? undefined : floor.last;
   const crossed = !!floor.last?.crossed;
 
-  const free = floor.heroes.filter((h) => !h.down && !h.holding);
-  const hero = free.find((h) => h.name === who) ?? free[0];
-  const mayBrace = free.length > 1;
+  const free: V['heroes'] = floor.heroes.filter((h) => !h.down && !h.holding);
+  const hero: V['heroes'][number] | undefined = free.find((h) => h.name === who) ?? free[0];
+  const reach = (hero && kind.reach?.(hero)) ?? floor.reach;
   const rolling = playing && !landed && !!floor.last?.roll;
-  const canTry = (i: number) => !crossed && !rolling && !!hero && floor.reach.includes(i);
-  const may = (i: number, a: PlateAct) =>
-    a === 'brace'
-      ? mayBrace
-      : a === 'step' || (floor.plates[i].state === 'hidden' && !floor.studied.includes(i));
-  const attempt = (i: number, a: PlateAct) => {
-    setAsked(null);
+  const canTry = (i: number) => !crossed && !rolling && !!hero && reach.includes(i);
+  /** The square being weighed up: its menu is open, or the pointer or focus is on it. */
+  const eyed = asked ?? (over != null && canTry(over) ? over : null);
+  const attempt = (i: number, a: A) => {
+    close();
     setOver(null);
-    execute({ type: 'puzzleTry', pcName: hero.name, act: a, square: i });
+    execute({ type: 'puzzleTry', pcName: hero!.name, act: a, square: i } as GameAction);
   };
-  /** A click on plate `i`, with `id` standing on or in front of it. */
+  /** A click on square `i`, with `id` standing on or in front of it. */
   const press = (i: number, id: string | null) => {
     if (!canTry(i) || i === asked) {
       setAsked(null);
       if (id && !canTry(i) && free.some((h) => h.name === id)) setWho(id);
-    } else if (floor.plates[i].state === 'safe') attempt(i, 'step');
+      return;
+    }
+    const plain = kind.direct?.(floor, i, hero!);
+    if (plain) attempt(i, plain);
     else {
       opener.current = document.activeElement;
+      setAct(undefined);
       setAsked(i);
     }
   };
@@ -163,36 +219,11 @@ export function PressureFloor({
   };
 
   const say = (i: number) => {
-    const { state, traps } = floor.plates[i];
     const here = heroes.filter((h) => h.square === i).map((h) => h.name);
-    const what = {
-      hidden: floor.studied.includes(i) ? 'Untouched plate, already studied' : 'Untouched plate',
-      safe: 'Known to be solid',
-      trap: 'Known trap',
-      open: `Solid. ${traps} ${traps === 1 ? 'trap touches' : 'traps touch'} it`,
-      held: `Trap, held down. ${traps} ${traps === 1 ? 'trap touches' : 'traps touch'} it`,
-      sprung: 'Sprung trap',
-      broken: 'Fallen away',
-    }[state];
-    return [what, ...here].join(', ');
+    return [kind.say(now, i), ...here].filter(Boolean).join(', ');
   };
-  const price = (h: FloorHeroView, i: number, a: PlateAct) =>
-    ({
-      step:
-        floor.plates[i].state === 'trap'
-          ? `It is a trap: leap clear or take ${h.spikes} damage.`
-          : `Free if solid. If a trap, leap clear or take ${h.spikes} damage.`,
-      brace: !mayBrace
-        ? 'Somebody has to be left to cross.'
-        : `If a trap, ${h.name} holds it and stays there, or takes ${h.spikes} damage.`,
-      study: floor.studied.includes(i)
-        ? 'Already studied. Nothing more to learn.'
-        : floor.plates[i].state === 'hidden'
-          ? `Learn what it is, or take ${h.dart} damage.`
-          : 'You already know what it is.',
-    })[a];
-
-  const menu = asked != null && canTry(asked) && (
+  const tiles = asked != null ? kind.tiles?.(floor, asked) : undefined;
+  const menu = hero && asked != null && canTry(asked) && (
     <div
       className="gt-platemenu"
       role="dialog"
@@ -215,23 +246,45 @@ export function PressureFloor({
           </button>
         ))}
       </div>
-      {(['step', 'brace', 'study'] as const).map((a, k) => (
-        <button
-          key={`${asked}${a}`}
-          className="gt-choice"
-          autoFocus={k === 0}
-          disabled={!may(asked, a)}
-          onClick={() => attempt(asked, a)}
-        >
-          <span className="gt-choice__name">
-            {APPROACH[a]}
-            <small>
-              {PLATE_CHECK[a].skill} {hero.odds[a]}%
-            </small>
-          </span>
-          <span className="gt-choice__desc">{price(hero, asked, a)}</span>
-        </button>
-      ))}
+      {!!tiles?.length && (
+        <div className="gt-platemenu__tiles" role="group" aria-label="Set it to">
+          {tiles.map((t) => (
+            <button
+              key={`${asked}${t.act}`}
+              className="gt-tool"
+              data-state={t.state}
+              aria-label={t.note ? `${t.label}, ${t.note}` : t.label}
+              title={t.label}
+              autoFocus={t.act === tiles.find((o) => !o.no)?.act}
+              disabled={t.no}
+              onClick={() => attempt(asked, t.act)}
+            >
+              <span aria-hidden="true">{t.mark}</span>
+              <small aria-hidden="true">{t.note}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {kind.acts(floor, asked).map((a, k) => {
+        const no = kind.refuse(floor, asked, a, free.length, hero);
+        return (
+          <button
+            key={`${asked}${a}`}
+            className="gt-choice"
+            autoFocus={k === 0 && !tiles?.length}
+            disabled={!!no}
+            onClick={() => attempt(asked, a)}
+            onFocus={() => setAct(a)}
+            onPointerEnter={() => setAct(a)}
+          >
+            <span className="gt-choice__name">
+              {kind.name(a)}
+              <small>{kind.odds(floor, hero, asked, a)}</small>
+            </span>
+            <span className="gt-choice__desc">{no ?? kind.price(floor, hero, asked, a)}</span>
+          </button>
+        );
+      })}
     </div>
   );
   // What just happened, said where it happened. The full account is in the line over the board.
@@ -241,11 +294,14 @@ export function PressureFloor({
     </p>
   );
   const pinned = menu
-    ? { square: sq(asked!), content: menu }
+    ? { square: flat ? sq(asked!) : spot(asked!), content: menu, aside: kind.aside }
     : verdict
-      ? { square: sq(last!.square), content: verdict }
+      ? { square: flat ? sq(last!.square) : spot(last!.square), content: verdict }
       : null;
 
+  const pinnedRow = pinned?.square.y ?? 0;
+
+  const marks = kind.marks(now, eyed, hero, asked != null ? act : undefined);
   return (
     <div className="gt-combat gt-floorroom" data-board={flat ? 'flat' : '3d'}>
       <div className="gt-combathead">
@@ -256,20 +312,10 @@ export function PressureFloor({
               {last.roll.dc}: {last.roll.success ? 'made it' : 'failed'}.
             </strong>
           )}
-          {playing && !landed ? (
-            <p>{floor.last!.who} moves…</p>
-          ) : last ? (
-            log
-          ) : (
-            <p>
-              Reach the far ledge. A number is how many traps touch that plate, corners included.
-              Pick a plate to try it.
-            </p>
-          )}
-          {last && !crossed && floor.danger > 0 && (
+          {playing && !landed ? <p>{floor.last!.who} moves…</p> : last ? log : <p>{kind.intro}</p>}
+          {last && !crossed && floor.danger > 0 && kind.dangerNote && (
             <p className="gt-floorprice">
-              Danger {floor.danger}: spikes now take {spikePct(floor.danger)}% of a hero's hit
-              points.
+              Danger {floor.danger}: {kind.dangerNote(floor)}
             </p>
           )}
         </div>
@@ -288,26 +334,38 @@ export function PressureFloor({
 
       <div className="gt-floorstage">
         {flat ? (
-          <div className="gt-board gt-floor" style={{ gridTemplateColumns: `repeat(${W}, 1fr)` }}>
-            {floor.plates.map(({ state, traps }, i) => {
+          <div
+            className="gt-board gt-floor"
+            style={{
+              gridTemplateColumns: `repeat(${W}, 1fr)`,
+              // Squarer boards stay short enough to see whole.
+              maxWidth: `min(640px, ${Math.round((62 * W) / floor.height)}vh)`,
+            }}
+          >
+            {Array.from({ length: W * floor.height }, (_, i) => {
+              const { state, content } = kind.cell(now, i);
               const here = heroes.filter((h) => h.square === i);
               return (
                 <button
                   key={i}
                   className="gt-floor__plate"
                   data-state={state}
+                  // Nothing here to say or do: not worth a stop on the way.
+                  tabIndex={canTry(i) || say(i) ? undefined : -1}
                   data-reach={canTry(i)}
+                  data-roll={canTry(i) && marks.provoke?.has(i)}
                   aria-label={`Row ${sq(i).y + 1}, column ${sq(i).x + 1}. ${say(i)}`}
                   aria-disabled={
                     !canTry(i) && !here.some((h) => free.some((x) => x.name === h.name))
                   }
                   aria-haspopup={canTry(i) ? 'dialog' : undefined}
                   onClick={() => press(i, here[0]?.name ?? null)}
+                  onPointerEnter={() => setOver(i)}
+                  onPointerLeave={() => setOver(null)}
+                  onFocus={() => setOver(i)}
+                  onBlur={() => setOver(null)}
                 >
-                  <span>
-                    {traps ??
-                      (state === 'trap' || state === 'sprung' ? '✕' : state === 'safe' ? '✓' : '')}
-                  </span>
+                  <span>{content}</span>
                   {here.map((h) => (
                     <small key={h.name} data-active={h.name === hero?.name}>
                       {h.name.slice(0, 5)}
@@ -316,13 +374,14 @@ export function PressureFloor({
                 </button>
               );
             })}
+            {kind.overlay?.(now, eyed, hero, asked != null ? act : undefined)}
             {pinned && (
               <div
                 className="gt-pinned"
-                data-below={pinned.square.y < floor.height / 2}
+                data-below={pinnedRow < floor.height / 2 || (!!menu && !!kind.below)}
                 style={{
                   left: `clamp(${menu ? 136 : 80}px, ${((pinned.square.x + 0.5) / W) * 100}%, 100% - ${menu ? 136 : 80}px)`,
-                  top: `${((pinned.square.y + (pinned.square.y < floor.height / 2 ? 1 : 0)) / floor.height) * 100}%`,
+                  top: `${((menu && kind.below ? kind.below(floor) : pinnedRow + (pinnedRow < floor.height / 2 ? 1 : 0)) / floor.height) * 100}%`,
                 }}
               >
                 {pinned.content}
@@ -338,7 +397,7 @@ export function PressureFloor({
               difficult: [],
               halfCover: [],
               hazards: [],
-              plated: true,
+              ...kind.field(floor),
             }}
             pieces={heroes.map((h) => ({
               id: h.name,
@@ -349,18 +408,18 @@ export function PressureFloor({
               model: { hero: figureSpec(party.members.find((m) => m.name === h.name)!) },
             }))}
             marks={{
-              reach: (playing && !landed) || crossed ? NONE : new Set(floor.reach.filter(canTry)),
+              reach: (playing && !landed) || crossed ? NONE : new Set(reach.filter(canTry)),
               provoke: NONE,
               route: [],
               threat: NONE,
               danger: NONE,
               zone: NONE,
               aim: null,
-              cursor: asked != null ? sq(asked) : over != null && canTry(over) ? sq(over) : null,
+              cursor: eyed != null ? sq(eyed) : null,
               active: playing ? floor.last?.who : hero?.name,
               targets: new Set(),
               locked: null,
-              plates,
+              ...marks,
             }}
             chip={null}
             pinned={pinned}
@@ -375,7 +434,7 @@ export function PressureFloor({
                     data-side="party"
                     data-active={id === (playing ? floor.last?.who : hero?.name)}
                     data-down={h.down}
-                    aria-label={`${id}, ${h.hp} of ${h.maxHp} hit points${h.holding ? ', holding a plate' : ''}`}
+                    aria-label={`${id}, ${h.hp} of ${h.maxHp} hit points${h.holding && kind.spent ? `, ${kind.spent}` : ''}`}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
@@ -388,8 +447,7 @@ export function PressureFloor({
                   >
                     <span className="gt-floortag">
                       <span className="gt-plate__name">{id}</span>
-                      {/* the figure stands on its own number */}
-                      <b>{plates[h.square].traps}</b>
+                      {kind.tag?.(now, h)}
                     </span>
                     {!h.down && (
                       <span className="gt-plate__hp">

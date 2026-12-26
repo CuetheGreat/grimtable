@@ -1,0 +1,13 @@
+dungeon.glb holds fourteen models from "KayKit : Dungeon Remastered (1.0)" by Kay Lousberg
+(www.kaylousberg.com), merged into one file. The loose stones and weeds had their floor tile removed.
+
+Source:  https://github.com/KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0
+License: Creative Commons Zero, CC0 (http://creativecommons.org/publicdomain/zero/1.0/)
+
+Free to use in personal, educational and commercial projects. Credit is not required; this is it.
+
+stone.jpg and dirt.jpg are made from "Grey Plaster 02" and "Brown Mud 02" by Poly Haven, reduced to
+an even grey.
+
+Source:  https://polyhaven.com/a/grey_plaster_02 and https://polyhaven.com/a/brown_mud_02
+License: Creative Commons Zero, CC0 (http://creativecommons.org/publicdomain/zero/1.0/)

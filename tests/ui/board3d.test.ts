@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
+import { Mesh, type MeshStandardMaterial } from 'three';
+import { bake } from '../../src/ui/board3d/bake';
+import { buildMonster } from '../../src/ui/board3d/monsters';
+import { buildFigure } from '../../src/ui/inventory/figure';
 import { buildOf } from '../../src/ui/board3d/bodies';
 import type { SrdStatBlock } from '../../src/data/monsterSource';
 
@@ -59,4 +63,39 @@ describe('generic monster bodies', () => {
     ['Half-Red Dragon Veteran', 'humanoid'],
     ['Animated Armor', 'humanoid'],
   ])('%s is a %s', (name, body) => expect(named(name).body).toBe(body));
+});
+
+describe('miniatures', () => {
+  const meshes = (root: ReturnType<typeof buildMonster>) => {
+    bake(root);
+    const all: Mesh[] = [];
+    root.traverse((o) => o instanceof Mesh && all.push(o));
+    return all;
+  };
+
+  test('baking keeps metal, mail and paint apart, and the wear on all of them', () => {
+    const { root } = buildFigure({
+      species: 'Dwarf',
+      cls: 'Fighter',
+      weapon: 'battleaxe',
+      armor: 'chain mail',
+      shield: true,
+      magic: [],
+      rings: 0,
+      accessories: [],
+    });
+    const worn = meshes(root).map((m) => m.material as MeshStandardMaterial);
+    expect(new Set(worn.map((m) => m.metalness)).size).toBe(2);
+    expect(worn.filter((m) => 'MAIL' in m.defines!)).toHaveLength(1);
+    expect(new Set(worn.map((m) => m.onBeforeCompile)).size).toBe(1);
+    expect(worn[0].onBeforeCompile.toString()).toContain('wear');
+  });
+
+  test('every kind of creature has a sound shape', () => {
+    const kinds = new Map(looks.map((l) => [`${buildOf(l).body}/${l.type}`, l]));
+    for (const [kind, look] of kinds)
+      for (const m of meshes(buildMonster(look, true)))
+        for (const name of ['position', 'normal'])
+          expect(m.geometry.getAttribute(name).array.every(Number.isFinite), kind).toBe(true);
+  });
 });

@@ -43,7 +43,8 @@ import { useIsNarrow } from '../hooks/useMediaQuery';
 import { KeybindProvider, useKeybind } from '../keybinds/KeybindProvider';
 import { MapPanel, MapButton, OverlayButton } from '../keybinds/MapPanel';
 import { Board3D } from '../board3d/Board3D';
-import { PressureFloor } from './PressureFloor';
+import { PuzzleBoard } from './PuzzleBoard';
+import { FLOOR_KIND, HALL_KIND, LOCK_KIND, SPAN_KIND, VAULT_KIND } from './puzzleKinds';
 import { asShown, hpLoss } from '../board3d/playback';
 import { remember, savedBoard, savedLively } from '../board3d/prefs';
 import type { BoardHandle } from '../board3d/scene';
@@ -175,8 +176,8 @@ export function RunScreen() {
             >
               <RoomBand kind={headerKind} title={headerTitle} />
 
-              {/* The Pressure Floor shows its own, once the die has landed. */}
-              {!snapshot.puzzle?.floor && (
+              {/* A puzzle on a board shows its own, once the die has landed. */}
+              {!(snapshot.puzzle?.floor ?? snapshot.puzzle?.hall ?? snapshot.puzzle?.span ?? snapshot.puzzle?.lock ?? snapshot.puzzle?.vault) && (
                 <NotesFeed
                   notes={notes}
                   classes={party.members.map((m) => m.characterClass ?? '')}
@@ -2875,28 +2876,54 @@ function PuzzleRoomView() {
   const { snapshot, party, notes, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.puzzle) return null;
   const p = snapshot.puzzle;
-  if (p.floor && party)
-    return (
-      <PressureFloor
-        floor={p.floor}
-        party={party}
-        execute={execute}
-        log={notes.map((n, i) => (
-          <NoteLine
-            key={i}
-            note={classifyNote(n)}
-            classes={party.members.map((m) => m.characterClass ?? '')}
-          />
-        ))}
-      >
-        {p.reward && (
+  if ((p.floor || p.hall || p.span || p.lock || p.vault) && party) {
+    const shared = {
+      party,
+      execute,
+      log: notes.map((n, i) => (
+        <NoteLine
+          key={i}
+          note={classifyNote(n)}
+          classes={party.members.map((m) => m.characterClass ?? '')}
+        />
+      )),
+      children:
+        p.reward &&
+        (p.reward.choices ? (
+          <div className="gt-platemenu gt-spoils" role="group" aria-label={p.reward.text}>
+            <p>{p.reward.text}</p>
+            {p.reward.choices.map((it, index) => (
+              <button
+                key={index}
+                className="gt-choice"
+                onClick={() => execute({ type: 'puzzleClaim', index })}
+              >
+                <span className="gt-choice__name">
+                  {it.name} <small>{it.rarity}</small>
+                </span>
+                <span className="gt-choice__desc">{it.note}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
           <button className="gt-choice" onClick={() => execute({ type: 'puzzleClaim' })}>
             <span className="gt-choice__name">Move on</span>
             <span className="gt-choice__desc">{p.reward.text}</span>
           </button>
-        )}
-      </PressureFloor>
+        )),
+    };
+    return p.vault ? (
+      <PuzzleBoard kind={VAULT_KIND} view={p.vault} {...shared} />
+    ) : p.lock ? (
+      <PuzzleBoard kind={LOCK_KIND} view={p.lock} {...shared} />
+    ) : p.span ? (
+      <PuzzleBoard kind={SPAN_KIND} view={p.span} {...shared} />
+    ) : p.hall ? (
+      <PuzzleBoard kind={HALL_KIND} view={p.hall} {...shared} />
+    ) : (
+      <PuzzleBoard kind={FLOOR_KIND} view={p.floor!} {...shared} />
     );
+  }
   const prog = p.progress;
   const bypasses = actionsNow().filter(
     (a): a is Extract<GameAction, { type: 'puzzleBypass' }> => a.type === 'puzzleBypass',

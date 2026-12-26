@@ -1,7 +1,7 @@
 /**
  * Fold a miniature's many small pieces into a few meshes. A dressed figure is well over a hundred
- * draw calls; a moving board redraws every frame, so each hinge becomes one inked mesh, one
- * glowing one and one without an outline.
+ * draw calls; a moving board redraws every frame, so each hinge becomes one mesh of cloth and
+ * skin, one of metal, and one for whatever glows.
  *
  * @module ui/board3d/bake
  */
@@ -12,15 +12,15 @@ import {
   DoubleSide,
   Matrix4,
   Mesh,
-  type MeshToonMaterial,
+  type MeshStandardMaterial,
   type Object3D,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { discard, INK } from '../inventory/figure';
+import { discard } from '../inventory/figure';
 
 /** Bakes everything under `node` up to the next named part, which keeps its own hinge. */
 export function bake(node: Object3D): void {
-  const buckets = new Map<string, { parts: BufferGeometry[]; material: MeshToonMaterial }>();
+  const buckets = new Map<string, { parts: BufferGeometry[]; material: MeshStandardMaterial }>();
   const hinges: Object3D[] = [];
   const spent: Object3D[] = [];
   node.updateMatrixWorld(true);
@@ -30,9 +30,8 @@ export function bake(node: Object3D): void {
     for (const child of o.children) {
       if (child.name) hinges.push(child);
       else {
-        if (child instanceof Mesh && child.material !== INK) {
-          const m = child.material as MeshToonMaterial;
-          const inked = child.children.some((c) => c instanceof Mesh && c.material === INK);
+        if (child instanceof Mesh) {
+          const m = child.material as MeshStandardMaterial;
           const source = child.geometry as BufferGeometry;
           const g = source.index ? source.toNonIndexed() : source.clone();
           g.applyMatrix4(new Matrix4().multiplyMatrices(home, child.matrixWorld));
@@ -42,8 +41,11 @@ export function bake(node: Object3D): void {
           const rgb = new Float32Array(n * 3);
           for (let i = 0; i < n; i++) m.color.toArray(rgb, i * 3);
           g.setAttribute('color', new BufferAttribute(rgb, 3));
-          const key = `${inked}${m.emissiveIntensity !== 1}`;
+          const key = `${m.metalness}/${m.emissiveIntensity}/${'MAIL' in m.defines!}`;
           const bucket = buckets.get(key) ?? { parts: [], material: m.clone() };
+          // A clone leaves these behind.
+          bucket.material.onBeforeCompile = m.onBeforeCompile;
+          bucket.material.defines = m.defines;
           bucket.parts.push(g);
           buckets.set(key, bucket);
         }
@@ -64,14 +66,14 @@ export function bake(node: Object3D): void {
     node.remove(s);
     discard(s);
   }
-  for (const [key, { parts, material }] of buckets) {
+  for (const { parts, material } of buckets.values()) {
     material.color.set('#ffffff');
     material.vertexColors = true;
     material.side = DoubleSide;
     const merged = mergeGeometries(parts);
     parts.forEach((p) => p.dispose());
     const mesh = new Mesh(merged, material);
-    if (key.startsWith('true')) mesh.add(new Mesh(merged, INK));
+    mesh.castShadow = mesh.receiveShadow = true;
     node.add(mesh);
   }
 }

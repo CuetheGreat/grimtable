@@ -1027,6 +1027,43 @@ option {
   flex: 1;
   padding: 0.3rem 0.4rem;
 }
+/* a dial's glyphs, side by side: free to set, so one press each */
+.gt-platemenu__tiles {
+  display: flex;
+  gap: 0.25rem;
+}
+.gt-platemenu__tiles .gt-tool {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.15rem 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+.gt-platemenu__tiles small {
+  font-size: 0.65rem;
+  white-space: nowrap;
+}
+.gt-platemenu__tiles [data-state='here'] {
+  background: var(--brass);
+  color: var(--bone);
+  opacity: 1;
+}
+.gt-platemenu__tiles [data-state='no'] > span {
+  opacity: 0.4;
+}
+.gt-platemenu__tiles [data-state='in'] {
+  color: var(--verd-lit);
+}
+.gt-spoils {
+  width: min(26rem, 100%);
+}
+.gt-spoils p {
+  margin: 0;
+}
 .gt-platemenu .gt-choice {
   gap: 0;
   padding: 0.4rem 0.6rem;
@@ -1134,9 +1171,104 @@ option {
   cursor: pointer;
   box-shadow: inset 0 0 0 3px var(--verd-lit);
 }
+.gt-floor__plate[data-roll='true'] {
+  box-shadow: inset 0 0 0 3px var(--brass-lit);
+}
 .gt-floor__plate[data-reach='true']:hover {
   background: var(--bone);
   color: var(--on-card);
+}
+/* the Hall of Mirrors, drawn over the flat board's squares */
+.gt-hall {
+  position: absolute;
+  inset: 3px;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 0.12;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gt-hall [data-glass='unsure'] {
+  stroke: var(--ash);
+  stroke-dasharray: 0.12 0.2;
+}
+.gt-hall [data-glass='true'] {
+  stroke: var(--verd-lit);
+}
+.gt-hall [data-glass='false'] {
+  stroke: var(--oxblood-lit);
+}
+.gt-hall polyline {
+  stroke: var(--brass-lit);
+  stroke-width: 0.07;
+}
+.gt-hall polyline[data-light='open'] {
+  stroke: var(--verd-lit);
+}
+.gt-hall polyline[data-light='ghost'] {
+  stroke: var(--bone);
+  stroke-width: 0.05;
+  stroke-dasharray: 0.02 0.14;
+}
+.gt-hall circle {
+  fill: var(--brass-lit);
+}
+.gt-hall circle[data-light='eye'] {
+  fill: var(--edge);
+  stroke: var(--bone-dim);
+  stroke-width: 0.05;
+}
+.gt-hall circle[data-light='open'] {
+  fill: var(--verd-lit);
+}
+.gt-hall rect {
+  stroke: var(--line-lit);
+  stroke-width: 0.06;
+}
+.gt-hall path {
+  stroke: var(--brass-lit);
+}
+.gt-hall circle[data-light='ghost'] {
+  fill: none;
+  stroke: var(--bone);
+  stroke-width: 0.05;
+  stroke-dasharray: 0.02 0.14;
+}
+.gt-floor__plate[data-state='burning'] {
+  background: var(--brass);
+}
+.gt-floor__plate:is([data-state='burning'], [data-state='sigil']) > span {
+  font-size: 1.6em;
+  line-height: 1;
+}
+.gt-floor__plate[data-state='dial'] {
+  background: var(--edge);
+  border-radius: 50%;
+}
+.gt-floor__plate[data-state='line'] > span {
+  font-size: 1.25em;
+}
+.gt-floor__plate[data-state='dial-set'] {
+  background: var(--edge);
+  box-shadow: inset 0 0 0 4px var(--brass-lit);
+  border-radius: 50%;
+}
+.gt-floor__plate[data-state^='dial'] > span {
+  font-size: 1.6em;
+  line-height: 1;
+}
+.gt-floor__plate[data-state='fallen'] {
+  background: var(--edge);
+}
+.gt-floor__plate[data-state='bears-0'] {
+  background: var(--oxblood);
+}
+.gt-floor__plate[data-state='bears-1'] {
+  color: var(--brass-lit);
+}
+.gt-floor__plate[data-state='count'] {
+  color: var(--oxblood-lit);
 }
 /* a creature's label, pinned over its head: zero-size anchor, body grows up from it */
 .gt-plate {

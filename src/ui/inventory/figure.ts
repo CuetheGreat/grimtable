@@ -1,6 +1,6 @@
 /**
  * The adventurer as a painted miniature: a small procedural three.js model on a round base, in
- * flat inks with a drawn outline, wearing exactly what the character has equipped. Loaded on
+ * muted paint and real metal, wearing exactly what the character has equipped. Loaded on
  * demand by InventoryPanel, so three.js stays out of the first page load. Draws only when
  * something changes; there is no idle loop.
  *
@@ -8,13 +8,12 @@
  */
 
 import {
-  BackSide,
   BufferGeometry,
   CapsuleGeometry,
+  CatmullRomCurve3,
   Color,
   ConeGeometry,
   CylinderGeometry,
-  DataTexture,
   DirectionalLight,
   DoubleSide,
   ExtrudeGeometry,
@@ -24,20 +23,24 @@ import {
   LatheGeometry,
   Mesh,
   type Material,
-  MeshToonMaterial,
-  NearestFilter,
+  MeshStandardMaterial,
+  NeutralToneMapping,
   Object3D,
+  PCFShadowMap,
   PerspectiveCamera,
-  RedFormat,
+  PMREMGenerator,
   Scene,
-  ShaderMaterial,
   Shape,
   SphereGeometry,
+  SplineCurve,
   TorusGeometry,
+  TubeGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GearSlot } from '../../game/loot/equipment';
 
 /** What the miniature shows. Item names are the game's own; unknown ones are simply not drawn. */
@@ -107,6 +110,8 @@ const SPECIES: Record<string, Build> = {
   Halfling: { height: 0.76, width: 0.95, head: 1.08, skin: '#d9a378', hair: '#7a4a26' },
   Orc: { height: 1.06, width: 1.16, head: 1.02, skin: '#7d9a5e', hair: '#25231f' },
   Dragonborn: { height: 1.07, width: 1.12, head: 1, skin: '#b5613c' },
+  Goblin: { height: 0.84, width: 0.92, head: 1.16, skin: '#6f7d45' },
+  Undead: { height: 1, width: 0.82, head: 0.98, skin: '#b9b196' },
   Tiefling: { height: 1.01, width: 0.95, head: 0.97, skin: '#b0505a', hair: '#2b2230' },
 };
 
@@ -117,41 +122,125 @@ const DARK_LEATHER = '#5b3c26';
 const WOOD = '#8a6238';
 const BRASS = '#e0b23e';
 const BONE = '#efe9d6';
+export const HORN = '#cfc4a4';
+/** What a miniature's base is topped with. */
+export const GROUND = '#5d584d';
+/** The rim of a base, by whose side its miniature is on. */
+export const OURS = '#d6ccb2';
+export const THEIRS = '#8f3327';
 const GLOW = '#8fd8ff';
 
 const ROBED = new Set(['Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard']);
 const HEAVY = new Set(['plate armor', 'splint armor', 'chain mail', 'ring mail']);
 const LIGHT = new Set(['leather armor', 'studded leather armor', 'padded armor', 'hide armor']);
 
-/* Three flat tones instead of smooth shading. */
-const TONES = new DataTexture(new Uint8Array([105, 185, 255]), 3, 1, RedFormat);
-TONES.minFilter = TONES.magFilter = NearestFilter;
-TONES.needsUpdate = true;
+const METAL = new Set([STEEL, DARK_STEEL, BRASS, '#aeb6ad']);
 
-/** The drawn outline. `width` is in model units: the board sees figures small, so it asks for more. */
-export const INK = new ShaderMaterial({
-  side: BackSide,
-  uniforms: { width: { value: 0.011 } },
-  vertexShader:
-    'uniform float width;void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*width,1.0);}',
-  fragmentShader: 'void main(){gl_FragColor=vec4(0.07,0.08,0.08,1.0);}',
-});
+/** Uneven colour and polish all over, so nothing looks moulded in plastic. */
+function weather(shader: { vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vRaw;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRaw = position;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vRaw;
+      float speck(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float cloud(vec3 p) {
+        vec3 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        vec2 o = vec2(0.0, 1.0);
+        return mix(
+          mix(mix(speck(i), speck(i + o.yxx), f.x), mix(speck(i + o.xyx), speck(i + o.yyx), f.x), f.y),
+          mix(mix(speck(i + o.xxy), speck(i + o.yxy), f.x), mix(speck(i + o.xyy), speck(i + 1.0), f.x), f.y),
+          f.z);
+      }`,
+    )
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      float wear = 0.55 * cloud(vRaw * 9.0) + 0.3 * cloud(vRaw * 31.0) + 0.15 * cloud(vRaw * 90.0);
+      diffuseColor.rgb *= 0.66 + 0.6 * wear;
+      #ifdef USE_MAP // scenery comes in toy colours
+        diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 0.5);
+      #endif
+      #ifdef MAIL
+        vec2 row = vec2((vRaw.x + vRaw.z) * 42.0, vRaw.y * 58.0);
+        row.x += 0.5 * mod(floor(row.y), 2.0);
+        float link = smoothstep(0.22, 0.05, abs(length(fract(row) - 0.5) - 0.32));
+        // Too small to see from across the table: settle on the average.
+        link = mix(0.55, link, clamp(1.4 - 2.0 * fwidth(row.y), 0.0, 1.0));
+        diffuseColor.rgb *= 0.3 + 0.85 * link;
+      #endif`,
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + (wear - 0.5) * 0.5, 0.2, 1.0);`,
+    );
+}
+
+export const shade = (color: string, k: number) =>
+  `#${new Color(color).multiplyScalar(k).getHexString()}`;
 
 export const at = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
-export const paint = (color: string, magic = false) =>
-  new MeshToonMaterial({
+/** `mail` looks like rings linked together rather than a sheet. */
+export function paint(color: string, magic = false, mail = false): MeshStandardMaterial {
+  const metal = METAL.has(color);
+  const material = new MeshStandardMaterial({
     color,
-    gradientMap: TONES,
     side: DoubleSide,
+    metalness: metal ? 0.85 : 0,
+    roughness: metal ? 0.42 : 0.84,
     ...(magic ? { emissive: new Color(GLOW), emissiveIntensity: 0.42 } : {}),
   });
+  const { h, s, l } = material.color.getHSL({ h: 0, s: 0, l: 0 });
+  if (!metal) material.color.setHSL(h, s * 0.72, l * 0.86); // pigment, not ink
+  if (mail) material.defines = { ...material.defines, MAIL: '' };
+  material.onBeforeCompile = weather;
+  return material;
+}
 
-/** One inked piece. */
+/** One painted piece. */
 export function piece(geometry: BufferGeometry, color: string, magic = false): Mesh {
   const mesh = new Mesh(geometry, paint(color, magic));
-  mesh.add(new Mesh(geometry, INK));
+  mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
+}
+
+/**
+ * Light a scene the way a tabletop is: one lamp that throws shadows over `reach` units around its
+ * target, a little from above, and a room for the metal to reflect.
+ */
+export function lightUp(renderer: WebGLRenderer, scene: Scene, reach: number) {
+  renderer.toneMapping = NeutralToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  const lamp = new DirectionalLight('#ffe9cc', 2.5);
+  lamp.castShadow = true;
+  lamp.shadow.mapSize.setScalar(2048);
+  lamp.shadow.radius = 3;
+  lamp.shadow.normalBias = 0.02;
+  const view = lamp.shadow.camera;
+  view.left = view.bottom = -reach;
+  view.right = view.top = reach;
+  scene.add(lamp, lamp.target, new HemisphereLight('#dfe8ff', '#4a3d30', 0.55));
+  const maker = new PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const reflected = maker.fromScene(room, 0.04);
+  room.dispose();
+  maker.dispose();
+  scene.environment = reflected.texture;
+  scene.environmentIntensity = 0.32;
+  return {
+    lamp,
+    dispose() {
+      reflected.dispose();
+      lamp.dispose();
+    },
+  };
 }
 
 export function put<T extends Object3D>(parent: Object3D, child: T, p: Vector3, turn?: Vector3): T {
@@ -171,31 +260,120 @@ export function hinge(parent: Object3D, name: string, p: Vector3): { hinge: Grou
   return { hinge: h, child: put(h, new Group(), p.clone().negate()) };
 }
 
-/** A rounded rod from `a` to `b`. */
-export function limb(parent: Object3D, a: Vector3, b: Vector3, r: number, color: string, magic = false) {
+/** Move every point of a shape. */
+export function shape<T extends BufferGeometry>(geometry: T, move: (v: Vector3) => void): T {
+  const p = geometry.getAttribute('position');
+  const v = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    move(v.fromBufferAttribute(p, i));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+/** A rounded lump whose surface is pushed in and out: `move` gets each direction from its middle. */
+export const lump = (detail: number, move: (v: Vector3) => void) => {
+  const ball = new SphereGeometry(1, detail, Math.round(detail * 0.75));
+  ball.deleteAttribute('uv');
+  ball.deleteAttribute('normal');
+  return shape(mergeVertices(ball, 1e-4), move); // welded, or a seam shows down one side
+};
+
+/** A rounded rod from `a` to `b`, `r` thick at `a` and `end` at `b`, with `swell` more between. */
+export function limb(
+  parent: Object3D,
+  a: Vector3,
+  b: Vector3,
+  r: number,
+  color: string,
+  magic = false,
+  end = r,
+  swell = 0,
+) {
   const along = b.clone().sub(a);
-  const mesh = piece(new CapsuleGeometry(r, along.length(), 4, 12), color, magic);
+  const long = along.length();
+  const rod = new CapsuleGeometry(r, long, 5, 14, swell ? 6 : 1);
+  if (end !== r || swell)
+    shape(rod, (v) => {
+      const t = Math.max(0, Math.min(1, v.y / long + 0.5));
+      const k = 1 + (end / r - 1) * t + swell * Math.sin(Math.PI * t ** 0.7);
+      v.set(v.x * k, v.y, v.z * k);
+    });
+  const mesh = piece(rod, color, magic);
   mesh.quaternion.setFromUnitVectors(at(0, 1, 0), along.normalize());
   mesh.position.copy(a).add(b).multiplyScalar(0.5);
   parent.add(mesh);
 }
 
-/** A flat cut-out with a little thickness, centred on z = 0. */
-export function plate(points: [number, number][], depth: number, color: string, magic = false): Mesh {
-  const shape = new Shape(points.map(([x, y]) => new Vector2(x, y)));
-  const g = new ExtrudeGeometry(shape, { depth, bevelEnabled: false });
-  return piece(g.translate(0, 0, -depth / 2), color, magic);
+/** A rounded, tapering body along a smooth line through `points`, as thick at each as `radii` says. */
+export function tube(
+  parent: Object3D,
+  points: Vector3[],
+  radii: number[],
+  color: string,
+  ridge = 0,
+): Mesh {
+  const line = new CatmullRomCurve3(points);
+  const [along, round] = [points.length * 10, 16];
+  const g = new TubeGeometry(line, along, 1, round);
+  let n = 0;
+  const middle = new Vector3();
+  shape(g, (v) => {
+    const t = Math.floor(n++ / (round + 1)) / along;
+    const k = line.getUtoTmapping(t, 0) * (radii.length - 1);
+    const i = Math.min(radii.length - 2, Math.floor(k));
+    const r = radii[i] + (radii[i + 1] - radii[i]) * (k - i);
+    const close = Math.sqrt(Math.max(0, Math.min(1, t * 12, (1 - t) * 12)));
+    line.getPointAt(t, middle);
+    v.sub(middle)
+      .multiplyScalar(r * close * (1 + ridge * Math.sin(t * along * 1.9)))
+      .add(middle);
+  });
+  const mesh = piece(g, color);
+  parent.add(mesh);
+  return mesh;
 }
 
-export const turned = (profile: [number, number][], color: string, magic = false) =>
-  piece(
-    new LatheGeometry(
-      profile.map(([r, y]) => new Vector2(r, y)),
-      24,
-    ),
-    color,
-    magic,
+/** A flat cut-out with a little thickness, centred on z = 0. */
+export function plate(
+  points: [number, number][],
+  depth: number,
+  color: string,
+  magic = false,
+): Mesh {
+  const shape = new Shape(points.map(([x, y]) => new Vector2(x, y)));
+  const bevel = Math.min(0.008, depth / 3); // a worn edge, which is what catches the light
+  const g = new ExtrudeGeometry(shape, {
+    depth: depth - 2 * bevel,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: -bevel,
+    bevelSegments: 1,
+  });
+  return piece(g.translate(0, 0, bevel - depth / 2), color, magic);
+}
+
+/** Turned on a lathe, smoothly through `profile`. `folds` hangs it like cloth, deeper lower down. */
+export function turned(profile: [number, number][], color: string, magic = false, folds = 0): Mesh {
+  const line = new SplineCurve(profile.map(([r, y]) => new Vector2(r, y)));
+  const g = new LatheGeometry(
+    line.getPoints(profile.length * 4).map((p) => p.setX(Math.max(0, p.x))),
+    folds ? 72 : 28,
   );
+  return piece(folds ? hang(g, folds) : g, color, magic);
+}
+/** Let a round of cloth fall in folds, `deep` at its foot and gone by its top. */
+function hang(g: BufferGeometry, deep: number): BufferGeometry {
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  return shape(g, (v) => {
+    const a = Math.atan2(v.x, v.z);
+    const low = ((max.y - v.y) / (max.y - min.y)) ** 1.5;
+    const k =
+      1 + deep * low * (Math.sin(a * 9 + 1.3 * Math.sin(a * 2)) + 0.5 * Math.sin(a * 5 + 2));
+    v.set(v.x * k, v.y, v.z * k);
+  });
+}
 
 /* -- weapons: grip at the origin, business end up -- */
 
@@ -385,58 +563,169 @@ function rangedWeapon(name: string, magic: boolean): { model: Group; onBack: boo
 
 /* -- the body -- */
 
+const BUCKLE: [number, number][] = [
+  [-0.03, -0.027],
+  [0.03, -0.027],
+  [0.03, 0.027],
+  [-0.03, 0.027],
+];
+
+/** How much of a bump of width `w` around `m` is felt at `x`. */
+const near = (x: number, m: number, w: number) => Math.exp(-(((x - m) / w) ** 2));
+
+/** The skull's own shape, over a unit ball: narrow jaw, brow, sockets, cheekbones, mouth, nose. */
+function face(v: Vector3, nose: boolean): void {
+  const { x, y, z } = v;
+  const side = Math.abs(x);
+  const low = Math.max(0, -y);
+  let out =
+    0.07 * near(y, 0.3, 0.13) * near(side, 0.25, 0.3) -
+    0.13 * near(y, 0.08, 0.12) * near(side, 0.36, 0.15) +
+    0.05 * near(y, -0.18, 0.16) * near(side, 0.5, 0.16) -
+    0.05 * near(y, -0.52, 0.035) * near(side, 0, 0.24) +
+    0.05 * near(y, -0.6, 0.06) * near(side, 0, 0.16) +
+    0.08 * near(y, -0.85, 0.14) * near(side, 0, 0.2);
+  if (nose)
+    out +=
+      near(side, 0, 0.09 + 0.05 * near(y, -0.24, 0.08)) *
+      (0.13 * near(y, 0.0, 0.17) + 0.27 * near(y, -0.2, 0.1));
+  v.x = x * (0.84 - 0.3 * low ** 1.6);
+  v.y = y * 1.14;
+  v.z = z * (z < 0 ? 1.05 - 0.45 * low : 0.96) + out * Math.max(0, z) ** 2;
+}
+
+/** Small, set in dark sockets, and catching what light there is. */
+export function eyes(parent: Object3D, y: number, z: number, gap: number, r = 0.022): void {
+  for (const s of [-1, 1]) {
+    put(parent, piece(new SphereGeometry(r, 10, 8), '#1a1512'), at(s * gap, y, z - r * 0.35));
+    put(parent, piece(new SphereGeometry(r * 0.62, 10, 8), '#d99a2e'), at(s * gap, y, z + r * 0.2));
+  }
+}
+
+/** A dragon's, or a dragonborn's: long jaws, teeth, and horns swept back. */
+export function dragonHead(color: string): Group {
+  const g = new Group();
+  const skull = lump(36, (v) => {
+    const front = Math.max(0, v.z);
+    const thin = 1 - 0.42 * front;
+    const brow = 0.02 * Math.max(0, v.y) * Math.max(0, 0.6 - Math.abs(v.z - 0.35));
+    v.set(
+      v.x * 0.105 * thin,
+      v.y * 0.088 * thin + brow - 0.02 * front,
+      v.z * (front ? 0.28 : 0.13),
+    );
+  });
+  put(g, piece(skull, color), at(0, 0, 0));
+  limb(g, at(0, -0.075, 0.02), at(0, -0.095, 0.22), 0.045, shade(color, 0.5), false, 0.028);
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 4; k++)
+      put(
+        g,
+        piece(new ConeGeometry(0.007, 0.034, 5), HORN),
+        at(s * (0.05 - k * 0.006), -0.067, 0.12 + k * 0.038),
+        at(Math.PI, 0, 0),
+      );
+    put(g, piece(new SphereGeometry(0.007, 8, 6), '#1a1512'), at(s * 0.024, 0.012, 0.258));
+    tube(
+      g,
+      [at(s * 0.06, 0.06, -0.06), at(s * 0.1, 0.13, -0.2), at(s * 0.12, 0.11, -0.38)],
+      [0.03, 0.022, 0.004],
+      HORN,
+      0.07,
+    );
+  }
+  eyes(g, 0.035, 0.09, 0.076, 0.018);
+  return g;
+}
+
 function buildHead(species: string, b: Build): Group {
   const g = new Group();
-  const skull = put(g, piece(new SphereGeometry(0.135, 20, 16), b.skin), at(0, 0, 0));
-  skull.scale.set(0.92, 1.12, 1);
-  for (const x of [-0.05, 0.05]) {
-    put(g, new Mesh(new SphereGeometry(0.016, 8, 6), paint('#16181a')), at(x, 0.015, 0.128));
+  if (species === 'Dragonborn') {
+    put(g, dragonHead(b.skin), at(0, 0.03, -0.02), at(0.3, 0, 0)).scale.set(1.02, 1.15, 0.95);
+    return g;
   }
-  if (species !== 'Dragonborn')
-    put(
-      g,
-      new Mesh(new ConeGeometry(0.022, 0.06, 8), paint(b.skin)),
-      at(0, -0.02, 0.138),
-      at(0.5, 0, 0),
-    );
+  const R = 0.135;
+  const dead = species === 'Undead';
+  const bare = !dead;
+  const skull = lump(52, (v) => {
+    face(v, bare);
+    v.multiplyScalar(R);
+  });
+  put(g, piece(skull, b.skin), at(0, 0, 0));
+  for (const x of [-0.044, 0.044]) {
+    if (dead) {
+      put(g, piece(new SphereGeometry(0.027, 12, 10), '#14110f'), at(x, 0.01, 0.095));
+      put(g, piece(new SphereGeometry(0.006, 8, 6), '#c4d86a', true), at(x, 0.01, 0.123));
+      continue;
+    }
+    put(g, piece(new SphereGeometry(0.0145, 12, 10), '#b9b2a2'), at(x, 0.01, 0.1));
+    put(g, piece(new SphereGeometry(0.0085, 10, 8), '#1d1a18'), at(x * 1.02, 0.009, 0.1075));
+    put(g, piece(new SphereGeometry(0.0172, 12, 10), b.skin), at(x, 0.0175, 0.098)); // the lid
+    if (b.hair && bare)
+      limb(g, at(x * 0.55, 0.037, 0.121), at(x * 1.55, 0.04, 0.105), 0.006, b.hair);
+    if (bare && !/Elf|Gnome|Orc|Goblin/.test(species))
+      put(
+        g,
+        piece(new SphereGeometry(0.03, 10, 8), b.skin),
+        at(x * 2.62, -0.005, -0.012),
+      ).scale.set(0.4, 1, 0.7);
+  }
+  if (bare) limb(g, at(-0.024, -0.079, 0.106), at(0.024, -0.079, 0.106), 0.004, '#7a4238');
+  if (dead) {
+    put(g, piece(new ConeGeometry(0.014, 0.03, 3), '#14110f'), at(0, -0.032, 0.122));
+    for (let k = -3; k <= 3; k++)
+      limb(g, at(k * 0.011, -0.069, 0.109), at(k * 0.011, -0.088, 0.105), 0.0048, BONE);
+  }
   if (b.hair) {
-    const cap = new SphereGeometry(0.148, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
-    put(g, piece(cap, b.hair), at(0, 0.03, -0.022), at(-0.42, 0, 0)).scale.set(0.95, 1.08, 1);
+    const hair = lump(64, (v) => {
+      const { x, y, z } = v;
+      // Down to the brow in front, over the ears, and to the nape behind.
+      const part = z > 0 ? 0.13 * x + 0.05 * Math.sin(x * 11) : 0;
+      const line = (z > 0 ? -0.12 + 0.74 * Math.min(1, z * 1.5) : -0.12 + 0.62 * z) + part;
+      const lock = 0.022 * Math.sin(Math.atan2(x, z + 0.4) * 26 + 3 * y);
+      const thick = y > line ? 1.09 + lock + 0.05 * Math.max(0, y) : 0.9;
+      face(v, false);
+      v.multiplyScalar(R * thick);
+    });
+    g.add(piece(hair, b.hair));
   }
-  const ears = species === 'Elf' ? 0.17 : species === 'Gnome' || species === 'Orc' ? 0.11 : 0;
+  const ears =
+    species === 'Elf'
+      ? 0.13
+      : species === 'Goblin'
+        ? 0.2
+        : species === 'Gnome' || species === 'Orc'
+          ? 0.11
+          : 0;
   for (const side of [-1, 1]) {
     if (ears)
       put(
         g,
-        piece(new ConeGeometry(0.03, ears, 6), b.skin),
-        at(side * 0.15, 0.03, -0.01),
+        piece(new ConeGeometry(0.028, ears, 10), b.skin),
+        at(side * 0.135, 0.02, -0.01),
         at(-0.35, 0, -side * 1.05),
       );
     if (species === 'Tiefling') {
-      const horn = piece(new TorusGeometry(0.1, 0.02, 6, 12, Math.PI * 0.75), '#3b2a2a');
-      put(g, horn, at(side * 0.09, 0.12, -0.07), at(0, -Math.PI / 2 + side * 0.35, 0));
+      const horn = piece(new TorusGeometry(0.1, 0.017, 8, 16, Math.PI * 0.75), '#3b2a2a');
+      put(g, horn, at(side * 0.075, 0.085, -0.07), at(0, -Math.PI / 2 + side * 0.35, 0));
     }
     if (species === 'Orc')
       put(g, piece(new ConeGeometry(0.014, 0.06, 6), BONE), at(side * 0.04, -0.06, 0.125));
-    if (species === 'Dragonborn')
-      put(
-        g,
-        piece(new ConeGeometry(0.03, 0.17, 6), '#7e3f27'),
-        at(side * 0.08, 0.1, -0.1),
-        at(-1.9, 0, 0),
-      );
-  }
-  if (species === 'Dragonborn') {
-    const snout = piece(new CapsuleGeometry(0.06, 0.09, 4, 10), b.skin);
-    put(g, snout, at(0, -0.035, 0.14), at(Math.PI / 2, 0, 0)).scale.set(1.1, 1, 0.8);
   }
   if (species === 'Dwarf') {
     put(
       g,
-      piece(new ConeGeometry(0.115, 0.32, 12), b.hair!),
-      at(0, -0.2, 0.075),
-      at(Math.PI + 0.12, 0, 0),
-    ).scale.z = 0.6;
+      piece(
+        lump(48, (v) => {
+          const lock = 1 + 0.06 * Math.sin(Math.atan2(v.x, v.z) * 13 + 5 * v.y);
+          const taper = 1 - 0.55 * Math.max(0, -v.y);
+          v.set(v.x * 0.098 * lock * taper, v.y * 0.17, v.z * 0.06 * lock * taper);
+        }),
+        b.hair!,
+      ),
+      at(0, -0.19, 0.075),
+      at(-0.1, 0, 0),
+    );
   }
   return g;
 }
@@ -454,12 +743,8 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   const on = (x: number, y: number, z: number) => at(x * b.width, 0.09 + y * b.height, z * b.width);
 
   // The base it stands on.
-  put(root, piece(new CylinderGeometry(0.5, 0.54, 0.09, 40), spec.base ?? BONE), at(0, 0.045, 0));
-  put(
-    root,
-    new Mesh(new CylinderGeometry(0.44, 0.44, 0.005, 40), paint('#59645a')),
-    at(0, 0.092, 0),
-  );
+  put(root, piece(new CylinderGeometry(0.5, 0.54, 0.09, 40), spec.base ?? OURS), at(0, 0.045, 0));
+  put(root, piece(new CylinderGeometry(0.46, 0.46, 0.005, 40), GROUND), at(0, 0.092, 0));
 
   const armor = spec.armor;
   const heavy = !!armor && HEAVY.has(armor);
@@ -483,11 +768,20 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     const { body: leg } = joint(side < 0 ? 'legA' : 'legB', side * 0.1, 0.84, 0);
     const knee = at(side * 0.13, 0.46, 0.03);
     const ankle = at(side * 0.15, 0.1, 0);
-    limb(leg, at(side * 0.1, 0.84, 0), knee, 0.085, DARK_LEATHER);
-    limb(leg, knee, ankle, 0.065, heavy ? shell : DARK_LEATHER, heavy && armorMagic);
+    limb(leg, at(side * 0.1, 0.84, 0), knee, 0.09, DARK_LEATHER, false, 0.062);
+    limb(leg, knee, ankle, 0.06, heavy ? shell : DARK_LEATHER, heavy && armorMagic, 0.044, 0.16);
+    if (heavy) put(leg, piece(new SphereGeometry(0.07, 14, 10), shell, armorMagic), knee);
     const winged = spec.boots === 'Winged Boots';
     const shoe = spec.boots ? (winged ? BRASS : LEATHER) : '#3b2f27';
-    limb(leg, at(side * 0.15, 0.055, -0.03), at(side * 0.17, 0.05, 0.12), 0.058, shoe);
+    limb(
+      leg,
+      at(side * 0.15, 0.055, -0.03),
+      at(side * 0.17, 0.045, 0.12),
+      0.056,
+      shoe,
+      false,
+      0.046,
+    );
     if (spec.boots) {
       put(
         leg,
@@ -526,12 +820,14 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     : [[0.23, 0.62]];
   const trunk: [number, number][] = [
     [0.2, 0.88],
-    [0.165, 1.0],
-    [0.21, 1.24],
-    [0.19, 1.38],
+    [0.168, 1.0],
+    [0.212, 1.22],
+    [0.218, 1.34],
+    [0.14, 1.42],
     [0.06, 1.47],
   ];
-  put(body, turned([...hem, ...trunk], cloth), at(0, 0, 0)).scale.z = robed ? 0.85 : 0.74;
+  put(body, turned([...hem, ...trunk], cloth, false, robed ? 0.075 : 0.05), at(0, 0, 0)).scale.z =
+    robed ? 0.85 : 0.72;
   if (armor) {
     const skirt: [number, number][] = light
       ? [[0.215, 0.84]]
@@ -540,10 +836,11 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
           [0.22, 0.86],
         ];
     const fit = turned(
-      [...skirt, [0.185, 1.0], [0.232, 1.24], [0.212, 1.39], [0.1, 1.46]],
+      [...skirt, [0.185, 1.0], [0.232, 1.22], [0.234, 1.35], [0.15, 1.43], [0.09, 1.46]],
       shell,
       armorMagic,
     );
+    if (mail) fit.material = paint(shell, armorMagic, true);
     put(body, fit, at(0, 0, 0)).scale.z = robed ? 0.88 : 0.78;
     if (heavy || armor === 'half plate armor') {
       for (const side of [-1, 1]) {
@@ -572,13 +869,26 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   }
   put(
     body,
-    piece(new TorusGeometry(0.178, 0.022, 8, 28), DARK_LEATHER),
-    at(0, 0.99, 0),
-    at(Math.PI / 2, 0, 0),
-  ).scale.y = 0.84;
+    piece(new CylinderGeometry(0.192, 0.196, 0.05, 36, 1, true), DARK_LEATHER),
+    at(0, 0.985, 0),
+  ).scale.z = 0.8;
+  put(body, plate(BUCKLE, 0.02, BRASS), at(0, 0.985, 0.158));
+  put(
+    body,
+    piece(new CapsuleGeometry(0.032, 0.025, 4, 12), DARK_LEATHER),
+    at(0.135, 0.945, 0.11),
+    at(0, 0.7, 0),
+  ).scale.x = 1.25;
 
   // Arms. The right hand is at -x: the viewer's left when the figure faces out.
   const sleeve = heavy ? shell : cloth;
+  const trim = heavy ? DARK_LEATHER : shade(cloth, 0.45);
+  put(
+    body,
+    piece(new TorusGeometry(0.072, 0.014, 10, 28), trim),
+    at(0, 1.452, 0.004),
+    at(Math.PI / 2 + 0.12, 0, 0),
+  );
   const elbowR = at(-0.37, 1.1, 0.0);
   const handR = at(-0.4, 1.0, 0.25);
   const elbowL = at(0.37, 1.1, -0.02);
@@ -595,9 +905,31 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     [1, elbowL, handL],
   ] as const) {
     const arm = (side < 0 ? armR : armL).body;
-    limb(arm, at(side * 0.25, 1.34, 0), elbow, 0.066, sleeve, heavy && armorMagic);
-    limb(arm, elbow, wrist, 0.05, spec.gloves ? hand : b.skin);
-    put(arm, piece(new SphereGeometry(0.062, 12, 10), hand), wrist);
+    limb(arm, at(side * 0.232, 1.335, 0), elbow, 0.066, sleeve, heavy && armorMagic, 0.05, 0.05);
+    // The end of the sleeve, turned back.
+    const end = elbow.clone().lerp(wrist, robed ? 0.55 : 0.12);
+    limb(arm, elbow, end, 0.054, sleeve, heavy && armorMagic, robed ? 0.066 : 0.054);
+    limb(arm, end, elbow.clone().lerp(wrist, robed ? 0.62 : 0.2), robed ? 0.07 : 0.057, trim);
+    limb(arm, elbow, wrist, 0.05, spec.gloves ? hand : b.skin, false, 0.034, 0.1);
+    // A fist: the back of the hand, four fingers round whatever it holds, and a thumb.
+    put(arm, piece(new SphereGeometry(0.045, 14, 12), hand), wrist).scale.set(1, 0.95, 1.1);
+    for (let k = 0; k < 4; k++) {
+      const y = 0.03 - k * 0.02;
+      limb(
+        arm,
+        wrist.clone().add(at(side * 0.034, y, 0.03)),
+        wrist.clone().add(at(-side * 0.018, y, 0.048)),
+        0.0125,
+        hand,
+      );
+    }
+    limb(
+      arm,
+      wrist.clone().add(at(-side * 0.036, 0.016, 0.01)),
+      wrist.clone().add(at(-side * 0.022, 0.034, 0.045)),
+      0.014,
+      hand,
+    );
     if (spec.gloves) {
       const cuff = elbow.clone().lerp(wrist, 0.45);
       limb(
@@ -618,9 +950,9 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   }
 
   // Head.
-  put(root, piece(new CapsuleGeometry(0.055, 0.08, 4, 10), b.skin), on(0, 1.49, 0));
-  const head = put(root, buildHead(spec.species, b), on(0, 1.5, 0).add(at(0, 0.14, 0.015)));
-  head.scale.setScalar(b.head);
+  put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
+  const head = put(root, buildHead(spec.species, b), on(0, 1.5, 0).add(at(0, 0.125, 0.015)));
+  head.scale.setScalar(b.head * 0.88);
 
   // In the hands.
   const weapon = spec.weapon && MELEE[spec.weapon]?.(isMagic('weapon'));
@@ -660,8 +992,8 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
         : spec.cloak.includes('Mantle')
           ? '#4f7d78'
           : '#39536b';
-    const back = new CylinderGeometry(0.2, 0.4, 1.2, 24, 1, true, Math.PI * 0.55, Math.PI * 0.9);
-    put(body, piece(back, color), at(0, 0.83, -0.015)).scale.z = 0.82;
+    const back = new CylinderGeometry(0.2, 0.4, 1.2, 56, 10, true, Math.PI * 0.55, Math.PI * 0.9);
+    put(body, piece(hang(back, 0.09), color), at(0, 0.83, -0.015)).scale.z = 0.82;
     put(
       body,
       piece(new TorusGeometry(0.155, 0.035, 8, 24), color),
@@ -766,7 +1098,7 @@ export function discard(root: Object3D): void {
   root.traverse((o) => {
     if (!(o instanceof Mesh)) return;
     o.geometry.dispose();
-    for (const m of [o.material as Material | Material[]].flat()) if (m !== INK) m.dispose();
+    for (const m of [o.material as Material | Material[]].flat()) m.dispose();
   });
 }
 
@@ -784,9 +1116,9 @@ export function mountFigure(
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const scene = new Scene();
   const camera = new PerspectiveCamera(27, 1, 0.1, 20);
-  const key = new DirectionalLight('#fff4dc', 2.5);
-  key.position.set(-2, 3.2, 3.5);
-  scene.add(key, new HemisphereLight('#dfe9ff', '#5a4a3a', 1.5));
+  const light = lightUp(renderer, scene, 1.6);
+  light.lamp.position.set(-2, 3.6, 3.2);
+  light.lamp.target.position.set(0, 1, 0);
 
   const stand = new Group();
   scene.add(stand);
@@ -796,7 +1128,6 @@ export function mountFigure(
   stand.rotation.y = FRONT;
 
   const draw = () => {
-    INK.uniforms.width.value = 0.011;
     renderer.render(scene, camera);
     const { clientWidth: w, clientHeight: h } = canvas;
     onDraw(
@@ -853,6 +1184,7 @@ export function mountFigure(
     dispose() {
       cancelAnimationFrame(frame);
       if (figure) discard(figure.root);
+      light.dispose();
       renderer.dispose();
     },
   };

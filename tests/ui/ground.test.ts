@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { Mesh, MeshBasicMaterial } from 'three';
 import { discard } from '../../src/ui/inventory/figure';
-import { buildGround, LIFT } from '../../src/ui/board3d/ground';
+import { stoneAt } from '../../src/ui/board3d/floor';
+import { buildGround, buildRim, LIFT, RIM } from '../../src/ui/board3d/ground';
 import { heightLabel, reliefAt } from '../../src/ui/screens/RunScreen';
 
 test('a flat board is one tile per square; a raised square adds a face per open side', () => {
@@ -46,4 +47,39 @@ test('a mesh with several materials can be thrown away', () => {
   for (const m of materials) m.addEventListener('dispose', () => gone++);
   discard(new Mesh(buildGround(1, 1, []).geometry, materials));
   expect(gone).toBe(2);
+});
+
+test('the rim faces up, never covers a square, and stays inside its painted margin', () => {
+  const [W, H] = [7, 5];
+  const g = buildRim(W, H, 0.7);
+  const [p, n] = [g.getAttribute('position'), g.getAttribute('normal')];
+  let tops = 0;
+  for (let v = 0; v < p.count; v += 3) {
+    const mid = (get: (k: number) => number) => (get(v) + get(v + 1) + get(v + 2)) / 3;
+    const [x, y, z] = [mid((k) => p.getX(k)), mid((k) => p.getY(k)), mid((k) => p.getZ(k))];
+    if (Math.abs(y) > 1e-6) continue;
+    tops++;
+    expect(n.getY(v)).toBeCloseTo(1);
+    expect(x > 0 && x < W && z > 0 && z < H).toBe(false);
+  }
+  expect(tops).toBeGreaterThan(20);
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  expect(Math.min(min.x, min.z)).toBeGreaterThanOrEqual(-RIM);
+  expect(max.x).toBeLessThanOrEqual(W + RIM);
+  expect(max.z).toBeLessThanOrEqual(H + RIM);
+});
+
+test('flagstones fit together: they cover the floor once over', () => {
+  const area = (shape: ReturnType<typeof stoneAt>) =>
+    Math.abs(
+      shape.reduce((sum, [x, y], k) => {
+        const [a, b] = shape[(k + 1) % shape.length];
+        return sum + x * b - a * y;
+      }, 0),
+    ) / 2;
+  let total = 0;
+  for (let j = 0; j < 30; j++) for (let i = 0; i < 30; i++) total += area(stoneAt(i, j));
+  expect(total / 900).toBeGreaterThan(0.96);
+  expect(total / 900).toBeLessThan(1.04);
 });

@@ -207,8 +207,8 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       const pz = snap.puzzle!;
       if (pz.stage === 'riddle') {
         await gsm.execute({ type: 'puzzleAnswer', index: 0 });
-      } else if (pz.stage === 'floor') {
-        await gsm.execute({ type: 'puzzleForce' }); // the naive player does not count plates
+      } else if (pz.stage === 'board') {
+        await gsm.execute({ type: 'puzzleForce' }); // the naive player does not think it through
       } else if (pz.stage === 'challenge') {
         const cand = pz.candidates.find((c) => !c.down);
         await gsm.execute(cand ? { type: 'puzzleAssign', pcName: cand.pcName } : { type: 'leavePuzzle' });
