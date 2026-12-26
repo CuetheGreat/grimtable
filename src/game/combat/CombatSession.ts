@@ -19,10 +19,10 @@ import {
   resolveBreathWeapon,
   resolveMonsterAttack,
   resolvePcAttack,
-  withMod,
+  sizeUpPcAttack,
 } from './resolveAttack';
 import { ReactionResolver, makeReactionHooks, type ReactionHooks } from './reactions';
-import { aoePlacement, resolveSpell, spellSaveDC, targetSave } from './resolveSpell';
+import { aoePlacement, resolveSpell, spellHitChance, spellSaveDC, targetSave } from './resolveSpell';
 import { fallDice, resolveFall, resolveHazard } from './resolveHazard';
 import { applyCondition, healTarget } from './spellDamage';
 import { resolveDeathSaveTurn } from './deathSaves';
@@ -69,6 +69,8 @@ export type CombatChoice = { bonus?: boolean } & (
       ranged: boolean;
       label: string;
       preview?: string;
+      /** Percent chance to land, as things stand. */
+      hitPct?: number;
       /** Paladin Divine Smite: the slot level to spend if this swing lands. The slot is only
        *  expended on a confirmed hit (see resolveAttack.ts), so choosing this and missing costs
        *  nothing. */
@@ -84,6 +86,8 @@ export type CombatChoice = { bonus?: boolean } & (
       castKind: 'support' | 'attack';
       /** Short "2d10 fire" / "1d8 healing" hint for the UI; absent for a no-dice spell. */
       preview?: string;
+      /** Percent chance a spell attack lands on its one target. Absent when nothing is rolled to hit. */
+      hitPct?: number;
       /** For a templated (area) spell: the picked square — blast centre for a sphere/cube, aim
        *  point for a cone/line. Absent for single/multi-target casts. */
       origin?: Coord;
@@ -371,16 +375,21 @@ export class CombatSession {
       for (const weapon of ranged ? [melee, ranged] : [melee]) {
         const [, longRange] = weaponRange(weapon.stats);
         const isRanged = !!weapon.stats.ranged;
-        const atkPreview = `${withMod(weapon.dice, pc.abilityModifier(weapon.ability))} ${weapon.stats.type}`;
         for (const e of enemies) {
           if (canReach(e.id, longRange)) {
+            const { hitPct, damageDice } = sizeUpPcAttack(this.enc, actorId, e.id, weapon, {
+              ...this.dodgeMod(e.id),
+              ...this.heirloomAttackBonus(actorId, e.id, isRanged),
+            });
+            const preview = `${damageDice} ${weapon.stats.type}`;
             out.push({
               kind: 'attack',
               targetId: e.id,
               weaponName: weapon.stats.name,
               ranged: isRanged,
               label: `Attack ${e.id} (${weapon.stats.name})${suffix}`,
-              preview: atkPreview,
+              preview,
+              hitPct,
             });
             // Divine Smite: melee only, and only when a slot is available. A separate choice
             // (not an automatic rider) since it spends a scarce resource the player may want
@@ -392,7 +401,8 @@ export class CombatSession {
                 weaponName: weapon.stats.name,
                 ranged: isRanged,
                 label: `Attack ${e.id} (${weapon.stats.name}, Smite)${suffix}`,
-                preview: atkPreview,
+                preview,
+              hitPct,
                 smiteSlotLevel: smiteSlot,
               });
             }
@@ -789,6 +799,10 @@ export class CombatSession {
           : dice && eff.damageTypes[0]
             ? `${dice} ${eff.damageTypes[0]}`
             : dice || eff.condition?.toLowerCase() || undefined;
+      const saved =
+        eff.kind.startsWith('save-') && eff.saveAbility
+          ? `${eff.saveAbility.toUpperCase()} save, DC ${spellSaveDC(pc)}`
+          : undefined;
 
       if (eff.kind === 'heal') {
         // Healing can target a downed ally (to revive) — use the full party, not just the
@@ -866,7 +880,7 @@ export class CombatSession {
             zone,
             label: `${eff.name} → ${nEnemies}${nAllies ? ` (+${nAllies} ally!)` : ''}`,
             castKind,
-            preview,
+            preview: [preview, saved].filter(Boolean).join('. ') || undefined,
           });
         }
       } else {
@@ -880,7 +894,9 @@ export class CombatSession {
             targetIds: [e.id],
             label: `${eff.name} → ${e.id}`,
             castKind,
-            preview,
+            preview: [preview, saved].filter(Boolean).join('. ') || undefined,
+            hitPct:
+              eff.kind === 'attack-damage' ? spellHitChance(this.enc, actorId, e.id) : undefined,
           });
         }
       }

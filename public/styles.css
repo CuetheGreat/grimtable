@@ -866,7 +866,7 @@ option {
   }
 }
 
-/* ---- combat: the board, with orders and log beside it when there is room ---- */
+/* ---- combat: the board, then what is left of the turn, then the log ---- */
 .gt-main {
   container-type: inline-size;
 }
@@ -890,6 +890,7 @@ option {
   justify-self: end;
 }
 .gt-board3d {
+  isolation: isolate; /* its labels and menus stack among themselves */
   position: relative;
   width: 100%;
   background: var(--pitch);
@@ -900,7 +901,7 @@ option {
   overflow: hidden;
   aspect-ratio: 5 / 3;
   min-height: 440px;
-  max-height: 72vh;
+  max-height: 66vh;
   width: 100%;
   user-select: none;
   -webkit-user-select: none;
@@ -956,6 +957,12 @@ option {
 .gt-floorstage {
   position: relative;
 }
+.gt-flatstage {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
 .gt-floorexit {
   display: flex;
   flex-wrap: wrap;
@@ -967,12 +974,6 @@ option {
 .gt-floorsay > * {
   display: inline !important; /* one running line, not a stack */
   margin: 0 0.35em 0 0 !important;
-}
-.gt-floorroom .gt-plate__body {
-  pointer-events: none; /* labels cover the plates behind them */
-}
-.gt-floorroom .gt-board3d__stage {
-  max-height: 66vh;
 }
 .gt-floorprice {
   color: var(--bone-dim);
@@ -1011,12 +1012,24 @@ option {
   display: grid;
   gap: 0.35rem;
   width: 260px;
+  max-height: 420px; /* the board is never shorter than this; a long spell list scrolls */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.5rem;
   border-radius: 6px;
   background: var(--slab);
   box-shadow:
     0 0 0 2px var(--edge),
     0 6px 0 var(--edge);
+}
+.gt-platemenu__title,
+.gt-platemenu__none {
+  margin: 0;
+  padding: 0 0.2rem;
+  color: var(--bone-dim);
+}
+.gt-platemenu__title b {
+  color: var(--bone);
 }
 .gt-platemenu__who {
   display: flex;
@@ -1314,6 +1327,10 @@ option {
 .gt-plate__body[role='button'] {
   pointer-events: auto;
 }
+/* a foe's label is the foe; a hero's would only hide the squares behind it */
+[data-side='party'].gt-plate__body {
+  pointer-events: none;
+}
 .gt-plate__body[data-down='true'] {
   opacity: 0.55;
 }
@@ -1348,23 +1365,20 @@ option {
 .gt-orders {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.8rem 1.2rem;
-  padding: 0.8rem 0.9rem 1rem;
-}
-.gt-orders__group {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.5rem 0.8rem;
+  padding: 0.5rem 0.7rem 0.7rem;
+  position: sticky; /* in view even when the board is taller than the screen */
+  bottom: 0;
+  z-index: 3;
 }
-.gt-orders__group > .gt-eyebrow {
-  flex-basis: 100%;
-  font-size: 1.15rem;
+.gt-orders__hint {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--bone-dim);
 }
 /* what is left of the turn; spent parts are struck through as well as dimmed */
 .gt-economy {
-  flex-basis: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1372,13 +1386,13 @@ option {
   font-weight: 600;
   color: var(--brass-lit);
 }
+.gt-economy b {
+  color: var(--bone);
+}
 .gt-economy [data-spent='true'] {
   color: var(--ash);
   text-decoration: line-through;
   font-weight: 400;
-}
-.gt-economy .gt-chip {
-  margin-left: auto;
 }
 .gt-foes {
   margin: 0;
@@ -1403,15 +1417,17 @@ option {
 .gt-auto {
   margin-left: auto;
 }
+@container (max-width: 480px) {
+  /* one row of buttons: the strip sits over the board here, so every line counts */
+  .gt-orders {
+    gap: 0.4rem 0.5rem;
+  }
+  .gt-orders :is(.gt-chip, .gt-auto) {
+    padding-inline: 0.6rem;
+    font-size: 0.95rem;
+  }
+}
 @container (min-width: 860px) {
-  .gt-combat {
-    grid-template-columns: minmax(0, max-content) minmax(250px, 1fr);
-    grid-template-rows: auto auto minmax(180px, 1fr);
-    align-items: start;
-  }
-  .gt-combat[data-board='3d'] {
-    grid-template-columns: minmax(0, 1fr) minmax(220px, 250px);
-  }
   .gt-combathead {
     position: relative;
   }
@@ -1424,25 +1440,8 @@ option {
     top: auto; /* heroes start under the top corner here */
     bottom: 0.5rem;
   }
-  .gt-combat.gt-floorroom {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-  }
   .gt-floorsay {
     padding-right: 11rem; /* clear of the board switch */
-  }
-  .gt-combat > .gt-combathead {
-    grid-column: 1 / -1;
-  }
-  .gt-combat > .gt-board {
-    grid-row: 2 / 4;
-  }
-  .gt-orders {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .gt-auto {
-    margin-left: 0;
   }
 }
 

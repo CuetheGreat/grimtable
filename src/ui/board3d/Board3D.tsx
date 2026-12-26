@@ -4,8 +4,8 @@
  * points, intent, floating numbers) over its head. three.js loads on first use.
  *
  * Mouse: point and click, drag to slide, wheel to zoom. Touch: the first tap aims, a second tap
- * on the same square confirms; drag to slide once zoomed in, pinch to zoom. Targets are also
- * buttons, so Tab and Enter work as they do on the flat board.
+ * on the same square confirms, but a creature answers at once; drag to slide once zoomed in, pinch
+ * to zoom. Creatures are also buttons, so Tab and Enter work as they do on the flat board.
  *
  * @module ui/board3d/Board3D
  */
@@ -46,11 +46,13 @@ export function Board3D({
   marks: Marks;
   /** The running cost of the hovered route, pinned to its last square. */
   chip: { square: Square; text: string } | null;
-  /** 'creature' snaps the pointer to whoever it is over; 'square' reads the floor. */
-  /** Anything to show at a square, kept inside the board: a menu, a result. */
-  /** `aside` keeps it to the edge of the board instead of close by. */
+  /**
+   * Anything to show at a square, kept inside the board: a menu, a result.
+   * `aside` keeps it to the edge of the board instead of close by.
+   */
   pinned?: { square: Square; content: ReactNode; aside?: boolean } | null;
-  aiming: 'creature' | 'square' | null;
+  /** 'square' reads the floor; 'walk' does too, but whoever stands in front of it comes first. */
+  aiming: 'walk' | 'square' | null;
   plate: (id: string) => ReactNode;
   describe: (square: Square | null, id: string | null) => string;
   onPoint: (square: Square | null) => void;
@@ -165,6 +167,7 @@ export function Board3D({
     // React listens for wheel passively, and this one has to stop the page scrolling.
     const wheel = (e: WheelEvent) => {
       if (!handle || (e.deltaY > 0 && !handle.zoomed())) return;
+      if ((e.target as Element).closest('.gt-pinned')) return; // a long menu scrolls itself
       e.preventDefault();
       handle.zoom(Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
     };
@@ -199,11 +202,11 @@ export function Board3D({
 
   const read = (e: { clientX: number; clientY: number; target: EventTarget }) => {
     if (!board) return null;
-    const hit = board.pick(e.clientX, e.clientY, aiming === 'creature' ? marks.targets : undefined);
-    // A target's label counts as the target.
+    const hit = board.pick(e.clientX, e.clientY);
+    // A creature's label counts as the creature.
     const label = (e.target as Element).closest<HTMLElement>('[data-piece]')?.dataset.piece;
     const over = pieces.find((p) => p.id === (label ?? hit.id));
-    const square = aiming === 'creature' && over ? { x: over.x, y: over.y } : hit.square;
+    const square = aiming === 'walk' && over && !over.down ? { x: over.x, y: over.y } : hit.square;
     return { square, over };
   };
   const point = (e: PointerEvent) => {
@@ -225,7 +228,10 @@ export function Board3D({
       <div
         ref={wrap}
         className="gt-board3d__stage"
-        style={{ cursor: aiming ? 'crosshair' : undefined, touchAction: zoomed ? 'none' : 'pan-y' }}
+        style={{
+          cursor: aiming === 'square' ? 'crosshair' : undefined,
+          touchAction: zoomed ? 'none' : 'pan-y',
+        }}
         onPointerDown={(e) => {
           fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
           pressed.current = { x: e.clientX, y: e.clientY };
@@ -272,7 +278,8 @@ export function Board3D({
             onHoverFoe(r.over?.side === 'monsters' ? r.over.id : null);
             const again = lastTap.current === here;
             lastTap.current = here;
-            if (aiming === 'square' && !again) return;
+            const someone = aiming === 'walk' && r.over && !r.over.down;
+            if (aiming && !again && !someone) return;
             lastTap.current = null;
           }
           const at = r.square ?? r.over;
