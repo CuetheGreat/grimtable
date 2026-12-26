@@ -79,6 +79,9 @@ import {
   type CheckResultView,
   type Obstacle,
 } from '../rooms/skillCheck';
+import { buildDark } from '../rooms/darkHall';
+import { buildTome } from '../rooms/cursedTome';
+import { buildFaces } from '../rooms/stoneFaces';
 import {
   buildPuzzleObstacles,
   pickPuzzleVariant,
@@ -347,6 +350,10 @@ const lookOf = (b: SrdStatBlock): CreatureLook => ({
   flies: !!b.speed?.fly,
   actions: (b.actions ?? []).map((a) => a.name),
 });
+
+/** Whether a hero has any of these traits, by name or by how its name starts. */
+const hasTrait = (m: Character, names: string[] = []) =>
+  m.traits.some((t) => names.some((n) => t.name.startsWith(n)));
 
 /** A synthetic fallback ally when an SRD slug isn't in the vendored cache. */
 function fallbackAllyBlock(name: string): SrdStatBlock {
@@ -2161,15 +2168,30 @@ export class GameStateManager {
     const lock = variant.id === 'sigil-lock' ? buildLock(`${seed}:lock`, act, heroes) : undefined;
     const vault =
       variant.id === 'vault' ? buildVault(`${seed}:vault`, act, heroes, hasKey) : undefined;
+    const sighted = living.filter((m) => hasTrait(m, variant.nonsenseWithoutTrait));
+    const dark =
+      variant.id === 'hall-of-darkness'
+        ? buildDark(
+            `${seed}:dark`,
+            act,
+            heroes,
+            sighted.map((m) => m.name),
+          )
+        : undefined;
+    const tome = variant.id === 'cursed-tome' ? buildTome(`${seed}:tome`, act, heroes) : undefined;
+    const faces = riddle && buildFaces(`${seed}:faces`, act, heroes);
 
     this.pendingPuzzle = {
       variant: variant.id,
-      stage: riddle ? 'riddle' : (floor ?? hall ?? span ?? lock ?? vault) ? 'board' : 'challenge',
+      stage: 'board',
       floor,
       hall,
       span,
       lock,
       vault,
+      dark,
+      tome,
+      faces,
       riddle,
       obstacles,
       cursor: 0,
@@ -2202,17 +2224,10 @@ export class GameStateManager {
       if (variant.penaltyIfNotClass) return 'nonsense';
     }
     if (variant.advantageTrait) {
-      const hit = pc.traits.some((t) =>
-        variant.advantageTrait!.some((n) => t.name === n || t.name.startsWith(n)),
-      );
-      if (hit) return 'perfect';
+      if (hasTrait(pc, variant.advantageTrait)) return 'perfect';
     }
-    if (variant.nonsenseWithoutTrait) {
-      const canSee = pc.traits.some((t) =>
-        variant.nonsenseWithoutTrait!.some((n) => t.name === n || t.name.startsWith(n)),
-      );
-      if (!canSee) return 'nonsense'; // groping in the black
-    }
+    if (variant.nonsenseWithoutTrait && !hasTrait(pc, variant.nonsenseWithoutTrait))
+      return 'nonsense'; // groping in the black
     return undefined;
   }
 
@@ -2314,8 +2329,8 @@ export class GameStateManager {
     if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
     const board = boardOf(p);
     if (!board || p.stage !== 'board') return { ok: false, error: 'nothing to force' };
-    p.stage = 'challenge';
-    p.floor = p.hall = p.span = p.lock = p.vault = undefined;
+    p.stage = p.riddle ? 'riddle' : 'challenge';
+    p.floor = p.hall = p.span = p.lock = p.vault = p.dark = p.tome = p.faces = undefined;
     p.forced = true;
     return { ok: true, notes: [board.forced] };
   }

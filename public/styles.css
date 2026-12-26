@@ -1184,6 +1184,9 @@ option {
   cursor: pointer;
   box-shadow: inset 0 0 0 3px var(--verd-lit);
 }
+.gt-floor__plate[data-faint='true'] {
+  box-shadow: none;
+}
 .gt-floor__plate[data-roll='true'] {
   box-shadow: inset 0 0 0 3px var(--brass-lit);
 }
@@ -1282,6 +1285,43 @@ option {
 }
 .gt-floor__plate[data-state='count'] {
   color: var(--oxblood-lit);
+}
+/* the Hall of Darkness, the Cursed Tome and the Riddle Door */
+.gt-floornote {
+  color: var(--brass-lit);
+}
+.gt-floor__plate:is([data-state='word'], [data-state='heard'], [data-state='face']) > span {
+  font-size: clamp(0.65rem, 2.2vw, 0.95rem);
+}
+.gt-floor__plate[data-state='heard'] {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--oxblood) 0 5px,
+    var(--slab-2) 5px 12px
+  );
+}
+.gt-floor__plate[data-state='face'] {
+  background: var(--line-lit);
+}
+.gt-floor__plate[data-state='page-blot'] {
+  background: var(--edge);
+}
+.gt-floor__plate[data-state='page-clean'] {
+  background: var(--slab);
+  outline: 2px dashed var(--brass);
+  outline-offset: -4px;
+}
+.gt-floor__plate[data-state='page-rune'] {
+  background: var(--line-lit);
+  color: var(--violet-lit);
+}
+.gt-hall polyline[data-light='hunt'] {
+  stroke: var(--oxblood-lit);
+}
+.gt-words {
+  font-size: 0.27px;
+  font-weight: 600;
+  stroke: none;
 }
 /* a creature's label, pinned over its head: zero-size anchor, body grows up from it */
 .gt-plate {

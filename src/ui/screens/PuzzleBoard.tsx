@@ -14,7 +14,7 @@ import type { GameAction } from '../../game/state/actions';
 import type { BoardEvent, BoardHero } from '../../game/rooms/pressureFloor';
 import { Board3D } from '../board3d/Board3D';
 import { remember, savedBoard, savedLively } from '../board3d/prefs';
-import type { BoardHandle, Field, Marks, Square } from '../board3d/scene';
+import type { BoardHandle, Field, Marks, Piece, Square } from '../board3d/scene';
 import { figureSpec } from '../inventory/InventoryPanel';
 
 /** What every puzzle board shows, whatever its rules. */
@@ -46,10 +46,12 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   /** An approach so plainly right that the menu would be in the way. */
   direct?: (v: V, i: number, h: V['heroes'][number]) => A | null;
   /** Where this hero can do something, when it is not the same for everyone. */
-  reach?: (h: V['heroes'][number]) => number[];
+  reach?: (h: V['heroes'][number], v: V) => number[];
   /** What is on a square, in words. */
   say: (v: V, i: number) => string;
   intro: string;
+  /** What has to stay in view the whole time. */
+  note?: (v: V) => string;
   /** What the danger does, in rooms that get more dangerous. */
   dangerNote?: (v: V) => string;
   /** What a hero who can do no more is doing. */
@@ -63,8 +65,13 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   cell: (v: V, i: number) => { state: string; content: ReactNode };
   /** Drawn across the whole flat board. */
   overlay?: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => ReactNode;
-  /** On the 3D board, keep the menu to the edge: what it would do shows all over the board. */
-  aside?: boolean;
+  /** The marks light up only what is easy to get to, not all that can be tried. */
+  sorted?: boolean;
+  /** Whoever else is on the board. */
+  others?: (v: V) => Piece[];
+  /** Keep the menu to the edge of the 3D board: what it would do shows all over it. `far` is the
+   * edge away from the square, on either board, where what is beside the square is to be read. */
+  aside?: boolean | 'far';
   /** On the flat board, open the menu under this many rows: they are needed to choose by. */
   below?: (v: V) => number;
   /** Where things on a square really stand on the 3D board, when that is not its middle. */
@@ -167,12 +174,16 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
         for (const h of floor.heroes)
           if (!h.down)
             walk(h.name, [
-              h.name === e.who ? e.square : settled.heroes.find((s) => s.name === h.name)!.square,
+              h.name === e.who ? e.path[e.path.length - 1] : settled.heroes.find((s) => s.name === h.name)!.square,
               h.square,
             ]);
       });
     else if (e.path[e.path.length - 1] !== end)
       later(t, () => walk(e.who, e.path.slice(e.path.lastIndexOf(end)).reverse()));
+    if (e.others && !e.crossed) {
+      later(t, () => e.others!.forEach((o) => walk(o.id, o.path)));
+      t += Math.max(...e.others.map((o) => 135 * (o.path.length - 1)));
+    }
     later(t + (e.crossed ? kind.linger + 700 : 260), () => setSeen(n));
     return () => timers.forEach(clearTimeout);
     // One event, one playback: re-renders part-way through must not start it again.
@@ -188,7 +199,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
 
   const free: V['heroes'] = floor.heroes.filter((h) => !h.down && !h.holding);
   const hero: V['heroes'][number] | undefined = free.find((h) => h.name === who) ?? free[0];
-  const reach = (hero && kind.reach?.(hero)) ?? floor.reach;
+  const reach = (hero && kind.reach?.(hero, floor)) ?? floor.reach;
   const rolling = playing && !landed && !!floor.last?.roll;
   const canTry = (i: number) => !crossed && !rolling && !!hero && reach.includes(i);
   /** The square being weighed up: its menu is open, or the pointer or focus is on it. */
@@ -223,6 +234,9 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
     return [kind.say(now, i), ...here].filter(Boolean).join(', ');
   };
   const tiles = asked != null ? kind.tiles?.(floor, asked) : undefined;
+  const refused = (a: A) => kind.refuse(floor, asked!, a, free.length, hero!);
+  /** Focus has to land inside the menu, or Escape cannot close it. */
+  const first = hero && asked != null ? kind.acts(floor, asked).find((a) => !refused(a)) : undefined;
   const menu = hero && asked != null && canTry(asked) && (
     <div
       className="gt-platemenu"
@@ -240,6 +254,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             key={h.name}
             className="gt-tool"
             aria-pressed={h.name === hero.name}
+            autoFocus={h.name === hero.name && !first && !tiles?.some((t) => !t.no)}
             onClick={() => setWho(h.name)}
           >
             {h.name}
@@ -265,13 +280,13 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
           ))}
         </div>
       )}
-      {kind.acts(floor, asked).map((a, k) => {
-        const no = kind.refuse(floor, asked, a, free.length, hero);
+      {kind.acts(floor, asked).map((a) => {
+        const no = refused(a);
         return (
           <button
             key={`${asked}${a}`}
             className="gt-choice"
-            autoFocus={k === 0 && !tiles?.length}
+            autoFocus={a === first && !tiles?.some((t) => !t.no)}
             disabled={!!no}
             onClick={() => attempt(asked, a)}
             onFocus={() => setAct(a)}
@@ -290,7 +305,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
   // What just happened, said where it happened. The full account is in the line over the board.
   const verdict = asked == null && last && !crossed && (last.roll || last.damage > 0) && (
     <p key={last.n} className="gt-verdict" data-good={last.roll?.success} aria-hidden="true">
-      {last.roll!.success ? 'Made it' : `Failed, ${last.damage} damage`}
+      {last.roll!.success ? 'Made it' : last.damage ? `Failed, ${last.damage} damage` : 'Failed'}
     </p>
   );
   const pinned = menu
@@ -313,6 +328,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             </strong>
           )}
           {playing && !landed ? <p>{floor.last!.who} moves…</p> : last ? log : <p>{kind.intro}</p>}
+          {kind.note && !crossed && <p className="gt-floornote">{kind.note(now)}</p>}
           {last && !crossed && floor.danger > 0 && kind.dangerNote && (
             <p className="gt-floorprice">
               Danger {floor.danger}: {kind.dangerNote(floor)}
@@ -353,6 +369,8 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
                   // Nothing here to say or do: not worth a stop on the way.
                   tabIndex={canTry(i) || say(i) ? undefined : -1}
                   data-reach={canTry(i)}
+                  // Something can be done there, but not what is lit up as easy.
+                  data-faint={canTry(i) && kind.sorted && !marks.reach?.has(i)}
                   data-roll={canTry(i) && marks.provoke?.has(i)}
                   aria-label={`Row ${sq(i).y + 1}, column ${sq(i).x + 1}. ${say(i)}`}
                   aria-disabled={
@@ -380,7 +398,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
                 className="gt-pinned"
                 data-below={pinnedRow < floor.height / 2 || (!!menu && !!kind.below)}
                 style={{
-                  left: `clamp(${menu ? 136 : 80}px, ${((pinned.square.x + 0.5) / W) * 100}%, 100% - ${menu ? 136 : 80}px)`,
+                  left: `clamp(${menu ? 136 : 80}px, ${menu && kind.aside === 'far' ? 100 : ((pinned.square.x + 0.5) / W) * 100}%, 100% - ${menu ? 136 : 80}px)`,
                   top: `${((menu && kind.below ? kind.below(floor) : pinnedRow + (pinnedRow < floor.height / 2 ? 1 : 0)) / floor.height) * 100}%`,
                 }}
               >
@@ -399,14 +417,17 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
               hazards: [],
               ...kind.field(floor),
             }}
-            pieces={heroes.map((h) => ({
-              id: h.name,
-              side: 'party',
-              ...sq(h.square),
-              size: 1,
-              down: h.down,
-              model: { hero: figureSpec(party.members.find((m) => m.name === h.name)!) },
-            }))}
+            pieces={[
+              ...heroes.map((h): Piece => ({
+                id: h.name,
+                side: 'party',
+                ...sq(h.square),
+                size: 1,
+                down: h.down,
+                model: { hero: figureSpec(party.members.find((m) => m.name === h.name)!) },
+              })),
+              ...(kind.others?.(playing ? settled : floor) ?? []),
+            ]}
             marks={{
               reach: (playing && !landed) || crossed ? NONE : new Set(reach.filter(canTry)),
               provoke: NONE,

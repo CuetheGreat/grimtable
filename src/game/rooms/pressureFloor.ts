@@ -38,6 +38,8 @@ export interface BoardEvent<Act extends string = string> {
   square: number;
   /** Squares walked, start included, ending on `square` (or beside it, to study). */
   path: number[];
+  /** Whoever else moved because of it, once the die was down. */
+  others?: Array<{ id: string; path: number[] }>;
   roll?: { skill: string; natural: number; total: number; dc: number; success: boolean };
   /** Percent of maximum hit points spikes or darts take, before the caller applies it. */
   hurtPct: number;

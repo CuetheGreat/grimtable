@@ -13,6 +13,7 @@ import { GameStateManager } from '../../src/game/state/GameStateManager';
 import { isLit, waysThrough, type MirrorHall } from '../../src/game/rooms/mirrorHall';
 import { setAct, type CodeVault } from '../../src/game/rooms/codeVault';
 import { solveLock, type SigilLock } from '../../src/game/rooms/sigilLock';
+import type { StoneFaces } from '../../src/game/rooms/stoneFaces';
 import type { PuzzleVariantId } from '../../src/game/rooms/puzzles';
 
 beforeAll(() => {
@@ -398,6 +399,87 @@ describe('GameStateManager — puzzle rooms', () => {
       expect(party.members.some((m) => m.inventory.some((i) => i.name === 'Vault Key'))).toBe(false);
       expect((await gsm.execute({ type: 'puzzleClaim', index: 2 })).notes!.join()).toContain(reward!.choices![2].name);
       expect(gsm.snapshot().phase).toBe('exploration');
+    }
+  });
+
+  /** Walk into `variant` with a party that seldom fails, checking what the screen is given. */
+  async function board(seed: string, variant: PuzzleVariantId) {
+    const { gsm, targetId } = await puzzleFixture(seed, variant, 30);
+    await gsm.execute({ type: 'move', roomId: targetId });
+    const v = gsm.snapshot().puzzle!;
+    expect(v.stage).toBe('board');
+    expect(JSON.parse(JSON.stringify(v))).toEqual(v);
+    return gsm;
+  }
+  const tries = (gsm: GameStateManager) =>
+    gsm.availableActions().filter((a) => a.type === 'puzzleTry');
+  function paidInFull(gsm: GameStateManager) {
+    const { reward } = gsm.snapshot().puzzle!;
+    expect(reward!.outcome).toBe('full');
+    expect(reward!.text).not.toMatch(/\(common\)|Potion/);
+  }
+
+  test('pulling the chain and reaching the door of the Hall of Darkness pays real gear', async () => {
+    for (const seed of ['hd-1', 'hd-2', 'hd-3']) {
+      const gsm = await board(seed, 'hall-of-darkness');
+      for (let n = 0; n < 60 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
+        const v = gsm.snapshot().puzzle!.dark!;
+        const goal = v.barred ? v.hunter.den : v.door;
+        const far = new Map([[goal, 0]]);
+        for (const [i, d] of far)
+          for (let j = 0; j < v.width * v.height; j++) {
+            const beside =
+              Math.abs((i % v.width) - (j % v.width)) <= 1 &&
+              Math.abs(Math.floor(i / v.width) - Math.floor(j / v.width)) <= 1;
+            if (beside && !far.has(j) && !v.pillars.includes(j)) far.set(j, d + 1);
+          }
+        const [best] = tries(gsm)
+          .filter((a) => a.act !== 'throw' && far.has(a.square))
+          .sort((a, b) => far.get(a.square)! - far.get(b.square)!);
+        expect((await gsm.execute(best)).ok).toBe(true);
+      }
+      paidInFull(gsm);
+    }
+  });
+
+  test('reading every rune of the Cursed Tome pays real gear', async () => {
+    for (const seed of ['ct-1', 'ct-2', 'ct-3']) {
+      const gsm = await board(seed, 'cursed-tome');
+      for (let n = 0; n < 60 && gsm.snapshot().puzzle!.stage === 'board'; n++) {
+        const all = tries(gsm);
+        const next = all.find((a) => a.act === 'trace') ?? all.find((a) => a.act === 'leap');
+        expect((await gsm.execute(next!)).ok).toBe(true);
+      }
+      paidInFull(gsm);
+    }
+  });
+
+  test('naming the right face at the Riddle Door pays real gear, and the view never says which', async () => {
+    for (const seed of ['rd-1', 'rd-2', 'rd-3']) {
+      const gsm = await board(seed, 'riddle');
+      const v = gsm.snapshot().puzzle!;
+      expect(v.riddle).toBeFalsy(); // kept for whoever forces the door
+      expect(v.faces!.keeper).toBeNull();
+      expect(v.faces!.liars).toEqual(expect.any(Number)); // how many, not who
+      // @ts-expect-error — private
+      const { keeper } = gsm.pendingPuzzle.faces as StoneFaces;
+      const { square } = v.faces!.faces[keeper];
+      await gsm.execute({ type: 'puzzleTry', pcName: 'Wren', act: 'name', square });
+      paidInFull(gsm);
+    }
+  });
+
+  test('forcing the three newest rooms swaps the board for what they used to be', async () => {
+    for (const [variant, stage] of [
+      ['hall-of-darkness', 'challenge'],
+      ['cursed-tome', 'challenge'],
+      ['riddle', 'riddle'],
+    ] as const) {
+      const gsm = await board(`force-${variant}`, variant);
+      await gsm.execute({ type: 'puzzleForce' });
+      const v = gsm.snapshot().puzzle!;
+      expect(v.stage).toBe(stage);
+      expect(v.dark ?? v.tome ?? v.faces).toBeUndefined();
     }
   });
 });

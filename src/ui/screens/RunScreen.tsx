@@ -44,7 +44,17 @@ import { KeybindProvider, useKeybind } from '../keybinds/KeybindProvider';
 import { MapPanel, MapButton, OverlayButton } from '../keybinds/MapPanel';
 import { Board3D } from '../board3d/Board3D';
 import { PuzzleBoard } from './PuzzleBoard';
-import { FLOOR_KIND, HALL_KIND, LOCK_KIND, SPAN_KIND, VAULT_KIND } from './puzzleKinds';
+import {
+  DARK_KIND,
+  FACES_KIND,
+  FLOOR_KIND,
+  HALL_KIND,
+  LOCK_KIND,
+  SPAN_KIND,
+  TOME_KIND,
+  VAULT_KIND,
+  boardIn,
+} from './puzzleKinds';
 import { asShown, hpLoss } from '../board3d/playback';
 import { remember, savedBoard, savedLively } from '../board3d/prefs';
 import type { BoardHandle } from '../board3d/scene';
@@ -180,9 +190,7 @@ export function RunScreen() {
               <RoomBand kind={headerKind} title={headerTitle} />
 
               {/* A puzzle on a board shows its own, once the die has landed; a fight has them below. */}
-              {!(snapshot.puzzle?.floor ?? snapshot.puzzle?.hall ?? snapshot.puzzle?.span ?? snapshot.puzzle?.lock ?? snapshot.puzzle?.vault) &&
-                !inCombat &&
-                notesFeed}
+              {!boardIn(snapshot.puzzle) && !inCombat && notesFeed}
 
               {roster.length > 0 && <MonsterRoster monsters={roster} />}
 
@@ -2890,7 +2898,7 @@ function PuzzleRoomView() {
   const { snapshot, party, notes, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.puzzle) return null;
   const p = snapshot.puzzle;
-  if ((p.floor || p.hall || p.span || p.lock || p.vault) && party) {
+  if (boardIn(p) && party) {
     const shared = {
       party,
       execute,
@@ -2926,7 +2934,13 @@ function PuzzleRoomView() {
           </button>
         )),
     };
-    return p.vault ? (
+    return p.dark ? (
+      <PuzzleBoard kind={DARK_KIND} view={p.dark} {...shared} />
+    ) : p.tome ? (
+      <PuzzleBoard kind={TOME_KIND} view={p.tome} {...shared} />
+    ) : p.faces ? (
+      <PuzzleBoard kind={FACES_KIND} view={p.faces} {...shared} />
+    ) : p.vault ? (
       <PuzzleBoard kind={VAULT_KIND} view={p.vault} {...shared} />
     ) : p.lock ? (
       <PuzzleBoard kind={LOCK_KIND} view={p.lock} {...shared} />
