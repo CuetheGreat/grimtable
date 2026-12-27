@@ -95,6 +95,27 @@ import {
   type Kin,
 } from '../../game/rooms/camp';
 import {
+  MARKET_CHECK,
+  RIVAL,
+  SPOTS,
+  STALLS,
+  WATCHMAN,
+  baitsFor,
+  isOpen,
+  litBy,
+  marketRefusal,
+  owes,
+  partsOf,
+  sellsFor,
+  stallAt,
+  trailOf,
+  watched,
+  type MarketAct,
+  type MarketHero,
+  type MarketView,
+  type Wanted,
+} from '../../game/rooms/market';
+import {
   FORGE_CHECK,
   HEATS,
   IMP_NAME,
@@ -111,6 +132,7 @@ import {
   type ForgeBoardView,
   type SmithHero,
 } from '../../game/rooms/forge';
+import type { Piece } from '../board3d/scene';
 import { TUNING } from '../../game/config/tuning';
 import { TRAY_ROW } from '../board3d/hoard';
 import type { PuzzleView } from '../../game/rooms/puzzles';
@@ -118,7 +140,7 @@ import type { RoomKind } from './PuzzleBoard';
 
 /** The room's board, whichever it has, until the party forces its way past it. */
 export const boardIn = (p: PuzzleView | null | undefined) =>
-  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard ?? p?.camp ?? p?.forge;
+  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard ?? p?.camp ?? p?.forge ?? p?.market;
 
 export const FLOOR_KIND: RoomKind<PlateAct, FloorView> = {
   acts: () => ['step', 'brace', 'study'],
@@ -1281,4 +1303,169 @@ export const FORGE_KIND: RoomKind<ForgeAct, ForgeBoardView> = {
       : { state: 'bare', content: null };
   },
   tag: (_, h) => ((h as SmithHero).busy ? <b>rests</b> : null),
+};
+
+const { BELLS, HAGGLE_OFF, HAGGLE_UP } = TUNING.MARKET;
+const WANTED_NAMES: Record<Wanted, string> = {
+  weapon: 'Weapons',
+  armor: 'Armor',
+  trinket: 'Trinkets',
+  potion: 'Potions',
+};
+const wantedName = (w: Wanted) => WANTED_NAMES[w].toLowerCase();
+const bells = (n: number) => `${n} ${n === 1 ? 'bell' : 'bells'}`;
+const wareAt = (v: MarketView, i: number) => {
+  const ware = v.wares[stallAt(i)];
+  return isOpen(v) && ware && !ware.gone ? ware : null;
+};
+const rivalAt = (v: MarketView, i: number) =>
+  isOpen(v) && v.rival.target != null && i === v.rival.square;
+const person = (v: MarketView, id: string, square: number, name: string): Piece => ({
+  id,
+  side: 'monsters',
+  x: square % v.width,
+  y: Math.floor(square / v.width),
+  size: 1,
+  down: false,
+  model: { creature: { name, type: 'humanoid', size: 'Medium', flies: false, actions: [] } },
+});
+
+export const MARKET_KIND: RoomKind<MarketAct, MarketView> = {
+  acts: (v, i, h) => {
+    if (i === SPOTS.shelf) return v.stock.map((_, k): MarketAct => `buy:${k}`);
+    // Each hero offers their own things, and those of anyone who cannot speak up.
+    const theirs = (kind: Wanted | null, does: 'sell' | 'trade' | 'bait') =>
+      v.goods.flatMap((g, k): MarketAct[] =>
+        (g.who === h.name || !v.heroes.some((o) => o.name === g.who && !o.down)) &&
+        (!kind || g.kind === kind)
+          ? [`${does}:${k}`]
+          : [],
+      );
+    if (i === SPOTS.scales) return theirs(null, 'sell');
+    if (rivalAt(v, i)) return ['delay', ...theirs(v.rival.wants, 'bait')];
+    const ware = wareAt(v, i);
+    return ware ? ['take', ...theirs(ware.wants, 'trade'), 'haggle', 'steal'] : [];
+  },
+  name: (a, v) => {
+    const { does, k } = partsOf(a);
+    if (does === 'buy') return v.stock[k].item.name;
+    if (does === 'sell') return v.goods[k].name;
+    if (does === 'trade') return `Trade ${v.goods[k].name}`;
+    if (does === 'bait') return `Offer ${v.goods[k].name}`;
+    return { take: 'Buy it', haggle: 'Haggle', steal: 'Steal it', delay: 'Keep them talking' }[does];
+  },
+  odds: (v, h, i, a) => {
+    const { does, k } = partsOf(a);
+    if (does === 'buy') return `${v.stock[k].price} gp`;
+    if (does === 'sell') return `+${sellsFor(v, v.goods[k])} gp`;
+    if (does === 'bait') return `+${baitsFor(v, v.goods[k])} gp`;
+    if (does === 'take') return `${wareAt(v, i)!.price} gp`;
+    if (does === 'trade') {
+      const rest = owes(wareAt(v, i)!, v.goods[k]);
+      return rest ? `and ${rest} gp` : 'straight swap';
+    }
+    return `${MARKET_CHECK[does].skill} ${h.odds[does]}%`;
+  },
+  price: (v, _, i, a) => {
+    const { does, k } = partsOf(a);
+    const good = v.goods[k];
+    const worn = good?.worn ? 'In use now. ' : '';
+    if (does === 'buy') return v.stock[k].item.note;
+    if (does === 'sell') {
+      const short = sellsFor(v, good) < Math.floor(good.worth * TUNING.MARKET.SELL);
+      return `${worn}${short ? 'All the coin they have left' : 'Half its worth'}.`;
+    }
+    if (does === 'bait') return `${worn}They pay, walk off with it, and lose a bell.`;
+    if (does === 'delay') return 'They lose a bell. Fail, and they take no notice.';
+    const ware = wareAt(v, i)!;
+    if (does === 'take') return `${ware.item.name}. ${ware.item.note}`;
+    if (does === 'trade') return `${worn}Taken at its full worth, ${good.worth} gp. No change given.`;
+    if (does === 'haggle')
+      return `${Math.round(ware.price * (1 - HAGGLE_OFF))} gp if it goes well, ${Math.round(ware.price * (1 + HAGGLE_UP))} gp if not. One try.`;
+    return 'Free, if nobody sees. Get caught, and the stalls shut and somebody comes after you. One try.';
+  },
+  refuse: (v, i, a, _, h) => marketRefusal(v, h.name, a, i),
+  say: (v, i) => {
+    if (i === SPOTS.shelf)
+      return v.stock.length ? `The shelf, ${v.stock.length} for sale` : 'The shelf, sold out';
+    if (i === SPOTS.keeper) return 'Shopkeeper';
+    if (i === SPOTS.scales) return `Scales, to sell on. The shopkeeper has ${v.purse} gp`;
+    if (i === SPOTS.bell) return `The bell, ${bells(v.bells)} left`;
+    if (i === WATCHMAN.square) return WATCHMAN.name;
+    if (rivalAt(v, i)) return `${RIVAL}, after ${wantedName(v.rival.wants)}`;
+    if (stallAt(i) < 0) return '';
+    const ware = wareAt(v, i);
+    if (!ware) return 'An empty stall';
+    const seen = watched(v) === stallAt(i) ? ', watched' : '';
+    return `${ware.item.name}, ${ware.price} gp. The keeper wants ${wantedName(ware.wants)}${seen}`;
+  },
+  intro:
+    'The counter on the left buys and sells, any time. The stalls have better things, for four bells or until the rival gets there. Each hero has one turn a bell at the stalls. A keeper takes what they want at its full worth, and the rival will stop for something they like.',
+  note: (v) => {
+    if (!isOpen(v)) return `The stalls are shut. The counter is still open. You have ${v.gold} gp.`;
+    const { target, legs, held } = v.rival;
+    const look = (later: number) => v.wares[watched(v, later) ?? -1]?.item.name;
+    return [
+      `${bells(v.bells)} left.`,
+      target == null
+        ? 'The rival has gone home.'
+        : held
+          ? 'The rival is held up.'
+          : `The rival gets to the ${v.wares[target].item.name} in ${bells(legs)}. They like ${wantedName(v.rival.wants)}.`,
+      look(0) && `The watchman is on the ${look(0)}${look(1) ? `, then the ${look(1)}` : ''}.`,
+      `You have ${v.gold} gp.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  },
+  // The counter serves anybody: only the stalls want a hero with a turn left.
+  ready: (h, asked) =>
+    asked === SPOTS.shelf || asked === SPOTS.scales || !(h as MarketHero).busy,
+  hurt: 'Fire fire',
+  linger: 0,
+  aside: true,
+  below: () => 1, // a full pack makes a long menu
+  named: true,
+  exits: (v) => [
+    ...(isOpen(v) ? [{ action: { type: 'passBell' } as const, label: 'Next bell' }] : []),
+    { action: { type: 'leaveShop' }, label: 'Leave the market' },
+  ],
+  others: (v) => [
+    person(v, WATCHMAN.name, WATCHMAN.square, 'Guard'),
+    ...(v.rival.target != null && !v.shut ? [person(v, RIVAL, v.rival.square, 'Spy')] : []),
+  ],
+  field: () => ({ market: true, dark: true }),
+  marks: (v) => ({
+    market: v,
+    words: v.wares.flatMap((ware, k) =>
+      wareAt(v, STALLS[k])
+        ? [
+            {
+              square: STALLS[k] + 1 + v.width,
+              wide: 1,
+              text: WANTED_NAMES[ware.wants],
+              color: 'bone',
+            },
+          ]
+        : [],
+    ),
+  }),
+  cell: (v, i) => {
+    const word = (content: string) => ({
+      state: litBy(v).includes(i) ? 'watched' : 'word',
+      content,
+    });
+    if (rivalAt(v, i)) return { state: 'heard', content: RIVAL };
+    if (i === SPOTS.shelf) return word('Buy');
+    if (i === SPOTS.scales) return word('Sell');
+    if (i === SPOTS.keeper) return word('Counter');
+    if (i === SPOTS.bell) return word(`Bell ${v.bells}/${BELLS}`);
+    if (i === WATCHMAN.square) return word(WATCHMAN.name);
+    const ware = wareAt(v, i);
+    if (ware)
+      return word(i === STALLS[stallAt(i)] ? `Wants ${wantedName(ware.wants)}` : ware.item.name);
+    if (trailOf(v).includes(i)) return word('· · ·');
+    return { state: litBy(v).includes(i) ? 'watched' : 'bare', content: null };
+  },
+  tag: (_, h) => ((h as MarketHero).busy ? <b>done</b> : null),
 };

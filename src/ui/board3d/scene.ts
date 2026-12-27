@@ -46,6 +46,7 @@ import type { FacesView } from '../../game/rooms/stoneFaces';
 import type { CampView } from '../../game/rooms/camp';
 import type { ForgeBoardView } from '../../game/rooms/forge';
 import type { HoardView } from '../../game/rooms/hoard';
+import { litBy, type MarketView } from '../../game/rooms/market';
 import type { HallView, Point } from '../../game/rooms/mirrorHall';
 import type { FloorView } from '../../game/rooms/pressureFloor';
 import type { CreatureLook } from '../../game/state/GameStateManager';
@@ -69,6 +70,7 @@ import { makeFaces } from './faces';
 import { makeCamp } from './camp';
 import { makeForge } from './forge';
 import { makeHoard } from './hoard';
+import { makeMarket } from './market';
 import { makeMirrors } from './mirrors';
 import { mix, paintCourses, paintGround, roughen } from './floor';
 import { loadKit, type Kit } from './kit';
@@ -109,6 +111,8 @@ export interface Field {
   camp?: boolean;
   /** A smithy: `Marks.forge` says what is on the anvil and how hot it is. */
   forge?: boolean;
+  /** A goblin market: `Marks.market` says what is left on its stalls. */
+  market?: boolean;
   /** Little light to see by. */
   dark?: boolean;
 }
@@ -158,6 +162,7 @@ export interface Marks {
   hoard?: HoardView;
   camp?: CampView;
   forge?: ForgeBoardView;
+  market?: MarketView;
 }
 export interface Pick {
   square: Square | null;
@@ -785,6 +790,7 @@ export function mountBoard(
     if (marks?.plates) paintPlates(marks.plates);
     if (marks?.slabs) paintSlabs(marks.slabs);
     if (marks?.ink) paintPage(marks.ink);
+    for (const i of marks?.market ? litBy(marks.market) : []) fill(i, 'brass-lit', 0.42);
     for (const s of marks?.words ?? []) {
       if (s.wide > 1) for (let k = 0; k < s.wide; k++) fill(s.square + k, 'edge', 0.5);
       write(s.square, s.wide, s.text, s.color);
@@ -993,6 +999,7 @@ export function mountBoard(
   const hoard = field.hoard && makeHoard(scene, W, H, dressed);
   const camp = field.camp && makeCamp(scene, W, track);
   const forge = field.forge && makeForge(scene, W);
+  const market = field.market && makeMarket(scene, W);
   let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
@@ -1259,7 +1266,10 @@ export function mountBoard(
       aim(d, home);
       const inside = [-0.4, W + 0.4].every((x) =>
         [0, H + 0.4].every((z) =>
-          [lowest - 0.7, highest + (field.vault && z === 0 ? DOOR : 1.2)].every((y) => {
+          [
+            lowest - 0.7,
+            highest + (z > 0 ? 1.2 : field.vault ? DOOR : field.market ? 1.75 : 1.2),
+          ].every((y) => {
             const p = at(x, y, z).project(camera);
             // The names over the heads in the back row need room too.
             return Math.abs(p.x) < 0.985 && p.y > -0.985 && p.y < 0.84;
@@ -1374,6 +1384,7 @@ export function mountBoard(
       if (hoard && next.hoard) hoard.show(next.hoard);
       if (camp && next.camp) camp.show(next.camp, lively);
       if (forge && next.forge) forge.show(next.forge);
+      if (market && next.market) market.show(next.market);
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
@@ -1381,7 +1392,9 @@ export function mountBoard(
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
       // What stands on the ground is in front of the squares behind it.
-      const over = mirrors?.under(ray) ?? (rings || vault || faces || hoard || camp || forge || undefined)?.under(ray);
+      const over =
+        mirrors?.under(ray) ??
+        (rings || vault || faces || hoard || camp || forge || market || undefined)?.under(ray);
       const i = over ?? (face == null ? null : owner[face >> 1]);
       let id: string | null = null;
       let best = Infinity;

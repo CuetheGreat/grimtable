@@ -23,7 +23,7 @@ import {
   type ShopEntry,
 } from '../loot/generate';
 import { consumeFromParty, applyConsumable } from '../loot/consumables';
-import { MAGIC_ITEMS, type MagicItem, type Rarity } from '../loot/magicItems';
+import { MAGIC_ITEMS, itemValue, type MagicItem, type Rarity } from '../loot/magicItems';
 import {
   armorClass,
   equipBlocker,
@@ -122,6 +122,15 @@ import {
   type LayAct,
   type Work,
 } from '../rooms/forge';
+import {
+  buildMarket,
+  goodsOf,
+  isOpen,
+  passBell,
+  type Good,
+  type Market,
+  type MarketEvent,
+} from '../rooms/market';
 import { buildHoard, isAwake, tookPrize, type Hoard, type Prize } from '../rooms/hoard';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
@@ -151,7 +160,8 @@ export type Spoil =
 
 /** Something the party did that the dungeon will answer. */
 export interface Mark {
-  kind: 'hunted';
+  /** Hunted for what was taken, or wanted for trying. */
+  kind: 'hunted' | 'wanted';
   /** Who is coming. */
   slug: string;
   name: string;
@@ -183,7 +193,6 @@ export interface RunSnapshot {
   stats: RunStats;
   pendingEncounter: BuiltEncounter | null;
   gold: number;
-  shop: ShopEntry[];
   /** The active event room's offer (null unless `phase === 'event'`). */
   event: DungeonEventView | null;
   /** The active god trial (null unless `phase === 'god'`). */
@@ -576,7 +585,6 @@ export class GameStateManager {
       stats: { ...this.stats },
       pendingEncounter: this.pendingEncounter,
       gold: this.party.gold,
-      shop: this.phase === 'shop' ? this.shopStock : [],
       event:
         this.phase === 'event' && this.pendingEventId
           ? eventView(eventById(this.pendingEventId)!, this.party)
@@ -593,8 +601,7 @@ export class GameStateManager {
       emberstone: this.emberstone,
       forge: this.phase === 'forge' ? this.forgeView() : null,
       puzzle:
-        (this.phase === 'puzzle' || this.phase === 'rest' || this.phase === 'forge') &&
-        this.pendingPuzzle
+        ['puzzle', 'rest', 'forge', 'shop'].includes(this.phase) && this.pendingPuzzle
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
@@ -1114,10 +1121,10 @@ export class GameStateManager {
         ];
       case 'shop':
         return [
-          ...this.shopStock
-            .map((e, index) => ({ e, index }))
-            .filter(({ e }) => e.price <= this.party.gold)
-            .map(({ index }) => ({ type: 'buy' as const, index })),
+          ...(this.pendingPuzzle ? this.boardActions(this.pendingPuzzle) : []),
+          ...(this.pendingPuzzle?.market && isOpen(this.pendingPuzzle.market.state)
+            ? [{ type: 'passBell' as const }]
+            : []),
           { type: 'leaveShop' as const },
         ];
       case 'event': {
@@ -1328,9 +1335,10 @@ export class GameStateManager {
         this.pendingPuzzle = null;
         this.phase = 'exploration';
         return { ok: true };
-      case 'buy':
-        return this.buy(action.index);
+      case 'passBell':
+        return this.passBell();
       case 'leaveShop':
+        this.pendingPuzzle = null;
         this.phase = 'exploration';
         this.shopStock = [];
         return { ok: true };
@@ -1550,7 +1558,11 @@ export class GameStateManager {
       const hunt = this.marks.find((m) => m.due <= next.floor);
       if (hunt) {
         this.marks = this.marks.filter((m) => m !== hunt);
-        notes.push(`${hunt.name} has found you. It wants back what you took.`);
+        notes.push(
+          hunt.kind === 'wanted'
+            ? `${hunt.name} has found you. The market does not forget a thief.`
+            : `${hunt.name} has found you. It wants back what you took.`,
+        );
       }
       const target = floorDifficulty(
         this.partyLevel(),
@@ -1583,11 +1595,11 @@ export class GameStateManager {
         rollShop(`${this.seed}:${roomId}`, this.avgLevel()),
         this.party,
       );
-      this.phase = 'shop';
+      this.enterMarket();
       const haggled = this.party.members.some((m) => (m.feats ?? []).includes('Crafter'));
       notes.push(
-        `A wandering merchant. Party gold: ${this.party.gold} gp.` +
-          (haggled ? ' Your Crafter talks the merchant down (−20%).' : ''),
+        'A goblin market. The counter buys and sells. The stalls have better, and you are not the only one looking.' +
+          (haggled ? ' Your Crafter talks every price down (−20%).' : ''),
       );
     } else if (next.kind === 'shrine') {
       next.hydrated = true;
@@ -2597,7 +2609,7 @@ export class GameStateManager {
 
   private async puzzleTry(pcName: string, act: BoardAct, square: number): Promise<ActionResult> {
     const p = this.pendingPuzzle;
-    if (!p || !['puzzle', 'rest', 'forge'].includes(this.phase))
+    if (!p || !['puzzle', 'rest', 'forge', 'shop'].includes(this.phase))
       return { ok: false, error: 'not at a puzzle' };
     const board = boardOf(p);
     if (!board || p.stage !== 'board') return { ok: false, error: 'not on a board' };
@@ -2612,6 +2624,7 @@ export class GameStateManager {
     );
     const notes = [event.text];
     if (p.forge && act.startsWith('lay:')) this.payForWork(p.forge, act as LayAct);
+    if (p.market) notes.push(...(await this.settleDeal(event as MarketEvent)));
     if (event.hurtPct) {
       const pc = this.party.members.find((m) => m.name === pcName)!;
       // The last hero able to act is hurt but never dropped: the room always has a way on.
@@ -3299,7 +3312,10 @@ export class GameStateManager {
     if (!this.spendCharge('fate')) return { ok: false, error: 'the token is spent' };
     const seed = `${this.seed}:${this.currentRoomId}:fate`;
     if (this.phase === 'spoils') this.pendingSpoils = this.rollSpoils(seed);
-    else this.shopStock = crafterDiscount(rollShop(seed, this.avgLevel()), this.party);
+    else {
+      this.shopStock = crafterDiscount(rollShop(seed, this.avgLevel()), this.party);
+      this.stockMarket();
+    }
     return { ok: true, notes: ['The token turns. Something else was here all along.'] };
   }
 
@@ -3474,30 +3490,102 @@ export class GameStateManager {
     return notes;
   }
 
-  private buy(index: number): ActionResult {
-    if (this.phase !== 'shop') return { ok: false, error: 'not at a shop' };
-    const entry = this.shopStock[index];
-    if (!entry) return { ok: false, error: 'no such item' };
-    if (!this.party.spendGold(entry.price)) return { ok: false, error: 'not enough gold' };
-    this.shopStock = this.shopStock.filter((_, i) => i !== index);
-    const { recipient, equipped } = awardItem(this.party, entry.item);
-    const oathNotes =
-      this.oath?.kind === 'no-shop' &&
-      actOf(this.floor, this.map.floors.length) === this.oath.actSworn
-        ? this.breakOath()
-        : [];
-    return {
-      ok: true,
-      notes: [
-        ...oathNotes,
-        `Bought ${entry.item.name} for ${entry.price} gp → ${recipient}${equipped ? ' [equipped]' : ''}.`,
-      ],
+  /* -- the Goblin Market (docs/core-gameplay-design.md §21) -- */
+
+  /** Set out the stalls, or go back to them as they were saved. */
+  private enterMarket(saved?: Market): void {
+    const seed = `${this.seed}:${this.currentRoomId}`;
+    this.pendingPuzzle = {
+      ...this.plainBoard('goblin-market', 1), // the pressure is the rival and the bell, not the rolls
+      market: {
+        state:
+          saved ??
+          buildMarket(
+            seed,
+            this.party.members.filter((m) => !m.isDead()).map((m) => m.name),
+            crafterDiscount(this.stallWares(seed), this.party),
+            this.partyLevel(),
+          ),
+        stock: [],
+        goods: [],
+        gold: 0,
+      },
     };
+    this.phase = 'shop';
+    this.stockMarket();
   }
 
-  /** The current shop's stock (empty when not at a shop). */
-  shop(): ShopEntry[] {
-    return this.phase === 'shop' ? this.shopStock : [];
+  /** Three good things to wear or wield, none of them on the shelf as well. */
+  private stallWares(seed: string): ShopEntry[] {
+    const wares: ShopEntry[] = [];
+    for (let k = 0; wares.length < 3 && k < 60; k++) {
+      const item = rollOneItem(`${seed}:stall:${k}`, this.avgLevel(), { gear: true });
+      if ([...wares, ...this.shopStock].some((w) => w.item.name === item.name)) continue;
+      const markup = 0.9 + new Seed(`${seed}:stallprice:${k}`).nextFloat() * 0.4;
+      wares.push({ item, price: Math.round(itemValue(item) * markup) });
+    }
+    return wares;
+  }
+
+  /** Bring what can be bought, sold and spent up to date. */
+  private stockMarket(): void {
+    const market = this.pendingPuzzle?.market;
+    if (!market) return;
+    market.stock = this.shopStock;
+    market.goods = goodsOf(this.party);
+    market.gold = this.party.gold;
+  }
+
+  /** Move whatever changed hands, and answer for a theft that was seen. */
+  private async settleDeal({ deal, caught }: MarketEvent): Promise<string[]> {
+    const notes: string[] = [];
+    if (deal) {
+      const { gold, gets, gives } = deal;
+      if (gives) this.handOver(gives);
+      if (gold > 0) this.party.addGold(gold);
+      else if (gold < 0) this.party.spendGold(-gold);
+      if (gets) {
+        this.shopStock = this.shopStock.filter((e) => e.item !== gets);
+        const { recipient, equipped } = awardItem(this.party, gets);
+        notes.push(`${gets.name} → ${recipient}${equipped ? ' [equipped]' : ''}.`);
+      }
+      const bought = !!gets && (gold < 0 || !!gives); // a thief has bought nothing
+      if (
+        bought &&
+        this.oath?.kind === 'no-shop' &&
+        actOf(this.floor, this.map.floors.length) === this.oath.actSworn
+      )
+        notes.push(...this.breakOath());
+    }
+    if (caught && this.marks.length < TUNING.MARKS_MAX) {
+      const { block } = leaderOf(
+        await this.buildFoes(floorDifficulty(this.partyLevel(), 'elite'), {
+          seed: `${this.seed}:${this.currentRoomId}:thieftaker`,
+          kind: 'combat',
+          types: KIN_TYPES.raiders,
+        }),
+      );
+      const due = Math.min(this.floor + TUNING.HOARD.HUNT_FLOORS, this.map.floors.length);
+      this.marks.push({ kind: 'wanted', slug: block.index, name: block.name, due });
+      notes.push(`There is a price on your heads. From floor ${due} on, ${block.name} hunts you.`);
+    }
+    this.stockMarket();
+    return notes;
+  }
+
+  private handOver({ who, name, worn }: Good): void {
+    const pc = this.party.members.find((m) => m.name === who)!;
+    withArmorClass(pc, () => {
+      const k = pc.inventory.findIndex((i) => i.name === name && !!i.equipped === worn);
+      pc.inventory.splice(k, 1);
+    });
+  }
+
+  private passBell(): ActionResult {
+    const market = this.pendingPuzzle?.market?.state;
+    if (this.phase !== 'shop' || !market || !isOpen(market))
+      return { ok: false, error: 'the stalls are shut' };
+    return { ok: true, notes: [passBell(market)] };
   }
 
   /** The final state of the fight a player's order just ended, for a UI that still has its last blow to show. */
@@ -3903,6 +3991,7 @@ export class GameStateManager {
         marks: this.marks,
         camp: this.pendingPuzzle?.camp,
         forge: this.pendingPuzzle?.forge?.state,
+        market: this.pendingPuzzle?.market?.state,
       },
     };
   }
@@ -3942,6 +4031,7 @@ export class GameStateManager {
     gsm.rebuildModifiers();
     if (gsm.phase === 'rest') gsm.enterCamp(save.run.camp);
     if (gsm.phase === 'forge') gsm.enterForge(save.run.forge);
+    if (gsm.phase === 'shop') gsm.enterMarket(save.run.market);
     gsm.rebuildRelics();
     return gsm;
   }
@@ -3987,6 +4077,8 @@ export interface RunSave {
     camp?: Camp;
     /** The forge as it stood, with whatever is on the anvil: that is already paid for. */
     forge?: Forge;
+    /** The market as it stood; absent in saves from when a shop was only a list. */
+    market?: Market;
   };
 }
 

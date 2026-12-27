@@ -1353,6 +1353,12 @@ option {
 .gt-floor__plate:is([data-state='word'], [data-state='heard'], [data-state='face']) > span {
   font-size: clamp(0.65rem, 2.2vw, 0.95rem);
 }
+.gt-floor__plate[data-state='watched'] {
+  background: var(--brass);
+}
+.gt-floor__plate[data-state='watched'] > span {
+  font-size: clamp(0.65rem, 2.2vw, 0.95rem);
+}
 .gt-floor__plate[data-state='gloom'] {
   background: var(--slab);
   opacity: 0.55;

@@ -118,6 +118,30 @@ export const TUNING = {
     WAGER: { WIDTH: 8, HEIGHT: 5, ENOUGH: 3, MASTER: 5, IMP: 3 },
   },
 
+  /** The Goblin Market (docs/core-gameplay-design.md §21). */
+  MARKET: {
+    WIDTH: 9,
+    HEIGHT: 4,
+    BELLS: 4,
+    /** Bells the rival needs to reach a stall. */
+    LEGS: 2,
+    /** Shares of a thing's worth that the counter and the rival pay. */
+    SELL: 0.5,
+    BAIT: 0.75,
+    /** Most the shopkeeper has to spend, and the rival too: worth goes up tenfold with each rarity,
+     * and without a limit one spare rare item would buy out every shop in the run. */
+    PURSE: 150,
+    PURSE_PER_LEVEL: 50,
+    /** What plain gear is worth, and what a masterwork or a flaw does to anything else. */
+    PLAIN: 10,
+    MASTERWORK: 1.25,
+    FLAW: 0.85,
+    HAGGLE_OFF: 0.25,
+    HAGGLE_UP: 0.15,
+    /** Stealing is harder than the rest: it costs nothing if it works. */
+    STEAL_DC: 5,
+  },
+
   /** Puzzle Rooms (docs/core-gameplay-design.md §6). An interactive X-successes-before-Y-failures
    * challenge; the player assigns a living PC per obstacle. */
   PUZZLE: {

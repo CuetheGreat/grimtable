@@ -57,6 +57,7 @@ import {
   VAULT_KIND,
   CAMP_KIND,
   FORGE_KIND,
+  MARKET_KIND,
   boardIn,
 } from './puzzleKinds';
 import { asShown, hpLoss } from '../board3d/playback';
@@ -211,7 +212,7 @@ export function RunScreen() {
               ) : snapshot.phase === 'spoils' ? (
                 <SpoilsView />
               ) : snapshot.phase === 'shop' ? (
-                <ShopView />
+                <PuzzleRoomView />
               ) : snapshot.phase === 'rest' ? (
                 <PuzzleRoomView />
               ) : snapshot.phase === 'event' ? (
@@ -2421,61 +2422,6 @@ function SpoilsView() {
   );
 }
 
-function ShopView() {
-  const { snapshot, execute } = useGame();
-  if (!snapshot) return null;
-  return (
-    <div style={{ ...S.combat, position: 'relative', overflow: 'hidden' }}>
-      <SceneBackdrop name="shop" scrim="center" opacity={0.25} />
-      <div style={{ position: 'relative', zIndex: 1, ...S.combat }}>
-        <div style={S.shopHead}>
-          <span className="gt-eyebrow">Wandering merchant</span>
-          <span style={S.shopGold}>
-            <b style={{ color: 'var(--brass-lit)' }}>{snapshot.gold}</b> gp to spend
-          </span>
-        </div>
-
-        <div style={S.shopGrid}>
-          {snapshot.shop.map((entry, i) => {
-            const affordable = entry.price <= snapshot.gold;
-            const tone = RARITY_TONE[entry.item.rarity as Rarity] ?? 'var(--bone-dim)';
-            return (
-              <div key={i} className="gt-frame" style={S.shopCard}>
-                <div style={S.shopCardHead}>
-                  <strong style={{ color: tone }}>{entry.item.name}</strong>
-                  <span style={S.dim}>{entry.item.rarity}</span>
-                </div>
-                {entry.item.slot && <span style={S.shopSlot}>{entry.item.slot}</span>}
-                <p style={S.shopNote}>{entry.item.note}</p>
-                <button
-                  className="gt-btn"
-                  disabled={!affordable}
-                  onClick={() => {
-                    sfxCoin();
-                    execute({ type: 'buy', index: i });
-                  }}
-                >
-                  {affordable ? `Buy for ${entry.price} gp` : `${entry.price} gp, can't afford`}
-                </button>
-              </div>
-            );
-          })}
-          {snapshot.shop.length === 0 && <span style={S.dim}>Sold out.</span>}
-        </div>
-        <FateReroll />
-
-        <button
-          className="gt-btn gt-btn--quiet"
-          style={S.leave}
-          onClick={() => execute({ type: 'leaveShop' })}
-        >
-          Leave
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function EventView() {
   const { snapshot, execute } = useGame();
   if (!snapshot || !snapshot.event) return null;
@@ -2823,7 +2769,20 @@ function PuzzleRoomView() {
           </button>
         )),
     };
-    return p.forge ? (
+    return p.market ? (
+      <>
+        <PuzzleBoard
+          kind={MARKET_KIND}
+          view={p.market}
+          {...shared}
+          execute={(a) => {
+            if (a.type === 'puzzleTry' && /^(buy|sell|take|trade|bait)/.test(a.act)) sfxCoin();
+            return execute(a);
+          }}
+        />
+        <FateReroll />
+      </>
+    ) : p.forge ? (
       <PuzzleBoard kind={FORGE_KIND} view={p.forge} {...shared} />
     ) : p.camp ? (
       <PuzzleBoard kind={CAMP_KIND} view={p.camp} {...shared} />
@@ -3558,7 +3517,7 @@ function MapView() {
     <>
     {snapshot.marks.map((m, i) => (
       <p key={i} className="gt-mark">
-        <span aria-hidden="true">☠</span> Hunted. {m.name} finds you in the first fight
+        <span aria-hidden="true">☠</span> {m.kind === 'wanted' ? 'Wanted' : 'Hunted'}. {m.name} finds you in the first fight
         {m.due > snapshot.floor ? ` from floor ${m.due} on` : ' from now on'}.
       </p>
     ))}
@@ -4057,31 +4016,6 @@ const S: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: 'var(--space-sm)',
     flexShrink: 0,
-  },
-  shopHead: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    padding: '0 2px',
-  },
-  shopGold: { fontSize: '0.95rem', color: 'var(--bone-dim)' },
-  shopGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
-    gap: '0.75rem',
-  },
-  shopCard: { padding: '0.9rem 1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: 4 },
-  shopCardHead: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    gap: 8,
-    fontSize: '1.1rem',
-    lineHeight: 1.15,
-  },
-  shopSlot: {
-    fontSize: '0.85rem',
-    color: 'var(--ash)',
   },
   shopNote: { margin: '0 0 6px', color: 'var(--bone-dim)', flex: 1, maxWidth: '70ch' },
   roster: {

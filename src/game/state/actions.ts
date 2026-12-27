@@ -45,7 +45,7 @@ export type GameAction =
   | { type: 'passWatch' }
   | { type: 'shortRest'; pcNames?: string[] }
   | { type: 'leaveRest' }
-  | { type: 'buy'; index: number }
+  | { type: 'passBell' }
   | { type: 'leaveShop' }
   | { type: 'eventChoose'; index: number } // resolve an event-room option
   | { type: 'leaveEvent' }

@@ -57,7 +57,7 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   /** What a hero who can do no more is doing. */
   spent?: string;
   /** Whether this hero has a turn left, in rooms where the rest can still do some things. */
-  ready?: (h: V['heroes'][number]) => boolean;
+  ready?: (h: V['heroes'][number], asked: number | null) => boolean;
   /** Whether this hero is lying asleep. */
   asleep?: (v: V, h: V['heroes'][number]) => boolean;
   /** How damage reads as an effect, and how long to look at a solved board before leaving it. */
@@ -77,6 +77,8 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   sorted?: boolean;
   /** Whoever else is on the board. */
   others?: (v: V) => Piece[];
+  /** Say who they are over their heads. */
+  named?: boolean;
   /** Keep the menu to the edge of the 3D board: what it would do shows all over it. `far` is the
    * edge away from the square, on either board, where what is beside the square is to be read. */
   aside?: boolean | 'far';
@@ -210,7 +212,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
   const crossed = !!floor.last?.crossed;
 
   const free: V['heroes'] = floor.heroes.filter((h) => !h.down && !h.holding);
-  const ready = (h: V['heroes'][number]) => kind.ready?.(h) ?? true;
+  const ready = (h: V['heroes'][number]) => kind.ready?.(h, asked) ?? true;
   const hero: V['heroes'][number] | undefined = free.find((h) => h.name === who && ready(h)) ?? free.find(ready) ?? free[0];
   const reach = (hero && kind.reach?.(hero, floor)) ?? floor.reach;
   const rolling = playing && !landed && !!floor.last?.roll;
@@ -472,35 +474,39 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             aiming={null}
             plate={(id) => {
               const h = shownHp.get(id);
-              return (
-                h && (
-                  <div
-                    className="gt-plate__body"
-                    data-side="party"
-                    data-active={id === (playing ? floor.last?.who : hero?.name)}
-                    data-down={h.down}
-                    aria-label={`${id}, ${h.hp} of ${h.maxHp} hit points${h.holding && kind.spent ? `, ${kind.spent}` : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter' && e.key !== ' ') return;
-                      e.preventDefault();
-                      setWho(id);
-                    }}
-                    // Assistive tech only: pointers go through to the plate behind.
-                    onClick={() => setWho(id)}
-                  >
-                    <span className="gt-floortag">
-                      <span className="gt-plate__name">{id}</span>
-                      {kind.tag?.(now, h)}
-                    </span>
-                    {!h.down && (
-                      <span className="gt-plate__hp">
-                        <span style={{ width: `${(h.hp / Math.max(1, h.maxHp)) * 100}%` }} />
-                      </span>
-                    )}
+              if (!h)
+                return kind.named ? (
+                  <div className="gt-plate__body" data-side="monsters">
+                    <span className="gt-plate__name">{id}</span>
                   </div>
-                )
+                ) : undefined;
+              return (
+                <div
+                  className="gt-plate__body"
+                  data-side="party"
+                  data-active={id === (playing ? floor.last?.who : hero?.name)}
+                  data-down={h.down}
+                  aria-label={`${id}, ${h.hp} of ${h.maxHp} hit points${h.holding && kind.spent ? `, ${kind.spent}` : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    setWho(id);
+                  }}
+                  // Assistive tech only: pointers go through to the plate behind.
+                  onClick={() => setWho(id)}
+                >
+                  <span className="gt-floortag">
+                    <span className="gt-plate__name">{id}</span>
+                    {kind.tag?.(now, h)}
+                  </span>
+                  {!h.down && (
+                    <span className="gt-plate__hp">
+                      <span style={{ width: `${(h.hp / Math.max(1, h.maxHp)) * 100}%` }} />
+                    </span>
+                  )}
+                </div>
               );
             }}
             describe={(s) => (s ? say(s.y * W + s.x) : '')}

@@ -111,7 +111,7 @@ describe('GameStateManager — Oath Stone (§12.2)', () => {
     expect(gsm.snapshot().oath?.kind).toBe('no-shop');
     await hopSameFloor(gsm, 'shop');
     expect(gsm.snapshot().phase).toBe('shop');
-    const buy = gsm.availableActions().find((a) => a.type === 'buy');
+    const buy = gsm.availableActions().find((a) => a.type === 'puzzleTry' && a.act.startsWith('buy:'));
     const res = await gsm.execute(buy ?? { type: 'leaveShop' });
     if (buy) {
       expect(res.notes!.join(' ')).toMatch(/break your oath/i);
@@ -125,7 +125,7 @@ describe('GameStateManager — Oath Stone (§12.2)', () => {
     // @ts-expect-error — pretend the oath was sworn in a different act.
     gsm.oath = { ...gsm.snapshot().oath!, floorSworn: 1, actSworn: 99 };
     await hopSameFloor(gsm, 'shop');
-    const buy = gsm.availableActions().find((a) => a.type === 'buy');
+    const buy = gsm.availableActions().find((a) => a.type === 'puzzleTry' && a.act.startsWith('buy:'));
     const res = await gsm.execute(buy ?? { type: 'leaveShop' });
     expect(res.notes!.join(' ')).not.toMatch(/break your oath/i);
     expect(gsm.snapshot().curses.some((c) => /Oathbreaker/i.test(c))).toBe(false);

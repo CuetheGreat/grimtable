@@ -567,7 +567,7 @@ Target: bring `MAGIC_ITEMS` to ~55 entries, still hand‑authored, still rarity�
 | elite | small | 40% | 10% | sometimes | — | **1** |
 | treasure | ✔ | ✔ | 25% | 20% | — | hoard 15% |
 | hoard treasure | ✔✔ | ✔✔ | ✔ | ✔ | — | 1–2 |
-| shop | spend | buy | buy (lv‑gated) | **guaranteed slot** | — | — |
+| shop | spend, or sell | buy | buy (lv‑gated) | **guaranteed slot** | — | — |
 | event | swing | swing | rare option | common | ✔ | via salvage |
 | puzzle | ✔ | partial payout | **full‑success payout** | ✔ | — | — |
 | vault (rare puzzle) | — | — | **guaranteed / choice of 3** | — | — | — |
@@ -683,7 +683,7 @@ Each phase is independently shippable, green tests, no half‑wired room kinds.
 - `GameStateManager`: `event` room → new `'event'` phase; `availableActions` surfaces the options;
   `execute` handles an `{ type: 'eventChoose', optionId }` action.
 - `actions.ts`: extend `GamePhase` + `GameAction`.
-- UI: an EventView in `RunScreen.tsx` (mirrors ShopView).
+- UI: an EventView in `RunScreen.tsx`.
 - Tests: `tests/game/events.test.ts` — every option's outcomes apply; "Leave" is always safe;
   seeded table is deterministic.
 
@@ -1136,3 +1136,30 @@ midnight, before dawn. Everybody sleeps through a watch unless they are given a 
   floors, and a thief takes 15% of the gold, unless a hero was up in the same watch: then they drop
   their bag.
 - Breaking camp is always open, and gives nothing at all. The camp is saved with the run.
+
+## 21. Shops (2026-12)
+
+**The Goblin Market** (`rooms/market.ts`, on the puzzle rooms' board): a plain shop, and a contest
+beside it.
+
+- **The counter** buys and sells at any time, with no rolls and no turns used. It sells what shops
+  always have, and pays half of what a thing is worth. The shopkeeper has 150 gp to spend, and 50 more
+  a level. Each rarity is worth ten times the last, so without that limit one spare rare item would buy
+  out every shop in the run.
+- **Three stalls** each have one piece of gear, for four bells. Each hero has one turn a bell there.
+- **The rival** needs two bells to get to a stall, and buys what is on it. Where they are going, and
+  what they like, is always shown.
+- **The watchman** looks at one stall a bell, and which is next is shown too.
+
+| At the stalls | Roll | What comes of it |
+|---|---|---|
+| Buy it | none | at its price |
+| Trade | none | the keeper takes one sort of thing at its full worth, and gives no change |
+| Haggle | Persuasion | a quarter off, or 15% more. Once for each thing |
+| Steal it | Sleight of Hand, 5 harder | free. Caught, and the stalls shut and a hunter comes in two floors. One try, and never under the lantern |
+| Keep the rival talking | Deception | they lose a bell, or take no notice |
+| Offer the rival something | none | they pay three quarters of its worth, and lose a bell |
+
+- A masterwork is worth a quarter more, and each flaw takes 15% off. Plain gear fetches 5 gp, and plain
+  gear in use is not offered. Keys are not for sale.
+- The market is saved with the run. The Fate Token changes what is at the counter, not the stalls.

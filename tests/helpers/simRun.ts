@@ -21,6 +21,7 @@ import { DEFAULT_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
 import { FIRES, PLACES, placeOf, type CampAct } from '../../src/game/rooms/camp';
 import { forgePlace, isDone, type ForgeAct } from '../../src/game/rooms/forge';
+import { SPOTS, STALLS, isOpen, type MarketAct } from '../../src/game/rooms/market';
 import { drawOdds } from '../../src/game/rooms/hoard';
 import type { Party } from '../../src/game/party/Party';
 
@@ -135,6 +136,34 @@ export async function smithWork(gsm: GameStateManager): Promise<string[]> {
   return (await gsm.execute({ type: 'quench' })).notes ?? [];
 }
 
+/** Shop as a sensible player would: swap or sell every spare, haggle for whatever is within reach at
+ * the stalls, then spend what is left at the counter. Never steals. */
+export async function goShopping(gsm: GameStateManager): Promise<void> {
+  const v = () => gsm.snapshot().puzzle!.market!;
+  const go = async (pcName: string, act: MarketAct, square: number) =>
+    (await gsm.execute({ type: 'puzzleTry', pcName, act, square })).ok;
+  const idle = () => v().heroes.filter((h) => !h.down && !h.busy);
+  const anyone = v().heroes.find((h) => !h.down)!.name;
+  const spare = () => v().goods.findIndex((g) => !g.worn && g.kind && g.kind !== 'potion');
+  while (isOpen(v())) {
+    for (const [k, stall] of STALLS.entries())
+      for (const [j, g] of v().goods.entries())
+        if (!g.worn && idle()[0] && v().wares[k]?.wants === g.kind)
+          if (await go(idle()[0].name, `trade:${j}`, stall)) break;
+    for (let k = spare(); k >= 0 && v().purse > 0; k = spare())
+      await go(anyone, `sell:${k}`, SPOTS.scales);
+    for (const [k, stall] of STALLS.entries()) {
+      const ware = v().wares[k];
+      if (!ware || ware.gone || ware.price * 0.75 > v().gold) continue;
+      const [talker] = idle().sort((a, b) => b.odds.haggle - a.odds.haggle);
+      if (talker && !ware.haggled) await go(talker.name, 'haggle', stall);
+      if (idle()[0]) await go(idle()[0].name, 'take', stall);
+    }
+    await gsm.execute({ type: 'passBell' });
+  }
+  for (let k = 0; k < v().stock.length; ) if (!(await go(anyone, `buy:${k}`, SPOTS.shelf))) k++;
+}
+
 export function partyLine(p: Party): string {
   return p.members
     .map((m) => {
@@ -236,9 +265,8 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       else await gsm.execute({ type: 'leaveRest' });
       if (trace && hurt) console.log('  long rest');
     } else if (snap.phase === 'shop') {
-      const buys = gsm.availableActions().filter((a) => a.type === 'buy');
-      if (buys.length > 0) await gsm.execute(buys[0]);
-      else await gsm.execute({ type: 'leaveShop' });
+      await goShopping(gsm);
+      await gsm.execute({ type: 'leaveShop' });
     } else if (snap.phase === 'event') {
       await gsm.execute({ type: 'leaveEvent' });
     } else if (snap.phase === 'god') {
