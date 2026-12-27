@@ -45,6 +45,18 @@ import {
   type CampView,
 } from './camp';
 import {
+  FORGE_CHECK,
+  forgeActs,
+  forgeBoardView,
+  forgeReach,
+  forgeRefusal,
+  tryForge,
+  type Forge,
+  type ForgeAct,
+  type ForgeBoardView,
+  type Work,
+} from './forge';
+import {
   HOARD_CHECK,
   handsFull,
   hoardReach,
@@ -156,7 +168,8 @@ export type PuzzleVariantId =
   | 'vault'
   | 'hall-of-darkness'
   | 'stolen-cup'
-  | 'long-watch';
+  | 'long-watch'
+  | 'smiths-wager';
 
 /** A per-obstacle rider applied to the *assigned* PC when they fail. */
 export type PuzzleRider = 'damage8' | 'frightened';
@@ -325,6 +338,15 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     obstacles: [{ skill: 'Survival', tags: ['survival'] }],
     size: 'standard',
   },
+  {
+    // And every forge.
+    id: 'smiths-wager',
+    title: "The Smith's Wager",
+    blurb: 'A cold smith, a hot fire, and something in the chimney.',
+    weight: () => 0,
+    obstacles: [{ skill: 'Athletics', tags: ['might'] }],
+    size: 'standard',
+  },
 ];
 
 export function puzzleById(id: PuzzleVariantId): PuzzleVariant {
@@ -434,6 +456,8 @@ export interface PendingPuzzle {
   hoard?: Hoard;
   /** A rest room rather than a puzzle: it pays out at dawn. */
   camp?: Camp;
+  /** A forge, with what could be made there and the Emberstone the imp is after. */
+  forge?: { state: Forge; works: Work[]; stones: number };
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -489,6 +513,7 @@ export interface PuzzleView {
   faces?: FacesView;
   hoard?: HoardView;
   camp?: CampView;
+  forge?: ForgeBoardView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -540,7 +565,8 @@ export type BoardAct =
   | TomeAct
   | FaceAct
   | HoardAct
-  | CampAct;
+  | CampAct
+  | ForgeAct;
 
 /** What the game manager needs of a room's board, whichever it is. */
 export interface Board {
@@ -551,7 +577,7 @@ export interface Board {
   /** Everything that can be done, when some of it never rolls. */
   acts?: BoardAct[];
   /** What each approach rolls. */
-  checks: Record<string, { skill: string; tags: string[] }>;
+  checks: Record<string, { skill?: string; ability?: Ability; tags: string[] }>;
   /** Whether a hero has done their part and can do no more. */
   spent: (who: string) => boolean;
   /** Squares worth trying something on. */
@@ -571,7 +597,7 @@ export interface Board {
 }
 
 export function boardOf(p: PendingPuzzle): Board | null {
-  const { floor, hall, span, lock, vault, dark, tome, faces, hoard, camp } = p;
+  const { floor, hall, span, lock, vault, dark, tome, faces, hoard, camp, forge } = p;
   if (floor)
     return {
       ...floor,
@@ -682,6 +708,20 @@ export function boardOf(p: PendingPuzzle): Board | null {
       attempt: (who, act, i, _, check) => tryHoard(hoard, who, act as HoardAct, i, check),
       half: () => tookPrize(hoard),
     };
+  if (forge) {
+    const { state, works } = forge;
+    return {
+      at: state.at,
+      danger: 0,
+      acts: forgeActs(works),
+      checks: FORGE_CHECK,
+      spent: () => false, // the tired can still say what goes on the anvil
+      squares: () => forgeReach(state),
+      refuse: (who, act, i, free) => forgeRefusal(state, works, who, act as ForgeAct, i, free),
+      attempt: (who, act, i, _, check) => tryForge(state, works, who, act as ForgeAct, i, check),
+      half: () => false,
+    };
+  }
   if (camp)
     return {
       at: camp.at,
@@ -756,6 +796,9 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     faces: p.faces && facesView(p.faces, boardHeroes(p, party, L)),
     hoard: p.hoard && hoardView(p.hoard, boardHeroes(p, party, L)),
     camp: p.camp && campView(p.camp, boardHeroes(p, party, L)),
+    forge:
+      p.forge &&
+      forgeBoardView(p.forge.state, p.forge.works, p.forge.stones, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,

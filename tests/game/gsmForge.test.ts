@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
-import { campNight } from '../helpers/simRun';
+import { campNight, smithWork } from '../helpers/simRun';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
@@ -11,6 +11,7 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { generateDungeon } from '../../src/game/dungeon/generator';
 import { SLICE_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
+import { PLACES, type Forge } from '../../src/game/rooms/forge';
 import { TUNING } from '../../src/game/config/tuning';
 import { MAGIC_ITEMS } from '../../src/game/loot/magicItems';
 
@@ -59,6 +60,21 @@ async function forgeFixture(seed: string, kind: string, ember = 20) {
   return { gsm, party, map, targetId };
 }
 
+/** Put this on the anvil. */
+function lay(gsm: GameStateManager, op: 'enhance' | 'reforge' | 'temper', itemName?: string) {
+  const { works, heroes } = gsm.snapshot().puzzle!.forge!;
+  const k = works.findIndex((w) => w.op === op && w.itemName === itemName);
+  return gsm.execute({
+    type: 'puzzleTry',
+    pcName: heroes[0].name,
+    act: `lay:${k}`,
+    square: PLACES.anvil,
+  });
+}
+/** The forge as it really is. */
+// @ts-expect-error — private.
+const stateOf = (gsm: GameStateManager): Forge => gsm.pendingPuzzle!.forge!.state;
+
 describe('GameStateManager — forge rooms', () => {
   test('entering a forge sets the phase with a serializable menu', async () => {
     const { gsm, targetId } = await forgeFixture('forge-a', 'forge');
@@ -75,8 +91,10 @@ describe('GameStateManager — forge rooms', () => {
     const { gsm, party, targetId } = await forgeFixture('forge-enh', 'forge', 10);
     await gsm.execute({ type: 'move', roomId: targetId });
     const goldBefore = gsm.snapshot().gold;
-    const res = await gsm.execute({ type: 'forgeChoose', op: 'enhance', pcName: 'Bram', itemName: '+1 Weapon' });
-    expect(res.ok).toBe(true);
+    expect((await lay(gsm, 'enhance', '+1 Weapon')).ok).toBe(true);
+    expect(party.member('Bram')!.equipmentAttackBonus()).toBe(1); // paid for, not done
+    stateOf(gsm).shape = 3;
+    await gsm.execute({ type: 'quench' });
     expect(gsm.snapshot().phase).toBe('forge');
     expect(gsm.snapshot().emberstone).toBe(10 - TUNING.FORGE.ENHANCE_EMBER[2]);
     expect(gsm.snapshot().gold).toBe(goldBefore - TUNING.FORGE.ENHANCE_GOLD[2]);
@@ -86,8 +104,9 @@ describe('GameStateManager — forge rooms', () => {
   test('Reforge swaps within rarity + slot, preserving equip state', async () => {
     const { gsm, party, targetId } = await forgeFixture('forge-ref', 'forge', 10);
     await gsm.execute({ type: 'move', roomId: targetId });
-    const res = await gsm.execute({ type: 'forgeChoose', op: 'reforge', pcName: 'Bram', itemName: 'Cloak of Protection' });
-    expect(res.ok).toBe(true);
+    expect((await lay(gsm, 'reforge', 'Cloak of Protection')).ok).toBe(true);
+    stateOf(gsm).shape = 3;
+    await gsm.execute({ type: 'quench' });
     expect(gsm.snapshot().emberstone).toBe(10 - TUNING.FORGE.REFORGE_EMBER);
     const bram = party.member('Bram')!;
     expect(bram.inventory.some((i) => i.name === 'Cloak of Protection')).toBe(false);
@@ -102,11 +121,11 @@ describe('GameStateManager — forge rooms', () => {
   test('Temper adds the trait; long rest strips it; a second temper is refused', async () => {
     const { gsm, party, map, targetId } = await forgeFixture('forge-temp', 'forge', 10);
     await gsm.execute({ type: 'move', roomId: targetId });
-    const res = await gsm.execute({ type: 'forgeChoose', op: 'temper' });
-    expect(res.ok).toBe(true);
+    expect((await lay(gsm, 'temper')).ok).toBe(true);
+    await smithWork(gsm);
     expect(party.members.every((m) => m.traits.some((t) => t.name === 'Tempered'))).toBe(true);
     expect(gsm.snapshot().forge!.temper.alreadyTempered).toBe(true);
-    const again = await gsm.execute({ type: 'forgeChoose', op: 'temper' });
+    const again = await lay(gsm, 'temper');
     expect(again.ok).toBe(false);
 
     // Leave, walk to a rest room, long-rest — Tempered gone.
@@ -120,6 +139,48 @@ describe('GameStateManager — forge rooms', () => {
     }
   });
 
+  test('flaws and a masterwork go on the item, are written on it, and last through a save', async () => {
+    const { gsm, party, targetId } = await forgeFixture('forge-flaw', 'forge', 10);
+    await gsm.execute({ type: 'move', roomId: targetId });
+    await lay(gsm, 'enhance', '+1 Weapon');
+    Object.assign(stateOf(gsm), {
+      shape: 5,
+      flaws: [{ name: 'Heavy', bonus: { damageBonus: 2, attackBonus: -1 } }],
+    });
+    await gsm.execute({ type: 'quench' });
+    const bram = party.member('Bram')!;
+    expect([bram.equipmentAttackBonus(), bram.equipmentDamageBonus()]).toEqual([1, 5]);
+    const back = GameStateManager.restore(JSON.parse(JSON.stringify(gsm.serialize())));
+    const item = back.party.member('Bram')!.inventory.find((i) => i.name === '+2 Weapon')!;
+    expect(item.forged).toEqual(['Masterwork (+1 damage)', 'Heavy (+2 damage, −1 to hit)']);
+    // It never takes the same flaw twice.
+    await lay(gsm, 'enhance', '+2 Weapon');
+    expect(stateOf(gsm).store.map((x) => x.name).sort()).toEqual(['Thin', 'Wicked']);
+  });
+
+  test('giving up returns the Emberstone and not the gold, and work in hand is saved', async () => {
+    const { gsm, party, targetId } = await forgeFixture('forge-quit', 'forge', 10);
+    await gsm.execute({ type: 'move', roomId: targetId });
+    const { gold } = party;
+    await lay(gsm, 'enhance', '+1 Weapon');
+    expect((await gsm.execute({ type: 'leaveForge' })).ok).toBe(false);
+    const back = GameStateManager.restore(JSON.parse(JSON.stringify(gsm.serialize())));
+    expect(back.snapshot().puzzle!.forge).toEqual(gsm.snapshot().puzzle!.forge);
+    await back.execute({ type: 'quench' });
+    expect(back.snapshot().emberstone).toBe(10);
+    expect(back.party.gold).toBe(gold - TUNING.FORGE.ENHANCE_GOLD[2]);
+    expect(back.party.member('Bram')!.equipmentAttackBonus()).toBe(1);
+    expect((await back.execute({ type: 'leaveForge' })).ok).toBe(true);
+  });
+
+  test('left alone, the imp makes off with an Emberstone', async () => {
+    const { gsm, targetId } = await forgeFixture('forge-imp', 'forge', 10);
+    await gsm.execute({ type: 'move', roomId: targetId });
+    await lay(gsm, 'temper');
+    for (let i = 0; i < TUNING.FORGE.WAGER.IMP; i++) await gsm.execute({ type: 'passHeat' });
+    expect(gsm.snapshot().emberstone).toBe(10 - TUNING.FORGE.TEMPER_EMBER - 1);
+  });
+
   test('leaveForge returns to exploration', async () => {
     const { gsm, targetId } = await forgeFixture('forge-leave', 'forge');
     await gsm.execute({ type: 'move', roomId: targetId });
@@ -130,7 +191,9 @@ describe('GameStateManager — forge rooms', () => {
   test('serialize → restore round-trips emberstone / tempered / forgeOps', async () => {
     const { gsm, targetId } = await forgeFixture('forge-save', 'forge', 15);
     await gsm.execute({ type: 'move', roomId: targetId });
-    await gsm.execute({ type: 'forgeChoose', op: 'temper' });
+    await lay(gsm, 'temper');
+    stateOf(gsm).shape = 3;
+    await gsm.execute({ type: 'quench' });
     const save = gsm.serialize();
     expect(save.run.emberstone).toBe(15 - TUNING.FORGE.TEMPER_EMBER);
     expect(save.run.tempered).toBe(true);

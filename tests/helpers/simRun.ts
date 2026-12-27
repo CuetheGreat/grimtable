@@ -20,6 +20,7 @@ import { generateDungeon } from '../../src/game/dungeon/generator';
 import { DEFAULT_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
 import { FIRES, PLACES, placeOf, type CampAct } from '../../src/game/rooms/camp';
+import { forgePlace, isDone, type ForgeAct } from '../../src/game/rooms/forge';
 import { drawOdds } from '../../src/game/rooms/hoard';
 import type { Party } from '../../src/game/party/Party';
 
@@ -109,6 +110,29 @@ export async function campNight(gsm: GameStateManager): Promise<string[]> {
     said.push(...((await gsm.execute({ type: 'passWatch' })).notes ?? []));
   }
   return said;
+}
+
+/** Finish what is on the anvil and no more, as a careful player would. */
+export async function smithWork(gsm: GameStateManager): Promise<string[]> {
+  const forge = () => gsm.snapshot().puzzle!.forge!;
+  const best = (act: 'strike' | 'bellows' | 'chase', resting = false) =>
+    forge()
+      .heroes.filter((h) => !h.down && (resting || !h.busy))
+      .sort((a, b) => b.odds[act] - a.odds[act])[0]?.name;
+  const go = (pcName: string, act: ForgeAct) =>
+    gsm.execute({ type: 'puzzleTry', pcName, act, square: forgePlace(forge(), act) });
+  const smith = best('strike', true);
+  for (let heats = 0; !isDone(forge()); heats++) {
+    if (heats > 60) throw new Error(`the forge never finishes: ${JSON.stringify(forge())}`);
+    if (forge().imp === 1 && best('chase')) await go(best('chase'), 'chase');
+    if (forge().heat < 2 && best('bellows') && best('strike') === smith)
+      await go(forge().heroes.find((h) => !h.down && !h.busy && h.name !== smith)?.name ?? smith, 'bellows');
+    const up = best('strike');
+    if (up && forge().heat > 1 && (up === smith || forge().heroes.every((h) => h.name !== smith || h.down)))
+      await go(up, 'strike');
+    if (!isDone(forge())) await gsm.execute({ type: 'passHeat' });
+  }
+  return (await gsm.execute({ type: 'quench' })).notes ?? [];
 }
 
 export function partyLine(p: Party): string {
@@ -227,9 +251,9 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
     } else if (snap.phase === 'shrine') {
       await gsm.execute({ type: 'shrineChoose', choice: 'mend' });
     } else if (snap.phase === 'forge') {
-      const acts = gsm.availableActions();
-      const op = acts.find((a) => a.type === 'forgeChoose');
-      await gsm.execute(op ?? { type: 'leaveForge' });
+      const lay = gsm.availableActions().find((a) => a.type === 'puzzleTry');
+      await gsm.execute(lay ?? { type: 'leaveForge' });
+      if (lay) await smithWork(gsm);
     } else if (snap.phase === 'puzzle') {
       const pz = snap.puzzle!;
       if (pz.stage === 'riddle') {

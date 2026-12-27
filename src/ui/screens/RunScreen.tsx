@@ -56,6 +56,7 @@ import {
   TOME_KIND,
   VAULT_KIND,
   CAMP_KIND,
+  FORGE_KIND,
   boardIn,
 } from './puzzleKinds';
 import { asShown, hpLoss } from '../board3d/playback';
@@ -220,7 +221,7 @@ export function RunScreen() {
               ) : snapshot.phase === 'shrine' ? (
                 <ShrineView />
               ) : snapshot.phase === 'forge' ? (
-                <ForgeView />
+                <PuzzleRoomView />
               ) : snapshot.phase === 'puzzle' ? (
                 <PuzzleRoomView />
               ) : snapshot.phase === 'gate' ? (
@@ -2780,116 +2781,6 @@ function ShrineView() {
   );
 }
 
-function ForgeView() {
-  const { snapshot, execute } = useGame();
-  if (!snapshot || !snapshot.forge) return null;
-  const f = snapshot.forge;
-  const empty = f.enhance.length === 0 && f.reforge.length === 0 && !f.temper.available;
-  return (
-    <div
-      className="gt-frame"
-      style={{
-        ...S.restPanel,
-        background: roomTint(roomAccent('forge')),
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      <SceneBackdrop name="room-forge" scrim="center" opacity={0.28} />
-      <div
-        style={{
-          position: 'relative',
-          zIndex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-sm)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('forge') }}>
-          <RoomGlyph kind="forge" size={34} />
-          <span className="gt-eyebrow">A working forge — {f.emberstone} Emberstone</span>
-        </div>
-
-        {f.enhance.map((c, i) => (
-          <button
-            key={`e${i}`}
-            className="gt-choice"
-            disabled={!c.canAfford}
-            onClick={() =>
-              execute({
-                type: 'forgeChoose',
-                op: 'enhance',
-                pcName: c.pcName,
-                itemName: c.itemName,
-              })
-            }
-          >
-            <span className="gt-choice__name">
-              Enhance {c.itemName} → +{c.nextPlus} ({c.pcName})
-            </span>
-            <span className="gt-choice__desc">
-              {c.emberCost} Emberstone + {c.goldCost} gp
-            </span>
-          </button>
-        ))}
-
-        {f.reforge.map((c, i) => (
-          <button
-            key={`r${i}`}
-            className="gt-choice"
-            disabled={!c.canAfford}
-            onClick={() =>
-              execute({
-                type: 'forgeChoose',
-                op: 'reforge',
-                pcName: c.pcName,
-                itemName: c.itemName,
-              })
-            }
-          >
-            <span className="gt-choice__name">
-              Reforge {c.itemName} ({c.pcName})
-            </span>
-            <span className="gt-choice__desc">
-              Reroll within {c.rarity} · {c.emberCost} Emberstone
-              {c.poolSize === 0 ? ' · no alternatives' : ''}
-            </span>
-          </button>
-        ))}
-
-        {f.temper.available && (
-          <button
-            className="gt-choice"
-            disabled={f.temper.alreadyTempered}
-            onClick={() => execute({ type: 'forgeChoose', op: 'temper' })}
-          >
-            <span className="gt-choice__name">
-              {f.temper.alreadyTempered
-                ? 'Weapons tempered'
-                : `Temper weapons (+${f.temper.damage} damage)`}
-            </span>
-            <span className="gt-choice__desc">
-              {f.temper.emberCost} Emberstone · until the next long rest
-            </span>
-          </button>
-        )}
-
-        {empty && (
-          <span className="gt-choice__desc">Not enough Emberstone to work anything here yet.</span>
-        )}
-
-        <button
-          className="gt-btn gt-btn--quiet"
-          style={S.leave}
-          onClick={() => execute({ type: 'leaveForge' })}
-        >
-          Move on
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function PuzzleRoomView() {
   const { snapshot, party, notes, execute, actionsNow } = useGame();
   if (!snapshot || !snapshot.puzzle) return null;
@@ -2932,7 +2823,9 @@ function PuzzleRoomView() {
           </button>
         )),
     };
-    return p.camp ? (
+    return p.forge ? (
+      <PuzzleBoard kind={FORGE_KIND} view={p.forge} {...shared} />
+    ) : p.camp ? (
       <PuzzleBoard kind={CAMP_KIND} view={p.camp} {...shared} />
     ) : p.hoard ? (
       <PuzzleBoard kind={HOARD_KIND} view={p.hoard} {...shared} />

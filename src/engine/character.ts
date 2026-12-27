@@ -223,6 +223,8 @@ export interface InventoryItem {
   auraSpeedBonus?: number;
   ruleset?: MagicItemRuleset;
   equippedAt?: number;
+  /** What a forge left on it, in words. The bonuses are already in the fields above. */
+  forged?: string[];
 }
 
 /**

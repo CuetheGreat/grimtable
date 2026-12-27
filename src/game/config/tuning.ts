@@ -113,6 +113,9 @@ export const TUNING = {
     REFORGE_EMBER: 2,
     TEMPER_EMBER: 1,
     TEMPER_DAMAGE: 2,
+    /** The Smith's Wager: `ENOUGH` good strikes finish a piece of work and `MASTER` make it a
+     * masterwork. The imp starts `IMP` paces from the Emberstone. */
+    WAGER: { WIDTH: 8, HEIGHT: 5, ENOUGH: 3, MASTER: 5, IMP: 3 },
   },
 
   /** Puzzle Rooms (docs/core-gameplay-design.md §6). An interactive X-successes-before-Y-failures

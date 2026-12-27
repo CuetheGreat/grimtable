@@ -44,6 +44,7 @@ import type { VaultView } from '../../game/rooms/codeVault';
 import type { TomeView } from '../../game/rooms/cursedTome';
 import type { FacesView } from '../../game/rooms/stoneFaces';
 import type { CampView } from '../../game/rooms/camp';
+import type { ForgeBoardView } from '../../game/rooms/forge';
 import type { HoardView } from '../../game/rooms/hoard';
 import type { HallView, Point } from '../../game/rooms/mirrorHall';
 import type { FloorView } from '../../game/rooms/pressureFloor';
@@ -66,6 +67,7 @@ import { buildDie } from './die';
 import { hpLoss } from './playback';
 import { makeFaces } from './faces';
 import { makeCamp } from './camp';
+import { makeForge } from './forge';
 import { makeHoard } from './hoard';
 import { makeMirrors } from './mirrors';
 import { mix, paintCourses, paintGround, roughen } from './floor';
@@ -105,6 +107,8 @@ export interface Field {
   hoard?: boolean;
   /** A fire, and what is done round it: `Marks.camp` says how high it burns. */
   camp?: boolean;
+  /** A smithy: `Marks.forge` says what is on the anvil and how hot it is. */
+  forge?: boolean;
   /** Little light to see by. */
   dark?: boolean;
 }
@@ -153,6 +157,7 @@ export interface Marks {
   faces?: FacesView['faces'];
   hoard?: HoardView;
   camp?: CampView;
+  forge?: ForgeBoardView;
 }
 export interface Pick {
   square: Square | null;
@@ -987,6 +992,7 @@ export function mountBoard(
   const faces = field.faces && makeFaces(scene, W, field.faces, dressed);
   const hoard = field.hoard && makeHoard(scene, W, H, dressed);
   const camp = field.camp && makeCamp(scene, W, track);
+  const forge = field.forge && makeForge(scene, W);
   let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
@@ -1367,6 +1373,7 @@ export function mountBoard(
       if (faces && next.faces) faces.show(next.faces);
       if (hoard && next.hoard) hoard.show(next.hoard);
       if (camp && next.camp) camp.show(next.camp, lively);
+      if (forge && next.forge) forge.show(next.forge);
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
@@ -1374,7 +1381,7 @@ export function mountBoard(
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
       // What stands on the ground is in front of the squares behind it.
-      const over = mirrors?.under(ray) ?? (rings || vault || faces || hoard || camp || undefined)?.under(ray);
+      const over = mirrors?.under(ray) ?? (rings || vault || faces || hoard || camp || forge || undefined)?.under(ray);
       const i = over ?? (face == null ? null : owner[face >> 1]);
       let id: string | null = null;
       let best = Infinity;

@@ -29,14 +29,14 @@ export interface RoomView<A extends string> {
 
 /** One room's words and pictures. */
 export interface RoomKind<A extends string, V extends RoomView<A>> {
-  acts: (v: V, i: number) => readonly A[];
+  acts: (v: V, i: number, h: V['heroes'][number]) => readonly A[];
   /** Small free choices, shown as a row of tiles over the approaches. */
   tiles?: (
     v: V,
     i: number,
   ) => Array<{ act: A; mark: string; label: string; state?: string; note?: string; no: boolean }>;
   /** What the approach is called on square `i`. */
-  name: (a: A) => string;
+  name: (a: A, v: V) => string;
   /** The roll and its chance, or that there is none. */
   odds: (v: V, h: V['heroes'][number], i: number, a: A) => string;
   /** What it costs or risks. */
@@ -249,7 +249,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
   const tiles = asked != null ? kind.tiles?.(floor, asked) : undefined;
   const refused = (a: A) => kind.refuse(floor, asked!, a, free.length, hero!);
   /** Focus has to land inside the menu, or Escape cannot close it. */
-  const first = hero && asked != null ? kind.acts(floor, asked).find((a) => !refused(a)) : undefined;
+  const first = hero && asked != null ? kind.acts(floor, asked, hero).find((a) => !refused(a)) : undefined;
   const menu = hero && asked != null && canTry(asked) && (
     <div
       className="gt-platemenu"
@@ -294,7 +294,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
           ))}
         </div>
       )}
-      {kind.acts(floor, asked).map((a) => {
+      {kind.acts(floor, asked, hero).map((a) => {
         const no = refused(a);
         return (
           <button
@@ -307,7 +307,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             onPointerEnter={() => setAct(a)}
           >
             <span className="gt-choice__name">
-              {kind.name(a)}
+              {kind.name(a, floor)}
               <small>{kind.odds(floor, hero, asked, a)}</small>
             </span>
             <span className="gt-choice__desc">{no ?? kind.price(floor, hero, asked, a)}</span>

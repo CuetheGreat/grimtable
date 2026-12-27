@@ -35,7 +35,7 @@ import {
   withArmorClass,
   inHeavyArmor,
 } from '../loot/equipment';
-import type { Ability, Character } from '../../engine/character';
+import type { Ability, Character, Trait } from '../../engine/character';
 import { srdFinders } from '../../data/srdFinders';
 import {
   actOf,
@@ -106,6 +106,22 @@ import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
 import { KIN_TYPES, buildCamp, isDawn, passWatch, sleepIn, type Camp } from '../rooms/camp';
+import {
+  addFinishes,
+  buildForge,
+  clearWork,
+  finishText,
+  finishesOf,
+  isDone,
+  kindOf,
+  layIndex,
+  layWork,
+  passHeat,
+  type Finish,
+  type Forge,
+  type LayAct,
+  type Work,
+} from '../rooms/forge';
 import { buildHoard, isAwake, tookPrize, type Hoard, type Prize } from '../rooms/hoard';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
@@ -577,7 +593,8 @@ export class GameStateManager {
       emberstone: this.emberstone,
       forge: this.phase === 'forge' ? this.forgeView() : null,
       puzzle:
-        (this.phase === 'puzzle' || this.phase === 'rest') && this.pendingPuzzle
+        (this.phase === 'puzzle' || this.phase === 'rest' || this.phase === 'forge') &&
+        this.pendingPuzzle
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
@@ -1153,29 +1170,9 @@ export class GameStateManager {
         return acts;
       }
       case 'forge': {
-        const v = this.forgeView();
-        const acts: GameAction[] = [];
-        for (const c of v.enhance) {
-          if (c.canAfford)
-            acts.push({
-              type: 'forgeChoose',
-              op: 'enhance',
-              pcName: c.pcName,
-              itemName: c.itemName,
-            });
-        }
-        for (const c of v.reforge) {
-          if (c.canAfford)
-            acts.push({
-              type: 'forgeChoose',
-              op: 'reforge',
-              pcName: c.pcName,
-              itemName: c.itemName,
-            });
-        }
-        if (v.temper.available && !v.temper.alreadyTempered) {
-          acts.push({ type: 'forgeChoose', op: 'temper' });
-        }
+        const p = this.pendingPuzzle;
+        const acts: GameAction[] = p ? this.boardActions(p) : [];
+        if (p?.forge?.state.work) return [...acts, { type: 'passHeat' }, { type: 'quench' }];
         acts.push({ type: 'leaveForge' });
         return acts;
       }
@@ -1363,9 +1360,14 @@ export class GameStateManager {
       case 'leaveShrine':
         this.phase = 'exploration';
         return { ok: true, notes: ['You move on.'] };
-      case 'forgeChoose':
-        return this.forgeChoose(action);
+      case 'passHeat':
+        return this.passHeat();
+      case 'quench':
+        return this.quench();
       case 'leaveForge':
+        if (this.pendingPuzzle?.forge?.state.work)
+          return { ok: false, error: 'there is work on the anvil' };
+        this.pendingPuzzle = null;
         this.phase = 'exploration';
         return { ok: true, notes: ['You bank the forge-fire and move on.'] };
       case 'puzzleAnswer':
@@ -1593,9 +1595,9 @@ export class GameStateManager {
       notes.push('An old shrine. Mend the party, or make an Offering for Favor.');
     } else if (next.kind === 'forge') {
       next.hydrated = true;
-      this.phase = 'forge';
       this.forgeOps = 0;
-      notes.push('A working forge. Spend Emberstone to Enhance, Reforge, or Temper your gear.');
+      this.enterForge();
+      notes.push('A working forge, and no smith. Something is moving in the chimney.');
     } else if (next.kind === 'god') {
       next.hydrated = true;
       const seed = `${this.seed}:${roomId}:god`;
@@ -2071,79 +2073,159 @@ export class GameStateManager {
 
   /* -- Forge Rooms & Emberstone -- */
 
-  private forgeChoose(a: Extract<GameAction, { type: 'forgeChoose' }>): ActionResult {
-    if (this.phase !== 'forge') return { ok: false, error: 'not at a forge' };
-    if (a.op === 'temper') return this.forgeTemper();
-    const member = this.party.members.find((m) => m.name === a.pcName);
-    if (!member || !a.itemName) return { ok: false, error: 'no such item' };
-    return a.op === 'enhance'
-      ? this.forgeEnhance(member, a.itemName)
-      : this.forgeReforge(member, a.itemName);
-  }
-
-  private forgeEnhance(member: Character, itemName: string): ActionResult {
-    const item = member.inventory.find((i) => i.name === itemName && i.equipped);
-    const m = item && GameStateManager.PLUS_RE.exec(item.name);
-    if (!item || !m) return { ok: false, error: 'not an enhanceable item' };
-    const next = (Number(m[1]) + 1) as 2 | 3;
-    const emberCost = TUNING.FORGE.ENHANCE_EMBER[next];
-    const goldCost = TUNING.FORGE.ENHANCE_GOLD[next];
-    if (this.emberstone < emberCost) return { ok: false, error: 'not enough Emberstone' };
-    if (this.party.gold < goldCost) return { ok: false, error: 'not enough gold' };
-    const res = member.upgradeEquipped(itemName);
-    if (!res) return { ok: false, error: 'cannot enhance that' };
-    this.emberstone -= emberCost;
-    this.party.spendGold(goldCost);
-    this.forgeOps += 1;
-    return {
-      ok: true,
-      notes: [`${itemName} → ${res.newName}. (−${emberCost} Emberstone, −${goldCost} gp)`],
+  /** Light the forge, or go back to it as it was saved. */
+  private enterForge(saved?: Forge): void {
+    this.pendingPuzzle = {
+      ...this.plainBoard('smiths-wager', 1), // the pressure is the metal and the imp, not the rolls
+      forge: {
+        state:
+          saved ??
+          buildForge(
+            `${this.seed}:${this.currentRoomId}:forge`,
+            this.party.members.filter((m) => !m.isDead()).map((m) => m.name),
+          ),
+        works: [],
+        stones: 0,
+      },
     };
+    this.phase = 'forge';
+    this.stockForge();
   }
 
-  private forgeReforge(member: Character, itemName: string): ActionResult {
-    const cost = TUNING.FORGE.REFORGE_EMBER;
-    if (this.emberstone < cost) return { ok: false, error: 'not enough Emberstone' };
-    const item = member.inventory.find((i) => i.name === itemName);
-    if (!item) return { ok: false, error: 'no such item' };
-    const cur = MAGIC_ITEMS.find((mi) => mi.name === item.name);
-    if (!cur || !cur.slot) return { ok: false, error: 'that item cannot be reforged' };
-    const pool = reforgePool(this.avgLevel(), cur);
-    if (pool.length === 0) return { ok: false, error: 'nothing to reforge into' };
-    const pick = new Seed(
-      `${this.seed}:${this.currentRoomId}:forge:reforge:${this.forgeOps}`,
-    ).choice(pool);
-    const wasEquipped = item.equipped;
-    withArmorClass(member, () => member.removeItem(item.name));
-    member.addItem({ name: pick.name, ...magicItemToInventoryFields(pick) });
-    const reforged = member.inventory[member.inventory.length - 1];
-    if (wasEquipped && !equipBlocker(this.party, member, reforged)) equipGear(member, pick.name);
-    this.emberstone -= cost;
-    this.forgeOps += 1;
-    return {
-      ok: true,
-      notes: [`Reforged ${cur.name} → ${pick.name} (${pick.rarity}). (−${cost} Emberstone)`],
-    };
+  /** Bring what can be made, and what the imp can steal, up to date. */
+  private stockForge(): void {
+    const forge = this.pendingPuzzle?.forge;
+    if (!forge) return;
+    const { enhance, reforge, temper } = this.forgeView();
+    const short = (ember: number, gold: number) =>
+      this.emberstone < ember
+        ? 'Not enough Emberstone.'
+        : this.party.gold < gold
+          ? 'Not enough gold.'
+          : undefined;
+    forge.stones = this.emberstone;
+    forge.works = [
+      ...enhance.map((c): Work => ({
+        op: 'enhance',
+        pcName: c.pcName,
+        itemName: c.itemName,
+        kind: kindOf(c.slot),
+        label: `Enhance ${c.itemName}`,
+        gives: `It becomes +${c.nextPlus}.`,
+        ember: c.emberCost,
+        gold: c.goldCost,
+        no: short(c.emberCost, c.goldCost),
+      })),
+      ...reforge.map((c): Work => ({
+        op: 'reforge',
+        pcName: c.pcName,
+        itemName: c.itemName,
+        kind: kindOf(MAGIC_ITEMS.find((i) => i.name === c.itemName)!.slot),
+        label: `Reforge ${c.itemName}`,
+        gives: `It becomes something else ${c.rarity} of its sort, rid of any flaws.`,
+        ember: c.emberCost,
+        gold: 0,
+        no: c.poolSize ? short(c.emberCost, 0) : 'There is nothing else it could be.',
+      })),
+      {
+        op: 'temper',
+        kind: 'weapon',
+        label: "Temper everyone's weapons",
+        gives: `+${temper.damage} damage for everyone until the next long rest.`,
+        ember: temper.emberCost,
+        gold: 0,
+        no: temper.alreadyTempered ? 'They are tempered already.' : short(temper.emberCost, 0),
+      },
+    ];
   }
 
-  private forgeTemper(): ActionResult {
-    const cost = TUNING.FORGE.TEMPER_EMBER;
-    if (this.tempered) return { ok: false, error: 'weapons are already tempered' };
-    if (this.emberstone < cost) return { ok: false, error: 'not enough Emberstone' };
+  private payForWork(forge: NonNullable<PendingPuzzle['forge']>, act: LayAct): void {
+    const work = forge.works[layIndex(act)];
+    this.emberstone -= work.ember;
+    if (work.gold) this.party.spendGold(work.gold);
+    const item = this.party.members
+      .find((m) => m.name === work.pcName)
+      ?.inventory.find((i) => i.name === work.itemName);
+    // What is reforged comes out as something new, with nothing on it.
+    layWork(forge.state, work, work.op === 'reforge' ? [] : item?.forged);
+    this.stockForge();
+  }
+
+  private passHeat(): ActionResult {
+    const state = this.pendingPuzzle?.forge?.state;
+    if (this.phase !== 'forge' || !state?.work) return { ok: false, error: 'nothing on the anvil' };
+    const { stolen, text } = passHeat(state, this.emberstone);
+    if (stolen) this.emberstone -= 1;
+    this.stockForge();
+    return { ok: true, notes: [text] };
+  }
+
+  /** Take the work off the anvil: finished if it is, and the Emberstone back if it is not. */
+  private quench(): ActionResult {
+    const state = this.pendingPuzzle?.forge?.state;
+    const work = state?.work;
+    if (this.phase !== 'forge' || !state || !work)
+      return { ok: false, error: 'nothing on the anvil' };
+    const finishes = finishesOf(state);
+    const done = isDone(state);
+    let note: string;
+    if (!done) {
+      this.emberstone += work.ember;
+      note = `You let it go cold, unfinished. ${work.ember} Emberstone back${work.gold ? `, but not the ${work.gold} gp` : ''}.`;
+    } else {
+      const made =
+        work.op === 'temper'
+          ? this.temper(finishes)
+          : this.finishItem(work as Work & { pcName: string; itemName: string }, finishes);
+      this.forgeOps += 1;
+      note = `${made}${finishes.length ? ` ${finishes.map(finishText).join(', ')}.` : ''}`;
+    }
+    clearWork(state, note);
+    this.stockForge();
+    return { ok: true, notes: [note] };
+  }
+
+  private finishItem(
+    { op, pcName, itemName }: Work & { pcName: string; itemName: string },
+    finishes: Finish[],
+  ): string {
+    const member = this.party.members.find((m) => m.name === pcName)!;
+    let item = member.inventory.find(
+      (i) => i.name === itemName && (op === 'reforge' || i.equipped),
+    )!;
+    let made: string;
+    if (op === 'enhance') {
+      made = `${itemName} → ${member.upgradeEquipped(itemName)!.newName}.`;
+    } else {
+      const pick = new Seed(
+        `${this.seed}:${this.currentRoomId}:forge:reforge:${this.forgeOps}`,
+      ).choice(reforgePool(this.avgLevel(), MAGIC_ITEMS.find((mi) => mi.name === itemName)!));
+      const wasEquipped = item.equipped;
+      withArmorClass(member, () => member.removeItem(itemName));
+      member.addItem({ name: pick.name, ...magicItemToInventoryFields(pick) });
+      item = member.inventory[member.inventory.length - 1];
+      if (wasEquipped && !equipBlocker(this.party, member, item)) equipGear(member, pick.name);
+      made = `Reforged ${itemName} → ${pick.name} (${pick.rarity}).`;
+    }
+    addFinishes(item, finishes);
+    if (finishes.length) item.forged = [...(item.forged ?? []), ...finishes.map(finishText)];
+    return made;
+  }
+
+  private temper(finishes: Finish[]): string {
     for (const m of this.party.members) {
       if (m.isDead()) continue;
       if (m.traits.some((t) => t.name === 'Tempered')) m.removeTrait('Tempered');
-      m.addTrait({ name: 'Tempered', source: 'feat', damageBonus: TUNING.FORGE.TEMPER_DAMAGE });
+      const trait: Trait = {
+        name: 'Tempered',
+        source: 'feat',
+        damageBonus: TUNING.FORGE.TEMPER_DAMAGE,
+      };
+      addFinishes(trait, finishes);
+      m.addTrait(trait);
     }
-    this.emberstone -= cost;
     this.tempered = true;
-    this.forgeOps += 1;
-    return {
-      ok: true,
-      notes: [
-        `The party's weapons are tempered (+${TUNING.FORGE.TEMPER_DAMAGE} damage until the next long rest). (−${cost} Emberstone)`,
-      ],
-    };
+    return `The party's weapons are tempered (+${TUNING.FORGE.TEMPER_DAMAGE} damage until the next long rest).`;
   }
 
   /* -- Puzzle Rooms (docs/core-gameplay-design.md §6) -- */
@@ -2515,7 +2597,8 @@ export class GameStateManager {
 
   private async puzzleTry(pcName: string, act: BoardAct, square: number): Promise<ActionResult> {
     const p = this.pendingPuzzle;
-    if ((this.phase !== 'puzzle' && this.phase !== 'rest') || !p) return { ok: false, error: 'not at a puzzle' };
+    if (!p || !['puzzle', 'rest', 'forge'].includes(this.phase))
+      return { ok: false, error: 'not at a puzzle' };
     const board = boardOf(p);
     if (!board || p.stage !== 'board') return { ok: false, error: 'not on a board' };
     const free = this.freeOnBoard(p);
@@ -2528,6 +2611,7 @@ export class GameStateManager {
       resolveAssignedCheck(this.party, boardSpec(p, act), pcName, this.partyLevel()),
     );
     const notes = [event.text];
+    if (p.forge && act.startsWith('lay:')) this.payForWork(p.forge, act as LayAct);
     if (event.hurtPct) {
       const pc = this.party.members.find((m) => m.name === pcName)!;
       // The last hero able to act is hurt but never dropped: the room always has a way on.
@@ -3818,6 +3902,7 @@ export class GameStateManager {
         oath: this.oath,
         marks: this.marks,
         camp: this.pendingPuzzle?.camp,
+        forge: this.pendingPuzzle?.forge?.state,
       },
     };
   }
@@ -3856,6 +3941,7 @@ export class GameStateManager {
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
     if (gsm.phase === 'rest') gsm.enterCamp(save.run.camp);
+    if (gsm.phase === 'forge') gsm.enterForge(save.run.forge);
     gsm.rebuildRelics();
     return gsm;
   }
@@ -3899,6 +3985,8 @@ export interface RunSave {
     marks?: Mark[];
     /** The camp as it stood; absent in saves from before there were any. */
     camp?: Camp;
+    /** The forge as it stood, with whatever is on the anvil: that is already paid for. */
+    forge?: Forge;
   };
 }
 

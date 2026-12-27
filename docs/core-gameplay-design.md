@@ -492,16 +492,31 @@ Emberstone is the **third currency** (gold / Favor / Emberstone). Sources:
 Over a full run a player nets roughly **10–14 Emberstone** → enough to take one signature weapon
 to +3 *and* one armor piece to +2, or spread it thinner. Deliberately not enough for everything.
 
-### 7.3 The Forge as a mini‑decision
+### 7.3 The Smith's Wager (2026-12)
 
-On entry the Forge also offers, once per visit:
+A forge is played on the puzzle rooms' board (`rooms/forge.ts`). Something goes on the anvil and is
+paid for, and then the party does the work, heat by heat.
 
-| Service | Cost | Effect |
+| Work | Cost | Gives |
 |---|---|---|
-| **Enhance** | Emberstone + gold (above) | +1 step on a chosen equipped item. |
-| **Reforge** | 3 Emberstone | Reroll a magic item's identity within its rarity (dump a bad drop). |
-| **Temper** | 2 Emberstone + a Short Rest | Party weapons deal +1d4 of a chosen element until the next long rest (consumable buff). |
-| **Attune‑anchor** | 4 Emberstone | Raise the party attunement cap from 3 → 4 for the rest of the run. |
+| **Enhance** | 2 Emberstone and 150 gp to +2, 4 and 600 to +3 | one step on an equipped weapon, armor or shield |
+| **Reforge** | 2 Emberstone | another item of its rarity and slot, rid of any flaws |
+| **Temper** | 1 Emberstone | +2 damage for everyone until the next long rest |
+
+- **Three good strikes finish it and five make a masterwork** (+1 damage, +1 to saves on armor, +1 to
+  checks on anything else). Unfinished work gives the Emberstone back, but not the gold.
+- **The metal** goes on red, which is too cold to strike. Yellow is worth one strike, white two. It
+  cools a step every heat; the bellows (Constitution) heat it two, or one on a failure.
+- **A missed strike** (Athletics) leaves a flaw, two at white heat. The next one is always shown. A
+  flaw gives and takes: *Heavy* is +2 damage and −1 to hit. Three at most, never the same twice on one
+  thing, and Sleight of Hand can work the last one back out.
+- **The imp** sets out for the party's Emberstone three heats away, and takes one if it gets there.
+  With none to take, it leaves a flaw. Acrobatics sends it back.
+- **Whoever works one heat rests the next**, so four heroes do about two jobs a heat.
+  A lone survivor only has to wait for the next heat.
+- The rolls are easy for the party's level in every act. In simulation, careful play finishes in 4 to
+  5 heats with no flaw about 60% of the time, and makes a masterwork in 7 to 8.
+- The forge is saved with the run, with whatever is on the anvil.
 
 ### 7.4 Interaction with the existing item flow
 
@@ -932,7 +947,7 @@ legible.
 | `src/game/loot/generate.ts` | consolation rolls; emberstone in hoards; rarity‑step helper. |
 | `src/game/party/Party.ts` | `favor`, `emberstone`; serialize in `toJSON`/`fromJSON`. |
 | `src/game/rooms/*` | **new dir**: `skillCheck.ts`, `events.ts`, `pantheon.ts`, `blessings.ts`, `forge.ts`, `puzzles.ts`. |
-| `src/ui/screens/RunScreen.tsx` | EventView / GodTrialView / ForgeView / PuzzleView; map foresight + glyphs. |
+| `src/ui/screens/RunScreen.tsx` | EventView / GodTrialView / PuzzleView; map foresight + glyphs. |
 | `tests/game/` | one spec per new module. |
 </content>
 </invoke>
