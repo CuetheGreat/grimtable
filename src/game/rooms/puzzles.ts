@@ -702,7 +702,8 @@ export const actsOf = (b: Board) => b.acts ?? (Object.keys(b.checks) as BoardAct
 /** The act sets how hard every roll on a board is. */
 export const boardSpec = (p: PendingPuzzle, act: BoardAct): CheckSpec => ({
   ...boardOf(p)!.checks[act],
-  tier: p.obstacles[0].tier,
+  // The boards themselves get harder by act, and are laid out for rolls made about half the time.
+  tier: p.obstacles[0].tier === 'hard' ? 'medium' : p.obstacles[0].tier,
   dcDelta: (p.obstacles[0].dcDelta ?? 0) + (boardOf(p)!.ease ?? 0),
 });
 

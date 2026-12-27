@@ -2,12 +2,15 @@ import { describe, test, expect } from 'vitest';
 import {
   PUZZLE_VARIANTS,
   RIDDLES,
+  boardSpec,
   buildPuzzleObstacles,
   pickPuzzleVariant,
   pickRiddle,
   puzzleById,
+  type PendingPuzzle,
   type PuzzleVariantId,
 } from '../../src/game/rooms/puzzles';
+import { buildCamp } from '../../src/game/rooms/camp';
 import { SKILL_ABILITY, dcFor } from '../../src/game/rooms/skillCheck';
 import { TUNING } from '../../src/game/config/tuning';
 import type { Act } from '../../src/game/rooms/events';
@@ -78,6 +81,19 @@ describe('buildPuzzleObstacles', () => {
     expect(obs).toHaveLength(need + allowed);
     expect(obs.every((o) => o.tier === TUNING.PUZZLE.TIER_BY_ACT[2])).toBe(true);
     expect(obs.every((o) => o.dcDelta === 0)).toBe(true);
+  });
+
+  test('rolls on a board stop at medium, whatever the act; forcing past it does not', () => {
+    const tiers = ([1, 2, 3] as Act[]).map((act) => {
+      const obstacles = buildPuzzleObstacles(puzzleById('long-watch'), act, 0);
+      const p = { obstacles, camp: buildCamp('tier', ['Bram'], false) } as unknown as PendingPuzzle;
+      return [obstacles[0].tier, boardSpec(p, 'cook').tier];
+    });
+    expect(tiers).toEqual([
+      ['easy', 'easy'],
+      ['medium', 'medium'],
+      ['hard', 'medium'],
+    ]);
   });
 
   test('vault → 8 obstacles at the brutal tier; keyless delta rides on every one', () => {
