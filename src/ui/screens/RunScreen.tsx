@@ -10,7 +10,8 @@
  * @module ui/screens/RunScreen
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useGame } from '../context/GameContext';
 import type { GameAction } from '../../game/state/actions';
 import type { CreatureLook } from '../../game/state/GameStateManager';
@@ -49,6 +50,7 @@ import {
   FACES_KIND,
   FLOOR_KIND,
   HALL_KIND,
+  HOARD_KIND,
   LOCK_KIND,
   SPAN_KIND,
   TOME_KIND,
@@ -76,6 +78,8 @@ import {
 export function RunScreen() {
   const { snapshot, map, party, notes, combat, execute, actionsNow, reset } = useGame();
   const narrow = useIsNarrow();
+  /** Under the party, where a fight keeps its log when there is a column for it. */
+  const [logSlot, setLogSlot] = useState<HTMLElement | null>(null);
   const floorRef = useRef<number | null>(null);
   const [floorWipe, setFloorWipe] = useState(0);
   // Focus returns to this masthead button when the map overlay closes (AE4).
@@ -111,6 +115,8 @@ export function RunScreen() {
 
   const room = map.rooms[snapshot.currentRoomId];
   const inCombat = snapshot.phase === 'combat' && combat;
+  /** A board takes whatever height is left, so that nothing scrolls. A phone has none to spare. */
+  const fit = !narrow && (!!inCombat || !!boardIn(snapshot.puzzle));
   const notesFeed = (
     <NotesFeed notes={notes} classes={party.members.map((m) => m.characterClass ?? '')} />
   );
@@ -167,7 +173,7 @@ export function RunScreen() {
             style={{ ...S.grid, ...S.z1, ...(narrow ? S.gridNarrow : null) }}
           >
             <aside
-              className={narrow ? undefined : 'gt-scroll'}
+              className={narrow ? undefined : 'gt-party gt-scroll'}
               style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
             >
               <h3 className="gt-eyebrow">Party</h3>
@@ -181,13 +187,15 @@ export function RunScreen() {
                   />
                 ))}
               </div>
+              {inCombat && !narrow && <div ref={setLogSlot} className="gt-fightlog" />}
             </aside>
 
             <main
               className={narrow ? 'gt-main' : 'gt-main gt-scroll'}
+              data-fit={fit || undefined}
               style={{ ...S.col, ...(narrow ? S.colNarrow : null) }}
             >
-              <RoomBand kind={headerKind} title={headerTitle} />
+              <RoomBand kind={headerKind} title={headerTitle} slim={fit} />
 
               {/* A puzzle on a board shows its own, once the die has landed; a fight has them below. */}
               {!boardIn(snapshot.puzzle) && !inCombat && notesFeed}
@@ -195,10 +203,9 @@ export function RunScreen() {
               {roster.length > 0 && <MonsterRoster monsters={roster} />}
 
               {inCombat ? (
-                <>
-                  <CombatView />
+                <CombatView fit={fit} logSlot={logSlot}>
                   {notesFeed}
-                </>
+                </CombatView>
               ) : snapshot.phase === 'spoils' ? (
                 <SpoilsView />
               ) : snapshot.phase === 'shop' ? (
@@ -727,7 +734,16 @@ function InitiativeStrip({ order, activeId }: { order: OrderEntry[]; activeId?: 
   );
 }
 
-function CombatView() {
+/** The log goes in `logSlot`, or under the board when there is none; `children` go with it. */
+function CombatView({
+  fit,
+  logSlot,
+  children,
+}: {
+  fit: boolean;
+  logSlot: HTMLElement | null;
+  children: ReactNode;
+}) {
   const { combat, party, execute, leaveFight, aoePreview, breathPreview } = useGame();
   const [board, setBoard] = useState(savedBoard);
   const [no3D, setNo3D] = useState(false);
@@ -773,6 +789,8 @@ function CombatView() {
   // The enemy token the pointer is over — its next-turn strike envelope washes the grid.
   const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  /** The flat board's scale: its squares are a fixed size, and the screen may not have room. */
+  const [shrink, setShrink] = useState(1);
 
   const actorId = combat?.turn?.actorId;
   // Drop any half-picked action the moment the turn advances (render-phase guard, not an effect).
@@ -816,6 +834,25 @@ function CombatView() {
     },
   });
 
+  /** Shrink the flat board to the room it has. */
+  const { width: cols = 1, height: rows = 1 } = combat?.battlefield ?? {};
+  const roomRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el || !fit || typeof ResizeObserver === 'undefined') return setShrink(1);
+      const watch = new ResizeObserver(() =>
+        setShrink(
+          Math.min(
+            1,
+            el.clientWidth / (cols * STRIDE + 6),
+            el.clientHeight / (rows * STRIDE + 6),
+          ),
+        ),
+      );
+      watch.observe(el);
+      return () => watch.disconnect();
+    },
+    [fit, cols, rows],
+  );
   if (!combat) return null;
   const intentByMonster = new Map(combat.intents.map((i) => [i.monsterId, i]));
   const isPCTurn = !!combat.turn?.isPC;
@@ -877,8 +914,8 @@ function CombatView() {
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return {
-      x: e.clientX - r.left - el.clientLeft + el.scrollLeft,
-      y: e.clientY - r.top - el.clientTop + el.scrollTop,
+      x: (e.clientX - r.left) / shrink - el.clientLeft + el.scrollLeft,
+      y: (e.clientY - r.top) / shrink - el.clientTop + el.scrollTop,
     };
   };
 
@@ -988,17 +1025,24 @@ function CombatView() {
       onChoose={choose}
     />
   );
+  const log = (
+    <>
+      <CombatLogView events={combat.events.slice(0, revealed).slice(-80)} />
+      {children}
+    </>
+  );
   /** Beside the token if there is room, else under it. The 3D board places its own. */
   const placeFlat = (el: HTMLDivElement | null) => {
     const grid = gridRef.current;
     if (!el || !grid || !menuTok) return;
     const at = tokenCenterPx(menuTok, STRIDE, CELL);
-    const half = (menuTok.size * STRIDE) / 2 + 6;
-    const [x, y] = [at.x - grid.scrollLeft, at.y - grid.scrollTop];
-    const [w, h, room] = [el.offsetWidth, el.offsetHeight, grid.offsetWidth];
+    const half = ((menuTok.size * STRIDE) / 2) * shrink + 6;
+    const [x, y] = [(at.x - grid.scrollLeft) * shrink, (at.y - grid.scrollTop) * shrink];
+    const [w, h, room] = [el.offsetWidth, el.offsetHeight, el.parentElement!.offsetWidth];
+    const low = Math.max(0, el.parentElement!.offsetHeight - h);
     const beside = x + half + w <= room ? x + half : x - half - w >= 0 ? x - half - w : null;
     el.style.left = `${beside ?? Math.max(0, Math.min(room - w, x - w / 2))}px`;
-    el.style.top = `${beside == null ? y + half : Math.max(0, y - h / 2)}px`;
+    el.style.top = `${beside == null ? y + half : Math.max(0, fit ? Math.min(low, y - h / 2) : y - h / 2)}px`;
   };
 
   return (
@@ -1091,6 +1135,7 @@ function CombatView() {
         />
       )}
       {flat && (
+      <div className="gt-flatroom" ref={roomRef}>
       <div className="gt-flatstage">
       <div
         ref={gridRef}
@@ -1123,8 +1168,10 @@ function CombatView() {
           margin: '0 auto',
           width: 'max-content',
           maxWidth: '100%',
-          maxHeight: '62vh',
+          maxHeight: fit ? undefined : '62vh',
+          zoom: shrink,
           overflow: 'auto',
+          overscrollBehavior: 'contain',
           position: 'relative',
           cursor: aiming ? 'crosshair' : undefined,
         }}
@@ -1322,6 +1369,7 @@ function CombatView() {
         </div>
       )}
       </div>
+      </div>
       )}
 
       {/* Giving an order while the last turn is still playing out skips to now, then acts. */}
@@ -1386,7 +1434,7 @@ function CombatView() {
         </button>
       </div>
 
-      <CombatLogView events={combat.events.slice(0, revealed).slice(-80)} />
+      {logSlot ? createPortal(log, logSlot) : log}
     </div>
   );
 }
@@ -2330,25 +2378,26 @@ function PartyCard({
         <span
           className="gt-counter"
           data-active={active}
-          style={{ width: 40, height: 40, opacity: c.isDead() ? 0.4 : 1 }}
+          style={{ opacity: c.isDead() ? 0.4 : 1 }}
         >
           <Sigil cls={c.characterClass ?? ''} size={28} />
         </span>
-        <div style={{ minWidth: 0 }}>
+        <div className="gt-pc__who">
           <strong style={S.cardName}>{c.name}</strong>
           <span style={S.dim}>
             {c.characterClass} {c.level}
           </span>
         </div>
         <span className="gt-pc__hp">
-          <b>{Math.max(0, c.hp)}</b> / {c.maxHP} HP
+          <b>{Math.max(0, c.hp)}</b> / {c.maxHP}
+          <span className="gt-pc__unit"> HP</span>
         </span>
       </div>
       <div style={S.bar}>
         <div style={{ ...S.barGhost, width: `${hpPct}%` }} />
         <div style={{ ...S.barFill, width: `${hpPct}%`, background: 'var(--health-fill)' }} />
       </div>
-      <div style={S.cardStats}>
+      <div className="gt-pc__stats">
         <span>AC {c.effectiveAC()}</span>
         <button className="gt-link gt-pc__gear" aria-label={`${c.name}'s gear`} onClick={onGear}>
           Gear
@@ -2929,12 +2978,16 @@ function PuzzleRoomView() {
           </div>
         ) : (
           <button className="gt-choice" onClick={() => execute({ type: 'puzzleClaim' })}>
-            <span className="gt-choice__name">Move on</span>
+            <span className="gt-choice__name">
+              {p.hoard ? `${p.hoard.sleeper.name} is awake: fight` : 'Move on'}
+            </span>
             <span className="gt-choice__desc">{p.reward.text}</span>
           </button>
         )),
     };
-    return p.dark ? (
+    return p.hoard ? (
+      <PuzzleBoard kind={HOARD_KIND} view={p.hoard} {...shared} />
+    ) : p.dark ? (
       <PuzzleBoard kind={DARK_KIND} view={p.dark} {...shared} />
     ) : p.tome ? (
       <PuzzleBoard kind={TOME_KIND} view={p.tome} {...shared} />
@@ -3660,6 +3713,13 @@ function MapView() {
   };
 
   return (
+    <>
+    {snapshot.marks.map((m, i) => (
+      <p key={i} className="gt-mark">
+        <span aria-hidden="true">☠</span> Hunted. {m.name} finds you in the first fight
+        {m.due > snapshot.floor ? ` from floor ${m.due} on` : ' from now on'}.
+      </p>
+    ))}
     <div style={{ ...S.map, position: 'relative' }}>
       <div
         aria-hidden
@@ -3721,6 +3781,11 @@ function MapView() {
             }}
           >
             {f.floor}
+            {snapshot.marks.some((m) => Math.max(m.due, snapshot.floor) === f.floor) && (
+              <span className="gt-markfloor" title="You are hunted from here on">
+                ☠
+              </span>
+            )}
           </span>
           <div style={{ ...S.mapCells, gridTemplateColumns: `repeat(${f.roomIds.length}, 1fr)` }}>
             {f.roomIds.map((id) => {
@@ -3784,6 +3849,7 @@ function MapView() {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
@@ -4060,7 +4126,7 @@ const S: Record<string, React.CSSProperties> = {
     minHeight: 0,
     display: 'grid',
     // Two tracks: party rail + main content. The map lives in the m-key overlay (see MapPanel).
-    gridTemplateColumns: 'minmax(250px, 300px) minmax(0, 1fr)',
+    gridTemplateColumns: 'minmax(215px, 250px) minmax(0, 1fr)',
     gap: 'clamp(1rem, 2vw, 1.8rem)',
     paddingBlock: '1rem',
     alignItems: 'stretch',
@@ -4109,14 +4175,6 @@ const S: Record<string, React.CSSProperties> = {
     insetBlock: 0,
     left: 0,
     transition: 'width 260ms ease-out',
-  },
-  cardStats: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '2px 12px',
-    fontSize: '0.92rem',
-    color: 'var(--bone-dim)',
   },
   condRow: { display: 'flex', flexWrap: 'wrap', gap: 3 },
   portraitInitial: { font: '700 1.3rem/1 var(--font-display)', color: 'var(--bone)' },
@@ -4246,6 +4304,7 @@ const S: Record<string, React.CSSProperties> = {
   slotGroup: { display: 'inline-flex', alignItems: 'center', gap: 2 },
   slotLvl: { fontSize: '0.85rem', marginRight: 2 },
   mapFloor: {
+    position: 'relative',
     width: 32,
     height: 32,
     display: 'grid',

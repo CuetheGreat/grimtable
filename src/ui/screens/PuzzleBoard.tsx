@@ -63,6 +63,10 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   /** `eyed` is the square being weighed up, and `act` the approach, once one is. */
   marks: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => Partial<Marks>;
   cell: (v: V, i: number) => { state: string; content: ReactNode };
+  /** What came of the last roll, when that is more than whether it was made. */
+  verdict?: (v: V) => { text: string; good: boolean } | null;
+  /** The way out, in rooms with nothing to force. */
+  leave?: string;
   /** Drawn across the whole flat board. */
   overlay?: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => ReactNode;
   /** The marks light up only what is easy to get to, not all that can be tried. */
@@ -303,9 +307,10 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
     </div>
   );
   // What just happened, said where it happened. The full account is in the line over the board.
+  const came = last && kind.verdict?.(floor);
   const verdict = asked == null && last && !crossed && (last.roll || last.damage > 0) && (
-    <p key={last.n} className="gt-verdict" data-good={last.roll?.success} aria-hidden="true">
-      {last.roll!.success ? 'Made it' : last.damage ? `Failed, ${last.damage} damage` : 'Failed'}
+    <p key={last.n} className="gt-verdict" data-good={came?.good ?? last.roll?.success} aria-hidden="true">
+      {came ? came.text : last.roll!.success ? 'Made it' : last.damage ? `Failed, ${last.damage} damage` : 'Failed'}
     </p>
   );
   const pinned = menu
@@ -355,7 +360,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             style={{
               gridTemplateColumns: `repeat(${W}, 1fr)`,
               // Squarer boards stay short enough to see whole.
-              maxWidth: `min(640px, ${Math.round((62 * W) / floor.height)}vh)`,
+              ['--wide' as string]: W / floor.height,
             }}
           >
             {Array.from({ length: W * floor.height }, (_, i) => {
@@ -396,6 +401,14 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             {pinned && (
               <div
                 className="gt-pinned"
+                // On a short screen the board is shorter than the menu: slide it up into view.
+                ref={(el) => {
+                  if (!el) return;
+                  el.style.translate = 'none';
+                  const room = el.closest('main')?.getBoundingClientRect().bottom ?? Infinity;
+                  const over = el.getBoundingClientRect().bottom - room;
+                  if (over > 0) el.style.translate = `0 ${-over}px`;
+                }}
                 data-below={pinnedRow < floor.height / 2 || (!!menu && !!kind.below)}
                 style={{
                   left: `clamp(${menu ? 136 : 80}px, ${menu && kind.aside === 'far' ? 100 : ((pinned.square.x + 0.5) / W) * 100}%, 100% - ${menu ? 136 : 80}px)`,
@@ -502,19 +515,21 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
       </div>
       {!crossed && (
         <div className="gt-floorexit">
-          <button
-            className="gt-tool"
-            disabled={playing}
-            onClick={() => execute({ type: 'puzzleForce' })}
-          >
-            Run for it: plain rolls, plainer reward
-          </button>
+          {!kind.leave && (
+            <button
+              className="gt-tool"
+              disabled={playing}
+              onClick={() => execute({ type: 'puzzleForce' })}
+            >
+              Run for it: plain rolls, plainer reward
+            </button>
+          )}
           <button
             className="gt-tool"
             disabled={playing}
             onClick={() => execute({ type: 'leavePuzzle' })}
           >
-            Give up
+            {kind.leave ?? 'Give up'}
           </button>
         </div>
       )}

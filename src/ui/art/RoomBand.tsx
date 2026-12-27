@@ -16,9 +16,11 @@ export interface RoomBandProps {
   kind: RoomKind;
   title: string;
   subtitle?: string;
+  /** Half the height, for when the room below needs the space. */
+  slim?: boolean;
 }
 
-export function RoomBand({ kind, title, subtitle }: RoomBandProps) {
+export function RoomBand({ kind, title, subtitle, slim }: RoomBandProps) {
   const accent = roomAccent(kind);
   return (
     <div
@@ -28,8 +30,8 @@ export function RoomBand({ kind, title, subtitle }: RoomBandProps) {
         flexShrink: 0,
         borderRadius: 3,
         background: `color-mix(in oklab, ${accent} 26%, var(--pitch))`,
-        padding: '0.9rem 1.1rem',
-        minHeight: 84,
+        padding: slim ? '0.3rem 1.1rem' : '0.9rem 1.1rem',
+        minHeight: slim ? 44 : 84,
         display: 'flex',
         alignItems: 'center',
       }}
@@ -45,10 +47,10 @@ export function RoomBand({ kind, title, subtitle }: RoomBandProps) {
           color: accent,
         }}
       >
-        <RoomGlyph kind={kind} size={72} weight={1.8} />
+        <RoomGlyph kind={kind} size={slim ? 36 : 72} weight={1.8} />
       </span>
       <div style={{ position: 'relative', zIndex: 1, paddingRight: 84 }}>
-        <h2 style={{ fontSize: 'clamp(1.9rem, 4vw, 2.7rem)', lineHeight: 0.95 }}>{title}</h2>
+        <h2 style={{ fontSize: slim ? '1.6rem' : 'clamp(1.9rem, 4vw, 2.7rem)', lineHeight: 0.95 }}>{title}</h2>
         {subtitle && <p style={{ margin: '0.25rem 0 0', color: 'var(--bone-dim)' }}>{subtitle}</p>}
       </div>
     </div>

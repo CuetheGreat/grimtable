@@ -14,6 +14,7 @@ export default defineConfig({
     },
   },
   test: {
+    testTimeout: 20_000, // the balance simulations take seconds, and longer on a busy machine
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],

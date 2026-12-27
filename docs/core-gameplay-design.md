@@ -1050,3 +1050,26 @@ challenge rating, as before.
 **Who can turn up at all.** Monsters move at the faster of their walk and their flight. Anything that
 lives in water and can barely leave it (`aquatic` in the monster index: sharks, whales, merfolk, the
 aboleth) is never drawn, until there is a room with water in it.
+
+## 19. Treasure rooms and marks (2026-12)
+
+**The Stolen Cup** (`rooms/hoard.ts`, on the puzzle rooms' board). Seven pieces lie round something
+asleep, eight in a hoard. Lifting one is a Sleight of Hand roll; it puts its dark stones in a bag of
+ten pale ones (twice as many on a slip, none on a natural 20), and then one stone is drawn and put
+back. A dark stone makes the sleeper stir, a second wakes it. The first piece owes no draw, so the
+question is what to spend it on: the loudest piece is also what makes every later draw worse.
+
+- What is lifted is paid out at once and kept. Waking the sleeper is a fight at elite difficulty, and
+  what was still lying there is lost. Leaving is always free.
+- One of three shut chests has teeth: no loot, four dark stones, and a bite on a failed roll. A look
+  (Investigation, one each) tells, and adds a stone if it fails.
+- One tune for the room (Performance) takes three dark stones out, or puts one in.
+- A hero carries two pieces, so the best thief cannot do it all.
+- The sleeper's prize is gear one rarity step up. Leave with it and the party is marked.
+
+**Marks**: what the dungeon remembers. At most three, saved with the run and shown on the map.
+*Hunted* comes due two floors on: the sleeper is in the first fight from there, which is of elite
+difficulty if it would have been an ordinary one. Killing the sleeper in its own room leaves no mark.
+
+The simulated player lifts what is in plain sight while the odds of a stir are 35% or less and never
+touches the prize. Over 400 runs it wins 58%, against 60% before.

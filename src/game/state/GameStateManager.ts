@@ -105,6 +105,7 @@ import { Seed } from '../rng/seed';
 import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
+import { buildHoard, isAwake, tookPrize, type Hoard, type Prize } from '../rooms/hoard';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
 import { GridEncounter } from '../combat/GridEncounter';
@@ -130,6 +131,16 @@ import { GEAR_PHASES, type ActionResult, type GameAction, type GamePhase } from 
 export type Spoil =
   | { kind: 'item'; item: MagicItem }
   | { kind: 'purse'; gold: number; emberstone: number };
+
+/** Something the party did that the dungeon will answer. */
+export interface Mark {
+  kind: 'hunted';
+  /** Who is coming. */
+  slug: string;
+  name: string;
+  /** The first fight from this floor on has them in it. */
+  due: number;
+}
 
 export interface RunOptions {
   shortRestsPerFloor?: number;
@@ -170,6 +181,8 @@ export interface RunSnapshot {
   curses: string[];
   /** The active Oath Stone oath, or null. */
   oath: { kind: OathKind; label: string } | null;
+  /** What will come for the party, and from which floor. */
+  marks: Mark[];
   /** Run-scoped Emberstone currency (Forge Rooms). */
   emberstone: number;
   /** The active forge's menu (null unless `phase === 'forge'`). */
@@ -343,6 +356,9 @@ export interface CreatureLook {
   /** Its action names; some are weapons it should be holding. */
   actions: string[];
 }
+/** The most dangerous of them. */
+const leaderOf = ({ monsters }: BuiltEncounter) =>
+  monsters.reduce((a, b) => (b.block.challenge_rating > a.block.challenge_rating ? b : a));
 const lookOf = (b: SrdStatBlock): CreatureLook => ({
   name: b.name,
   type: b.type,
@@ -447,6 +463,8 @@ export class GameStateManager {
 
   /** Oath Stone (§12.2): the party's one active self-restriction, or null. */
   private oath: OathState | null = null;
+  /** What the dungeon remembers of the party, and when it comes due. */
+  private marks: Mark[] = [];
 
   /** Meta rooms (§12.6). `relicIds` feed `mods` like blessings (rebuilt on restore); `stashedGold`
    * pays out at the boss; `pendingReliquary` is the current room's 3-relic offer. */
@@ -612,6 +630,7 @@ export class GameStateManager {
         .filter((b): b is NonNullable<typeof b> => !!b)
         .map(blessingView),
       curses: this.curseIds.map((id) => this.curseName(id)),
+      marks: [...this.marks],
       oath: this.oath ? { kind: this.oath.kind, label: OATH_LABELS[this.oath.kind] } : null,
       partyLevel: this.partyLevel(),
       xpToNextLevel:
@@ -1183,7 +1202,7 @@ export class GameStateManager {
                   .map((act) => ({ type: 'puzzleTry' as const, pcName, act, square })),
               ),
             ),
-            { type: 'puzzleForce' as const },
+            ...(board.forced ? [{ type: 'puzzleForce' as const }] : []),
             { type: 'leavePuzzle' as const },
           ];
         }
@@ -1527,10 +1546,19 @@ export class GameStateManager {
 
     // Room content.
     if (next.kind === 'combat' || next.kind === 'elite' || next.kind === 'boss') {
-      const target = floorDifficulty(this.partyLevel(), next.kind);
+      // A mark that has come due: it leads an ordinary fight, or joins a harder one.
+      const hunt = this.marks.find((m) => m.due <= next.floor);
+      if (hunt) {
+        this.marks = this.marks.filter((m) => m !== hunt);
+        notes.push(`${hunt.name} has found you. It wants back what you took.`);
+      }
+      const target = floorDifficulty(
+        this.partyLevel(),
+        hunt && next.kind === 'combat' ? 'elite' : next.kind,
+      );
       this.pendingEncounter = await this.buildFoes(
         target,
-        { seed: `${this.seed}:${roomId}`, kind: next.kind },
+        { seed: `${this.seed}:${roomId}`, kind: next.kind, lead: hunt?.slug },
       );
       next.hydrated = true;
       const settled = await this.startCombat(this.pendingEncounter, {
@@ -1548,21 +1576,7 @@ export class GameStateManager {
       notes.push('A safe room. You can rest here.');
     } else if (next.kind === 'treasure') {
       next.hydrated = true;
-      const haul = rollTreasure(`${this.seed}:${roomId}`, this.avgLevel(), {
-        rarityStep: this.mods.treasureRarityStep,
-        hoard: next.hoard,
-      });
-      const gold = Math.round(haul.gold * this.mods.goldMult);
-      this.party.addGold(gold);
-      notes.push(`Treasure! ${gold} gp.`);
-      for (const item of haul.items) {
-        const { recipient, equipped } = awardItem(this.party, item);
-        notes.push(`${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`);
-      }
-      if (next.hoard) {
-        this.emberstone += TUNING.FORGE.EMBER_PER_HOARD;
-        notes.push(`A hoard — +${TUNING.FORGE.EMBER_PER_HOARD} Emberstone.`);
-      }
+      notes.push(...(await this.enterTreasure(next, roomId)));
     } else if (next.kind === 'shop') {
       next.hydrated = true;
       this.shopStock = crafterDiscount(
@@ -2212,6 +2226,97 @@ export class GameStateManager {
     return [`${variant.title} — ${variant.blurb}${keyNote}`];
   }
 
+  /** Lay out a treasure room, and choose what is asleep in it. */
+  private async enterTreasure(next: RoomNode, roomId: string): Promise<string[]> {
+    const seed = `${this.seed}:${roomId}`;
+    const rarityStep = this.mods.treasureRarityStep;
+    const avg = this.avgLevel();
+    const gold = Math.round(
+      rollTreasure(seed, avg, { hoard: next.hoard }).gold * this.mods.goldMult,
+    );
+    const { block, footprint } = leaderOf(await this.sleepersIn(roomId));
+    const find = (key: string, opts: Parameters<typeof rollOneItem>[2]) => ({
+      item: rollOneItem(`${seed}:${key}`, avg, opts),
+    });
+    const variant = puzzleById('stolen-cup');
+    const act = actOf(next.floor, this.map.floors.length);
+    const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
+    this.pendingPuzzle = {
+      variant: variant.id,
+      stage: 'board',
+      hoard: buildHoard(
+        `${seed}:hoard`,
+        act,
+        this.party.members.filter((m) => !m.isDead()).map((m) => m.name),
+        { slug: block.index, name: block.name, look: lookOf(block), size: Math.min(2, footprint) },
+        Math.min(next.floor + TUNING.HOARD.HUNT_FLOORS, this.map.floors.length),
+        [
+          {
+            kind: 'prize',
+            prize: find('prize', { rarityStep: rarityStep + TUNING.HOARD.PRIZE_STEP, gear: true }),
+          },
+          { kind: 'coins', prize: { gold: Math.ceil(gold / 2) } },
+          { kind: 'coins', prize: { gold: Math.floor(gold / 2) } },
+          { kind: 'vial', prize: find('vial', { rarityStep, consumable: true }) },
+          { kind: 'chest', prize: find('chest', { rarityStep, gear: true }) },
+          { kind: 'chest', prize: find('chest2', { rarityStep }) },
+          { kind: 'chest', prize: null },
+          ...(next.hoard
+            ? [{ kind: 'embers' as const, prize: { embers: TUNING.FORGE.EMBER_PER_HOARD } }]
+            : []),
+        ],
+      ),
+      obstacles: buildPuzzleObstacles(variant, act, this.mods.checkDcDelta),
+      cursor: 0,
+      successes: 0,
+      failures: 0,
+      successesNeeded: need,
+      failuresAllowed: allowed,
+      steps: [],
+      hasKey: false,
+      keyConsumed: false,
+    };
+    this.phase = 'puzzle';
+    return [`${next.hoard ? 'A hoard' : 'Treasure'}, heaped round something asleep: ${block.name}.`];
+  }
+
+  /** What the party would have to fight if the sleeper in this room woke. */
+  private sleepersIn(roomId: string): Promise<BuiltEncounter> {
+    return this.buildFoes(floorDifficulty(this.partyLevel(), 'elite'), {
+      seed: `${this.seed}:${roomId}:sleeper`,
+      kind: 'combat',
+    });
+  }
+
+  /** Hand over what was just lifted from the hoard. */
+  private takeLoot({ gold = 0, item, embers = 0 }: Prize): string {
+    this.party.addGold(gold);
+    this.emberstone += embers;
+    if (!item) return gold ? `${gold} gp.` : `+${embers} Emberstone.`;
+    const { recipient, equipped } = awardItem(this.party, item);
+    return `${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`;
+  }
+
+  /** Walk out on the sleeper, or, if it is awake, fight it. */
+  private async leaveHoard(hoard: Hoard): Promise<ActionResult> {
+    this.pendingPuzzle = null;
+    if (isAwake(hoard))
+      return (
+        (await this.startCombat(await this.sleepersIn(this.currentRoomId))) ?? {
+          ok: true,
+          notes: [`${hoard.sleeper.name} is on its feet. What you took is yours.`],
+        }
+      );
+    this.phase = 'exploration';
+    const notes = [`You leave ${hoard.sleeper.name} to its dreams.`];
+    if (tookPrize(hoard) && this.marks.length < TUNING.MARKS_MAX) {
+      const { slug, name } = hoard.sleeper;
+      this.marks.push({ kind: 'hunted', slug, name, due: hoard.due });
+      notes.push(`It will miss its prize. From floor ${hoard.due} on, it hunts you.`);
+    }
+    return { ok: true, notes: [...notes, ...this.maybeRevealShortcut(this.currentRoomId)] };
+  }
+
   /** How well an assigned PC fits the current obstacle, folding in variant/riddle riders. */
   private puzzleThematic(
     variant: PuzzleVariant,
@@ -2316,7 +2421,14 @@ export class GameStateManager {
       pc.hp = hp;
       notes.push(`${pcName} takes ${event.damage} damage${hp ? '' : ' and goes down'}.`);
     }
-    if (event.crossed) {
+    if (p.hoard) {
+      const got = p.hoard.loot.find((l) => l.gone && l.square === square);
+      if (act === 'take' && got?.prize) notes.push(this.takeLoot(got.prize));
+      if (event.crossed) {
+        p.stage = 'reward';
+        p.reward = { outcome: 'zero', text: 'What you took is yours. The rest is lost in the fight.' };
+      }
+    } else if (event.crossed) {
       p.successes = p.successesNeeded;
       notes.push(...(await this.finalizePuzzle(p, puzzleById(p.variant))));
     }
@@ -2328,7 +2440,7 @@ export class GameStateManager {
     const p = this.pendingPuzzle;
     if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
     const board = boardOf(p);
-    if (!board || p.stage !== 'board') return { ok: false, error: 'nothing to force' };
+    if (!board?.forced || p.stage !== 'board') return { ok: false, error: 'nothing to force' };
     p.stage = p.riddle ? 'riddle' : 'challenge';
     p.floor = p.hall = p.span = p.lock = p.vault = p.dark = p.tome = p.faces = undefined;
     p.forced = true;
@@ -2425,10 +2537,11 @@ export class GameStateManager {
     return notes;
   }
 
-  private puzzleClaim(index?: number): ActionResult {
+  private async puzzleClaim(index?: number): Promise<ActionResult> {
     const p = this.pendingPuzzle;
     if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
     if (p.stage !== 'reward') return { ok: false, error: 'nothing to claim yet' };
+    if (p.hoard) return this.leaveHoard(p.hoard);
     const notes: string[] = [];
     if (p.reward?.choices?.length) {
       const item = p.reward.choices[index ?? 0] ?? p.reward.choices[0];
@@ -2446,6 +2559,7 @@ export class GameStateManager {
       this.phase = 'exploration';
       return { ok: true };
     }
+    if (p.hoard) return this.leaveHoard(p.hoard);
     const notes: string[] = [];
     if (p.stage !== 'reward') {
       if (boardOf(p)?.half()) p.successes = 1;
@@ -2905,7 +3019,7 @@ export class GameStateManager {
   /** Draw monsters for the live party, with the run's difficulty applied. */
   private buildFoes(
     target: BuiltEncounter['targetDifficulty'],
-    opts: { seed: string; kind: 'combat' | 'elite' | 'boss' },
+    opts: { seed: string; kind: 'combat' | 'elite' | 'boss'; lead?: string },
   ): Promise<BuiltEncounter> {
     return buildEncounter(
       this.party.members.map((m) => m.level ?? 1),
@@ -3547,6 +3661,7 @@ export class GameStateManager {
         shortRestsPerFloor: this.shortRestsPerFloor,
         pendingAlly: this.pendingAlly,
         oath: this.oath,
+        marks: this.marks,
       },
     };
   }
@@ -3580,6 +3695,7 @@ export class GameStateManager {
     gsm.pendingReliquary = save.run.pendingReliquary ?? [];
     gsm.pendingAlly = save.run.pendingAlly ?? null;
     gsm.oath = save.run.oath ?? null;
+    gsm.marks = save.run.marks ?? [];
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
@@ -3623,6 +3739,7 @@ export interface RunSave {
     shortRestsPerFloor?: number;
     pendingAlly?: { block: SrdStatBlock; label: string; floorsLeft: number } | null;
     oath?: OathState | null;
+    marks?: Mark[];
   };
 }
 

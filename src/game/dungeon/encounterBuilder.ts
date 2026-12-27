@@ -11,7 +11,7 @@ import {
   suggestEncounterDifficulty,
   type EncounterDifficulty,
 } from '../../engine/encounter';
-import { entriesForCRRange, loadStatBlock, type MonsterIndexEntry, type SrdStatBlock } from '../../data/monsterSource';
+import { entriesForCRRange, loadMonsterIndex, loadStatBlock, type MonsterIndexEntry, type SrdStatBlock } from '../../data/monsterSource';
 import { Monster } from '../combat/Monster';
 import { ELITE_AFFIXES } from '../combat/eliteAffixes';
 
@@ -46,6 +46,8 @@ export async function buildEncounter(
     seed: string;
     kind: 'combat' | 'elite' | 'boss';
     maxMonsters?: number;
+    /** Slug of a creature that has to be among them. */
+    lead?: string;
     /** Run-difficulty multipliers (Burden, Mercenary Contract). */
     budgetMult?: number;
     damageMult?: number;
@@ -86,6 +88,11 @@ export async function buildEncounter(
     chosen.push(
       apexPool.length ? rng.choice(apexPool) : pool.reduce((a, b) => (b.cr > a.cr ? b : a)),
     );
+  }
+
+  if (opts.lead) {
+    const lead = (await loadMonsterIndex()).find((e) => e.slug === opts.lead);
+    if (lead) chosen.push(lead);
   }
 
   // Stop once the multiplier-adjusted XP reaches the (budget-scaled) target threshold.
