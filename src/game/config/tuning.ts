@@ -227,6 +227,26 @@ export const TUNING = {
     PRIZE_STEP: 1,
     HUNT_FLOORS: 2,
   },
+  /** Rest rooms, The Long Watch (§20). The night is `WATCHES` long. What is out there starts `PACES`
+   * off, and comes `CREEP` closer each watch by how high the fire is: low, steady, high.
+   * The fire burns as many logs as its level, 0 to 2, and a job its `COST` on top. `ENOUGH` watches
+   * asleep are a full rest; one mends to `HALF`. A meal is worth `MEAL` temporary hit points and one
+   * a level; a thief gets `STOLEN` of the gold; the sleeping are `GROGGY` when a fight starts. */
+  CAMP: {
+    WIDTH: 10,
+    HEIGHT: 5,
+    WATCHES: 3,
+    ENOUGH: 2,
+    LOGS: 5,
+    COST: { cook: 2, brew: 2, tale: 1, pray: 1, welcome: 1 },
+    PACES: 3,
+    CREEP: { beasts: [2, 1, 0], raiders: [0, 1, 2] },
+    HALF: 0.5,
+    GROGGY: -10,
+    MEAL: 3,
+    STOLEN: 0.15,
+    STRANGER: 0.5,
+  },
   /** Marks a party can carry at once. */
   MARKS_MAX: 3,
 

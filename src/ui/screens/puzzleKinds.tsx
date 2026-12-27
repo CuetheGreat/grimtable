@@ -74,6 +74,26 @@ import {
   type HoardAct,
   type HoardView,
 } from '../../game/rooms/hoard';
+import {
+  CAMP_ACTS,
+  CAMP_CHECK,
+  FIRES,
+  PLACES,
+  costOf,
+  creep,
+  eyesAt,
+  isFire,
+  isLit,
+  placeOf,
+  restFrom,
+  rolls,
+  sleepLeft,
+  woodRefusal,
+  type CampAct,
+  type CampHero,
+  type CampView,
+  type Kin,
+} from '../../game/rooms/camp';
 import { TUNING } from '../../game/config/tuning';
 import { TRAY_ROW } from '../board3d/hoard';
 import type { PuzzleView } from '../../game/rooms/puzzles';
@@ -81,7 +101,7 @@ import type { RoomKind } from './PuzzleBoard';
 
 /** The room's board, whichever it has, until the party forces its way past it. */
 export const boardIn = (p: PuzzleView | null | undefined) =>
-  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard;
+  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard ?? p?.camp;
 
 export const FLOOR_KIND: RoomKind<PlateAct, FloorView> = {
   acts: () => ['step', 'brace', 'study'],
@@ -864,7 +884,7 @@ export const HOARD_KIND: RoomKind<HoardAct, HoardView> = {
   hurt: 'Teeth piercing',
   linger: 700,
   aside: true,
-  leave: 'Leave with what you have',
+  exits: () => [{ action: { type: 'leavePuzzle' }, label: 'Leave with what you have' }],
   verdict: ({ last }) =>
     last?.drew
       ? {
@@ -949,4 +969,172 @@ export const HOARD_KIND: RoomKind<HoardAct, HoardView> = {
     const { carried } = h as HoardView['heroes'][number];
     return carried ? <b>{`${carried}/${HANDS}`}</b> : null;
   },
+};
+
+const { STOLEN, WATCHES, ENOUGH } = TUNING.CAMP;
+const JOB_NAMES: Record<CampAct, string> = {
+  low: 'Let it burn low',
+  steady: 'Keep it steady',
+  high: 'Build it up high',
+  watch: 'Keep watch',
+  gather: 'Gather wood',
+  cook: 'Cook a meal',
+  brew: 'Brew something',
+  tale: 'Tell a tale',
+  pray: 'Pray over the curse',
+  read: 'Size them up',
+  welcome: 'Let them keep watch',
+};
+const PLACE_NAMES: Record<keyof typeof PLACES, string> = {
+  tale: 'The fire',
+  watch: 'High rock',
+  gather: 'Dead wood',
+  cook: 'Cook pot',
+  brew: 'Herb bench',
+  pray: 'Cairn',
+  stranger: 'A stranger',
+};
+const STRANGERS = { pilgrim: 'A pilgrim', mapmaker: 'A mapmaker', thief: 'A thief' };
+const WATCH_NAMES = ['Dusk', 'Midnight', 'Before dawn'];
+const KIN_NAMES: Record<Kin, string> = { beasts: 'Beasts', raiders: 'Raiders' };
+const PLACE_KEYS = Object.keys(PLACES) as Array<keyof typeof PLACES>;
+/** What is done on this square, if this camp has it. */
+const campPlace = (v: CampView, i: number) =>
+  PLACE_KEYS.find(
+    (k) => PLACES[k] === i && (k !== 'pray' || v.cursed) && (k !== 'stranger' || v.stranger),
+  );
+const placeName = (v: CampView, k: keyof typeof PLACES) =>
+  k === 'stranger' && v.stranger?.kind ? STRANGERS[v.stranger.kind] : PLACE_NAMES[k];
+const jobsAt = (v: CampView, i: number) =>
+  CAMP_ACTS.filter((a) => placeOf(a) === i && !(a in v.done) && !(a === 'read' && v.done.welcome));
+const logs = (n: number) => `${n} ${n === 1 ? 'log' : 'logs'}`;
+const paces = (n: number) => `${n} ${n === 1 ? 'pace' : 'paces'}`;
+/** What this watch would bring with the fire at `fire`. */
+function coming(v: CampView, fire: number): string {
+  const [least, most] = creep(v, fire);
+  if (!most) return 'They will come no closer.';
+  if (least === most) return most >= v.near ? 'They will attack.' : `They will come ${paces(most)} closer.`;
+  const said = (['beasts', 'raiders'] as const).map((kin) => {
+    const [n] = creep({ ...v, kin }, fire);
+    return `${KIN_NAMES[kin]} ${n >= v.near ? 'will attack' : n ? `come ${n} closer` : 'keep back'}`;
+  });
+  return `${said.join(', ')}.`;
+}
+
+export const CAMP_KIND: RoomKind<CampAct, CampView> = {
+  acts: jobsAt,
+  name: (a) => JOB_NAMES[a],
+  odds: (v, h, __, a) =>
+    isFire(a)
+      ? `${logs(FIRES.indexOf(a))} a watch`
+      : rolls(a, !!v.kin)
+        ? `${CAMP_CHECK[a].skill} ${h.odds[a]}%`
+        : 'No roll',
+  price: (v, h, _, a) => {
+    if (isFire(a)) return coming(v, FIRES.indexOf(a));
+    const good = {
+      watch: v.kin
+        ? 'With nobody awake, they come 1 closer.'
+        : 'Make out what is there. Fail, and somebody is awake at least.',
+      gather: 'Bring back 2 logs. Fail, and it is 1, and the noise brings them 1 closer.',
+      cook: 'Everyone wakes with temporary hit points. Half as many if it burns.',
+      brew: 'A good potion or the like by morning. Fail, and it is a plain Potion of Healing.',
+      tale: 'Everyone wakes with Inspiration. Fail, and nobody does.',
+      pray: 'Lifts one curse by morning. Fail, and it stays.',
+      read: 'Learn who they are. One look.',
+      welcome: `This watch your heroes can all sleep. ${
+        {
+          pilgrim: 'At dawn they leave a blessing: +1 Favor.',
+          mapmaker: 'At dawn they leave a map of the floors ahead.',
+          thief: `They take ${STOLEN * 100}% of your gold, unless a hero is up too and catches them.`,
+          unknown: `At dawn they repay you, or are gone with ${STOLEN * 100}% of your gold. A hero who is up too would catch a thief.`,
+        }[v.stranger?.kind ?? 'unknown']
+      }`,
+    }[a];
+    const burns = costOf(a);
+    return [
+      good,
+      burns && `Burns ${logs(burns)}.`,
+      a !== 'welcome' && `${h.name} can still wake ${restFrom(sleepLeft(v, h as CampHero))}.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  },
+  refuse: (v, _, a, __, h) =>
+    !isFire(a) && a !== 'welcome' && (h as CampHero).busy
+      ? `${h.name} has done a job this watch.`
+      : woodRefusal(v, a),
+  say: (v, i) => {
+    if (eyesAt(v.near).includes(i))
+      return `${v.kin ? KIN_NAMES[v.kin] : 'Eyes'} in the dark, ${paces(v.near)} off`;
+    const k = campPlace(v, i);
+    if (!k) return '';
+    return [
+      placeName(v, k),
+      k === 'tale' && `burning ${FIRES[v.fire]}, ${logs(v.logs)} left`,
+      !jobsAt(v, i).length && 'done',
+    ]
+      .filter(Boolean)
+      .join(', ');
+  },
+  intro: `Get through ${WATCHES} watches. Everyone sleeps unless you give them a job, and ${ENOUGH} watches asleep are a full rest. Eyes come closer each watch: beasts fear a high fire, raiders are drawn to one. If they reach you, whoever is asleep is slow to the fight. Jobs pay at dawn.`,
+  note: (v) =>
+    `${WATCH_NAMES[v.watch]}. ${logs(v.logs)}, fire ${FIRES[v.fire]}. ${v.kin ? KIN_NAMES[v.kin] : 'Eyes'} ${paces(v.near)} off. ${v.guarded ? '' : 'Nobody is keeping watch. '}${coming(v, v.fire)}`,
+  ready: (h) => !(h as CampHero).busy,
+  // They turn in once the first watch is over.
+  asleep: (v, h) => v.watch > 0 && !(h as CampHero).busy,
+  hurt: 'Fire fire',
+  linger: 0,
+  aside: true,
+  exits: (v) => [
+    {
+      action: { type: 'passWatch' },
+      label: v.watch === WATCHES - 1 ? 'Sleep until dawn' : 'Let the watch pass',
+    },
+    { action: { type: 'leaveRest' }, label: 'Break camp: no rest, no rewards' },
+  ],
+  others: (v) =>
+    v.stranger
+      ? [
+          {
+            id: 'A stranger',
+            side: 'party',
+            x: PLACES.stranger % v.width,
+            y: Math.floor(PLACES.stranger / v.width),
+            size: 1,
+            down: false,
+            model: {
+              creature: {
+                name: 'Commoner',
+                type: 'humanoid',
+                size: 'Medium',
+                flies: false,
+                actions: [],
+              },
+            },
+          },
+        ]
+      : [],
+  field: () => ({ camp: true, dark: true }),
+  marks: (v) => ({
+    camp: v,
+    // In front of each thing, which would stand on its own name; the fire needs none.
+    words: PLACE_KEYS.filter((k) => k !== 'tale' && campPlace(v, PLACES[k])).map((k) => ({
+      square: PLACES[k] + (k === 'stranger' ? -1 : v.width),
+      wide: 1,
+      text: placeName(v, k),
+      color: jobsAt(v, PLACES[k]).length ? 'bone' : 'ash',
+    })),
+  }),
+  cell: (v, i) => {
+    if (eyesAt(v.near).includes(i))
+      return { state: 'heard', content: v.kin ? KIN_NAMES[v.kin] : 'Eyes' };
+    const k = campPlace(v, i);
+    if (!k) return { state: isLit(i, v.fire) ? 'bare' : 'gloom', content: null };
+    return {
+      state: 'word',
+      content: k === 'tale' ? `Fire, ${FIRES[v.fire]}` : placeName(v, k),
+    };
+  },
+  tag: (_, h) => <b>{`☾${(h as CampHero).slept}/${ENOUGH}`}</b>,
 };

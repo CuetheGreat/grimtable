@@ -42,7 +42,7 @@ export type GameAction =
   | { type: 'move'; roomId: string }
   | { type: 'combatChoice'; choice: CombatChoice } // one per-turn combat decision
   | { type: 'resolveCombat' } // auto-play the rest of the current fight
-  | { type: 'longRest' }
+  | { type: 'passWatch' }
   | { type: 'shortRest'; pcNames?: string[] }
   | { type: 'leaveRest' }
   | { type: 'buy'; index: number }

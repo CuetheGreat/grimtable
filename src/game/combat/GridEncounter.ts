@@ -56,6 +56,8 @@ export interface GridEncounterOptions {
   allies?: Monster[];
   /** Flat bonus added to every PC's initiative roll (a Blessing effect). */
   initiativeBonus?: number;
+  /** The same for one PC, by name. */
+  initiativeOf?: Record<string, number>;
   /** PCs roll initiative twice and keep the better (Opening Gambit). */
   initiativeAdvantage?: boolean;
   /** The board. Defaults to an empty 20×14 field. */
@@ -116,7 +118,8 @@ export class GridEncounter {
             (options.initiativeAdvantage ? Math.max(rollDie(20), rollDie(20)) : rollDie(20)) +
             ref.abilityModifier('dex') +
             ((ref.feats ?? []).includes('Alert') ? ref.proficiencyBonus : 0) +
-            (options.initiativeBonus ?? 0),
+            (options.initiativeBonus ?? 0) +
+            (options.initiativeOf?.[ref.name] ?? 0),
           isPersistedCharacter: true,
           xp: 0,
           team: 'party',

@@ -56,6 +56,10 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   dangerNote?: (v: V) => string;
   /** What a hero who can do no more is doing. */
   spent?: string;
+  /** Whether this hero has a turn left, in rooms where the rest can still do some things. */
+  ready?: (h: V['heroes'][number]) => boolean;
+  /** Whether this hero is lying asleep. */
+  asleep?: (v: V, h: V['heroes'][number]) => boolean;
   /** How damage reads as an effect, and how long to look at a solved board before leaving it. */
   hurt: string;
   linger: number;
@@ -65,8 +69,8 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   cell: (v: V, i: number) => { state: string; content: ReactNode };
   /** What came of the last roll, when that is more than whether it was made. */
   verdict?: (v: V) => { text: string; good: boolean } | null;
-  /** The way out, in rooms with nothing to force. */
-  leave?: string;
+  /** The ways out, in rooms with nothing to force. */
+  exits?: (v: V) => Array<{ action: GameAction; label: string }>;
   /** Drawn across the whole flat board. */
   overlay?: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => ReactNode;
   /** The marks light up only what is easy to get to, not all that can be tried. */
@@ -85,6 +89,10 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
 }
 
 const NONE: ReadonlySet<number> = new Set();
+const FORCE_OR_LEAVE: Array<{ action: GameAction; label: string }> = [
+  { action: { type: 'puzzleForce' }, label: 'Run for it: plain rolls, plainer reward' },
+  { action: { type: 'leavePuzzle' }, label: 'Give up' },
+];
 
 export function PuzzleBoard<A extends string, V extends RoomView<A>>({
   kind,
@@ -202,7 +210,8 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
   const crossed = !!floor.last?.crossed;
 
   const free: V['heroes'] = floor.heroes.filter((h) => !h.down && !h.holding);
-  const hero: V['heroes'][number] | undefined = free.find((h) => h.name === who) ?? free[0];
+  const ready = (h: V['heroes'][number]) => kind.ready?.(h) ?? true;
+  const hero: V['heroes'][number] | undefined = free.find((h) => h.name === who && ready(h)) ?? free.find(ready) ?? free[0];
   const reach = (hero && kind.reach?.(hero, floor)) ?? floor.reach;
   const rolling = playing && !landed && !!floor.last?.roll;
   const canTry = (i: number) => !crossed && !rolling && !!hero && reach.includes(i);
@@ -258,6 +267,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             key={h.name}
             className="gt-tool"
             aria-pressed={h.name === hero.name}
+            disabled={!ready(h)}
             autoFocus={h.name === hero.name && !first && !tiles?.some((t) => !t.no)}
             onClick={() => setWho(h.name)}
           >
@@ -332,7 +342,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
               {last.roll.dc}: {last.roll.success ? 'made it' : 'failed'}.
             </strong>
           )}
-          {playing && !landed ? <p>{floor.last!.who} moves…</p> : last ? log : <p>{kind.intro}</p>}
+          {playing && !landed && (floor.last!.roll || floor.last!.path.length > 1) ? <p>{floor.last!.who} moves…</p> : last ? log : <p>{kind.intro}</p>}
           {kind.note && !crossed && <p className="gt-floornote">{kind.note(now)}</p>}
           {last && !crossed && floor.danger > 0 && kind.dangerNote && (
             <p className="gt-floorprice">
@@ -437,6 +447,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
                 ...sq(h.square),
                 size: 1,
                 down: h.down,
+                asleep: kind.asleep?.(floor, h),
                 model: { hero: figureSpec(party.members.find((m) => m.name === h.name)!) },
               })),
               ...(kind.others?.(playing ? settled : floor) ?? []),
@@ -515,22 +526,16 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
       </div>
       {!crossed && (
         <div className="gt-floorexit">
-          {!kind.leave && (
+          {(kind.exits?.(floor) ?? FORCE_OR_LEAVE).map(({ action, label }) => (
             <button
+              key={label}
               className="gt-tool"
               disabled={playing}
-              onClick={() => execute({ type: 'puzzleForce' })}
+              onClick={() => execute(action)}
             >
-              Run for it: plain rolls, plainer reward
+              {label}
             </button>
-          )}
-          <button
-            className="gt-tool"
-            disabled={playing}
-            onClick={() => execute({ type: 'leavePuzzle' })}
-          >
-            {kind.leave ?? 'Give up'}
-          </button>
+          ))}
         </div>
       )}
     </div>

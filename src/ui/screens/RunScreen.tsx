@@ -55,6 +55,7 @@ import {
   SPAN_KIND,
   TOME_KIND,
   VAULT_KIND,
+  CAMP_KIND,
   boardIn,
 } from './puzzleKinds';
 import { asShown, hpLoss } from '../board3d/playback';
@@ -211,7 +212,7 @@ export function RunScreen() {
               ) : snapshot.phase === 'shop' ? (
                 <ShopView />
               ) : snapshot.phase === 'rest' ? (
-                <RestView />
+                <PuzzleRoomView />
               ) : snapshot.phase === 'event' ? (
                 <EventView />
               ) : snapshot.phase === 'god' ? (
@@ -250,7 +251,7 @@ export function RunScreen() {
                 <CartographerView />
               ) : (
                 <div style={S.actions}>
-                  {explorationActions(snapshot.phase, room, map.rooms).map(
+                  {explorationActions(room, map.rooms).map(
                     ({ action, label }, i) => (
                       <button
                         key={i}
@@ -644,60 +645,6 @@ function NoteLine({ note, classes }: { note: NoteView; classes: string[] }) {
     default:
       return <p style={S.note}>{note.text}</p>;
   }
-}
-
-function RestView() {
-  const { snapshot, execute } = useGame();
-  if (!snapshot) return null;
-  const shorts = snapshot.shortRestsRemaining;
-  return (
-    <div
-      className="gt-frame"
-      style={{
-        ...S.restPanel,
-        background: roomTint(roomAccent('rest')),
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      <SceneBackdrop name="rest" scrim="center" opacity={0.28} />
-      <div
-        style={{
-          position: 'relative',
-          zIndex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-sm)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: roomAccent('rest') }}>
-          <RoomGlyph kind="rest" size={34} />
-          <span className="gt-eyebrow">A safe room</span>
-        </div>
-        <button className="gt-choice" onClick={() => execute({ type: 'longRest' })}>
-          <span className="gt-choice__name">Long rest</span>
-          <span className="gt-choice__desc">Restore all HP, spell slots, and class resources.</span>
-        </button>
-        <button
-          className="gt-choice"
-          disabled={shorts <= 0}
-          onClick={() => execute({ type: 'shortRest' })}
-        >
-          <span className="gt-choice__name">Short rest</span>
-          <span className="gt-choice__desc">
-            Spend hit dice, refresh short-rest resources — {shorts} left this floor.
-          </span>
-        </button>
-        <button
-          className="gt-btn gt-btn--quiet"
-          style={S.leave}
-          onClick={() => execute({ type: 'leaveRest' })}
-        >
-          Move on
-        </button>
-      </div>
-    </div>
-  );
 }
 
 type OrderEntry = {
@@ -2985,7 +2932,9 @@ function PuzzleRoomView() {
           </button>
         )),
     };
-    return p.hoard ? (
+    return p.camp ? (
+      <PuzzleBoard kind={CAMP_KIND} view={p.camp} {...shared} />
+    ) : p.hoard ? (
       <PuzzleBoard kind={HOARD_KIND} view={p.hoard} {...shared} />
     ) : p.dark ? (
       <PuzzleBoard kind={DARK_KIND} view={p.dark} {...shared} />
@@ -4012,17 +3961,9 @@ function EndScreen({
 }
 
 function explorationActions(
-  phase: string,
   room: RoomNode,
   rooms: Record<string, RoomNode>,
 ): Array<{ action: GameAction; label: string }> {
-  if (phase === 'rest') {
-    return [
-      { action: { type: 'longRest' }, label: 'Long rest' },
-      { action: { type: 'shortRest' }, label: 'Short rest' },
-      { action: { type: 'leaveRest' }, label: 'Move on' },
-    ];
-  }
   const moves = room.exits.map((id) => {
     const lk = rooms[id].lock;
     const guarded = room.guardedExits?.includes(id);

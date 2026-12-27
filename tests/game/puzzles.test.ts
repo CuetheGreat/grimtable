@@ -26,7 +26,7 @@ const IDS: PuzzleVariantId[] = [
 describe('PUZZLE_VARIANTS catalog', () => {
   test('has exactly the expected variants', () => {
     // The ninth is what treasure rooms are: no puzzle room is ever dealt it.
-    expect(PUZZLE_VARIANTS.filter((v) => v.id !== 'stolen-cup').map((v) => v.id).sort()).toEqual([...IDS].sort());
+    expect(PUZZLE_VARIANTS.filter((v) => v.id !== 'stolen-cup' && v.id !== 'long-watch').map((v) => v.id).sort()).toEqual([...IDS].sort());
   });
 
   test('every obstacle spec resolves to an ability (via ability or SKILL_ABILITY)', () => {

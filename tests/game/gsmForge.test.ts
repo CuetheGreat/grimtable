@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
+import { campNight } from '../helpers/simRun';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
@@ -114,7 +115,7 @@ describe('GameStateManager — forge rooms', () => {
     if (restId) {
       map.rooms[gsm.snapshot().currentRoomId].exits = [restId];
       await gsm.execute({ type: 'move', roomId: restId });
-      await gsm.execute({ type: 'longRest' });
+      await campNight(gsm);
       expect(party.members.some((m) => m.traits.some((t) => t.name === 'Tempered'))).toBe(false);
     }
   });

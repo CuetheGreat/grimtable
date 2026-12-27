@@ -19,6 +19,7 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { generateDungeon } from '../../src/game/dungeon/generator';
 import { DEFAULT_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
+import { FIRES, PLACES, placeOf, type CampAct } from '../../src/game/rooms/camp';
 import { drawOdds } from '../../src/game/rooms/hoard';
 import type { Party } from '../../src/game/party/Party';
 
@@ -84,6 +85,30 @@ export async function makeParty(seed: string): Promise<Party> {
     rollAndAssignAbilityScores(seed, i, 0, { name: c.class, saving_throws: [] }).scores,
   );
   return createParty(CHOICES, scores, srdFinders, { gold: 25 });
+}
+
+/** Sleep in a rest room as a sensible player would: a different hero up each watch, one fetching wood
+ * at dusk, and the fire set by what they make out. Returns what was said; it may end in a fight. */
+export async function campNight(gsm: GameStateManager): Promise<string[]> {
+  const said: string[] = [];
+  const camp = () => gsm.snapshot().puzzle!.camp!;
+  while (gsm.snapshot().phase === 'rest') {
+    const { watch } = camp();
+    for (const act of watch ? (['watch'] as const) : (['watch', 'gather'] as const)) {
+      const [best] = camp()
+        .heroes.filter((h) => !h.down && !h.busy && h.slept === watch)
+        .sort((a, b) => b.odds[act] - a.odds[act]);
+      if (best)
+        await gsm.execute({ type: 'puzzleTry', pcName: best.name, act, square: PLACES[act] });
+    }
+    const { kin, logs, heroes } = camp();
+    const fire: CampAct = FIRES[Math.min(logs, kin === 'beasts' ? 2 : kin ? 0 : 1)];
+    const up = heroes.find((h) => !h.down);
+    if (up)
+      await gsm.execute({ type: 'puzzleTry', pcName: up.name, act: fire, square: placeOf(fire) });
+    said.push(...((await gsm.execute({ type: 'passWatch' })).notes ?? []));
+  }
+  return said;
 }
 
 export function partyLine(p: Party): string {
@@ -183,7 +208,8 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       }
     } else if (snap.phase === 'rest') {
       const hurt = party.members.some((m) => m.hp < m.maxHP * 0.6);
-      await gsm.execute({ type: hurt ? 'longRest' : 'leaveRest' });
+      if (hurt) await campNight(gsm);
+      else await gsm.execute({ type: 'leaveRest' });
       if (trace && hurt) console.log('  long rest');
     } else if (snap.phase === 'shop') {
       const buys = gsm.availableActions().filter((a) => a.type === 'buy');
