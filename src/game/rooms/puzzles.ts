@@ -57,6 +57,18 @@ import {
   type Work,
 } from './forge';
 import {
+  MARKET_CHECK,
+  marketActs,
+  marketReach,
+  marketRefusal,
+  marketView,
+  tryMarket,
+  type Market,
+  type MarketAct,
+  type MarketView,
+  type Trade,
+} from './market';
+import {
   HOARD_CHECK,
   handsFull,
   hoardReach,
@@ -169,7 +181,8 @@ export type PuzzleVariantId =
   | 'hall-of-darkness'
   | 'stolen-cup'
   | 'long-watch'
-  | 'smiths-wager';
+  | 'smiths-wager'
+  | 'goblin-market';
 
 /** A per-obstacle rider applied to the *assigned* PC when they fail. */
 export type PuzzleRider = 'damage8' | 'frightened';
@@ -347,6 +360,15 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     obstacles: [{ skill: 'Athletics', tags: ['might'] }],
     size: 'standard',
   },
+  {
+    // And every shop.
+    id: 'goblin-market',
+    title: 'The Goblin Market',
+    blurb: 'Lanterns, striped awnings, and somebody else after the same things.',
+    weight: () => 0,
+    obstacles: [{ skill: 'Persuasion', tags: ['social'] }],
+    size: 'standard',
+  },
 ];
 
 export function puzzleById(id: PuzzleVariantId): PuzzleVariant {
@@ -458,6 +480,8 @@ export interface PendingPuzzle {
   camp?: Camp;
   /** A forge, with what could be made there and the Emberstone the imp is after. */
   forge?: { state: Forge; works: Work[]; stones: number };
+  /** A market, with what the counter has, what the party could part with, and its gold. */
+  market?: Trade & { state: Market };
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -514,6 +538,7 @@ export interface PuzzleView {
   hoard?: HoardView;
   camp?: CampView;
   forge?: ForgeBoardView;
+  market?: MarketView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -566,7 +591,8 @@ export type BoardAct =
   | FaceAct
   | HoardAct
   | CampAct
-  | ForgeAct;
+  | ForgeAct
+  | MarketAct;
 
 /** What the game manager needs of a room's board, whichever it is. */
 export interface Board {
@@ -577,7 +603,7 @@ export interface Board {
   /** Everything that can be done, when some of it never rolls. */
   acts?: BoardAct[];
   /** What each approach rolls. */
-  checks: Record<string, { skill?: string; ability?: Ability; tags: string[] }>;
+  checks: Record<string, { skill?: string; ability?: Ability; tags: string[]; dcDelta?: number }>;
   /** Whether a hero has done their part and can do no more. */
   spent: (who: string) => boolean;
   /** Squares worth trying something on. */
@@ -597,7 +623,7 @@ export interface Board {
 }
 
 export function boardOf(p: PendingPuzzle): Board | null {
-  const { floor, hall, span, lock, vault, dark, tome, faces, hoard, camp, forge } = p;
+  const { floor, hall, span, lock, vault, dark, tome, faces, hoard, camp, forge, market } = p;
   if (floor)
     return {
       ...floor,
@@ -722,6 +748,21 @@ export function boardOf(p: PendingPuzzle): Board | null {
       half: () => false,
     };
   }
+  if (market) {
+    const { state } = market;
+    return {
+      at: state.at,
+      danger: 0,
+      acts: marketActs(market),
+      checks: MARKET_CHECK,
+      spent: () => false, // the counter serves anybody, any time
+      squares: () => marketReach(state),
+      refuse: (who, act, i) => marketRefusal({ ...state, ...market }, who, act as MarketAct, i),
+      attempt: (who, act, i, _, check) =>
+        tryMarket(state, market, who, act as MarketAct, i, check),
+      half: () => false,
+    };
+  }
   if (camp)
     return {
       at: camp.at,
@@ -744,7 +785,10 @@ export const boardSpec = (p: PendingPuzzle, act: BoardAct): CheckSpec => ({
   ...boardOf(p)!.checks[act],
   // The boards themselves get harder by act, and are laid out for rolls made about half the time.
   tier: p.obstacles[0].tier === 'hard' ? 'medium' : p.obstacles[0].tier,
-  dcDelta: (p.obstacles[0].dcDelta ?? 0) + (boardOf(p)!.ease ?? 0),
+  dcDelta:
+    (p.obstacles[0].dcDelta ?? 0) +
+    (boardOf(p)!.ease ?? 0) +
+    (boardOf(p)!.checks[act].dcDelta ?? 0),
 });
 
 /** Everyone on the board, with their odds at each of its approaches. */
@@ -799,6 +843,8 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     forge:
       p.forge &&
       forgeBoardView(p.forge.state, p.forge.works, p.forge.stones, boardHeroes(p, party, L)),
+    market:
+      p.market && marketView(p.market.state, p.market, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,

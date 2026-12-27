@@ -28,8 +28,8 @@ const IDS: PuzzleVariantId[] = [
 
 describe('PUZZLE_VARIANTS catalog', () => {
   test('has exactly the expected variants', () => {
-    // The last three are what treasure rooms, rest rooms and forges are: no puzzle room is dealt them.
-    const rooms = ['stolen-cup', 'long-watch', 'smiths-wager'];
+    // The last three are what treasure rooms, rest rooms, forges and shops are: no puzzle room is dealt them.
+    const rooms = ['stolen-cup', 'long-watch', 'smiths-wager', 'goblin-market'];
     expect(PUZZLE_VARIANTS.map((v) => v.id).sort()).toEqual([...IDS, ...rooms].sort());
   });
 
