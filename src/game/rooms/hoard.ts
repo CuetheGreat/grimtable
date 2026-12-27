@@ -15,6 +15,7 @@ import { TUNING } from '../config/tuning';
 import type { MagicItem } from '../loot/magicItems';
 import { Seed } from '../rng/seed';
 import type { CreatureLook } from '../state/GameStateManager';
+import { nearOf, wayBeside } from './paces';
 import { spikePct, type BoardEvent, type BoardHero } from './pressureFloor';
 import type { CheckResultView } from './skillCheck';
 
@@ -118,14 +119,7 @@ const { WIDTH: W, HEIGHT: H, CALM, WAKES, HANDS, HUSH, SLIP, BITE, NOISE } = TUN
 export const TRAY = 3;
 
 const squares = Array.from({ length: W * H }, (_, i) => i);
-const NEAR = squares.map((i) =>
-  squares.filter(
-    (n) =>
-      n !== i &&
-      Math.abs((n % W) - (i % W)) <= 1 &&
-      Math.abs(Math.floor(n / W) - Math.floor(i / W)) <= 1,
-  ),
-);
+const NEAR = nearOf(W, H);
 export const denSquares = (den: number) => [den, den + 1, den + W, den + W + 1];
 const isTray = (i: number) => i >= (H - 1) * W && i % W < TRAY;
 
@@ -136,23 +130,6 @@ const lootAt = (h: Hoard, square: number) => h.loot.find((l) => l.square === squ
 /** What stands in the way. */
 const blocked = (h: Pick<Hoard, 'den' | 'loot'>) =>
   new Set([...denSquares(h.den), ...h.loot.filter((l) => !l.gone).map((l) => l.square)]);
-
-/** The shortest way for `who` to stand beside any of `goals`, start included. */
-function wayBeside(h: Hoard, who: string, goals: number[]): number[] {
-  const walls = blocked(h);
-  const taken = new Set(Object.entries(h.at).flatMap(([n, i]) => (n === who ? [] : [i])));
-  const from = h.at[who];
-  const came = new Map<number, number | null>([[from, null]]);
-  for (const i of came.keys()) {
-    if (!taken.has(i) && NEAR[i].some((n) => goals.includes(n))) {
-      const path = [i];
-      for (let p = came.get(i); p != null; p = came.get(p)) path.unshift(p);
-      return path;
-    }
-    for (const n of NEAR[i]) if (!came.has(n) && !walls.has(n)) came.set(n, i);
-  }
-  return [from]; // crowded out: they lean over from where they are
-}
 
 export function buildHoard(
   seed: string,
@@ -248,7 +225,13 @@ export function tryHoard(
   square: number,
   check: () => CheckResultView,
 ): HoardEvent {
-  const path = wayBeside(h, who, act === 'hush' ? denSquares(h.den) : [square]);
+  const path = wayBeside(
+    NEAR,
+    blocked(h),
+    h.at,
+    who,
+    act === 'hush' ? denSquares(h.den) : [square],
+  );
   h.at[who] = path[path.length - 1];
   const roll = check();
   const natural = roll.roll.chosen;

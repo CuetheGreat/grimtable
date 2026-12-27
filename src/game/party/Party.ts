@@ -72,8 +72,8 @@ export class Party {
   }
 
   /** Long rest for the whole party (a rest room, or after a floor boss). */
-  longRestAll(): void {
-    for (const m of this.members) m.longRest();
+  longRestAll(rested = this.members): void {
+    for (const m of rested) m.longRest();
     this.musicianInspiration();
   }
 

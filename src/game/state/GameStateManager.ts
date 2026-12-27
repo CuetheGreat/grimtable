@@ -105,6 +105,7 @@ import { Seed } from '../rng/seed';
 import { roomLabel } from '../dungeon/types';
 import type { DungeonMap, RoomKind, RoomNode } from '../dungeon/types';
 import { floorDifficulty } from '../dungeon/config';
+import { KIN_TYPES, buildCamp, isDawn, passWatch, sleepIn, type Camp } from '../rooms/camp';
 import { buildHoard, isAwake, tookPrize, type Hoard, type Prize } from '../rooms/hoard';
 import { isConditionalSpecial, specialPreconditionMet } from '../dungeon/spawnConditions';
 import { buildEncounter, type BuiltEncounter } from '../dungeon/encounterBuilder';
@@ -452,7 +453,7 @@ export class GameStateManager {
   private curseIds: string[] = [];
   private mods: RunModifiers = defaultRunModifiers();
 
-  /** Forge Rooms & Emberstone. `tempered` tells `doLongRest` to strip the synthetic trait;
+  /** Forge Rooms & Emberstone. `tempered` tells `wake` to strip the synthetic trait;
    * `forgeOps` seeds Reforge rolls so they stay deterministic across a mid-forge save. */
   private emberstone = 0;
   private tempered = false;
@@ -500,6 +501,8 @@ export class GameStateManager {
   /** The in-flight puzzle for the current `puzzle` room. Transient — an interactive challenge is
    * mid-resolution like combat, so it is never serialized (the pre-room autosave is recovery). */
   private pendingPuzzle: PendingPuzzle | null = null;
+  /** The camp an ambush broke up: dawn comes once it is beaten. */
+  private night: Camp | null = null;
 
   /** The locked room the party is standing at the door of (`phase === 'gate'`). The lock state
    * itself lives on `map.rooms[id].lock` and serializes with the map. */
@@ -574,7 +577,7 @@ export class GameStateManager {
       emberstone: this.emberstone,
       forge: this.phase === 'forge' ? this.forgeView() : null,
       puzzle:
-        this.phase === 'puzzle' && this.pendingPuzzle
+        (this.phase === 'puzzle' || this.phase === 'rest') && this.pendingPuzzle
           ? puzzleView(this.pendingPuzzle, this.party, this.partyLevel())
           : null,
       gate: this.phase === 'gate' ? this.gateView() : null,
@@ -1086,7 +1089,8 @@ export class GameStateManager {
       }
       case 'rest':
         return [
-          { type: 'longRest' },
+          ...(this.pendingPuzzle ? this.boardActions(this.pendingPuzzle) : []),
+          { type: 'passWatch' },
           { type: 'shortRest' },
           { type: 'leaveRest' },
           ...this.gearActions(),
@@ -1193,15 +1197,8 @@ export class GameStateManager {
         }
         const board = boardOf(p);
         if (board && p.stage === 'board') {
-          const free = this.freeOnBoard(p);
           return [
-            ...free.flatMap((pcName) =>
-              board.squares(free).flatMap((square) =>
-                actsOf(board)
-                  .filter((act) => !board.refuse(pcName, act, square, free))
-                  .map((act) => ({ type: 'puzzleTry' as const, pcName, act, square })),
-              ),
-            ),
+            ...this.boardActions(p),
             ...(board.forced ? [{ type: 'puzzleForce' as const }] : []),
             { type: 'leavePuzzle' as const },
           ];
@@ -1326,11 +1323,12 @@ export class GameStateManager {
         return this.combatChoice(action.choice);
       case 'resolveCombat':
         return this.resolveCombat();
-      case 'longRest':
-        return this.doLongRest();
+      case 'passWatch':
+        return this.passWatch();
       case 'shortRest':
         return this.doShortRest(action.pcNames);
       case 'leaveRest':
+        this.pendingPuzzle = null;
         this.phase = 'exploration';
         return { ok: true };
       case 'buy':
@@ -1572,8 +1570,8 @@ export class GameStateManager {
           .join(', ')} (${this.pendingEncounter.achievedDifficulty}).`,
       );
     } else if (next.kind === 'rest') {
-      this.phase = 'rest';
-      notes.push('A safe room. You can rest here.');
+      this.enterCamp();
+      notes.push('A place to camp. Something is out there in the dark.');
     } else if (next.kind === 'treasure') {
       next.hydrated = true;
       notes.push(...(await this.enterTreasure(next, roomId)));
@@ -2226,6 +2224,123 @@ export class GameStateManager {
     return [`${variant.title} — ${variant.blurb}${keyNote}`];
   }
 
+  /** What a room played on a board needs when nothing in it can be forced. */
+  private plainBoard(id: PuzzleVariant['id'], act: 1 | 2 | 3): PendingPuzzle {
+    return {
+      variant: id,
+      stage: 'board',
+      obstacles: buildPuzzleObstacles(puzzleById(id), act, this.mods.checkDcDelta),
+      cursor: 0,
+      successes: 0,
+      failures: 0,
+      successesNeeded: 0,
+      failuresAllowed: 0,
+      steps: [],
+      hasKey: false,
+      keyConsumed: false,
+    };
+  }
+
+  /** Make camp, or go back to the one that was saved. */
+  private enterCamp(saved?: Camp): void {
+    const { id } = this.currentRoom();
+    this.pendingPuzzle = {
+      ...this.plainBoard('long-watch', 1), // the jobs get no harder: what is out there does
+      camp:
+        saved ??
+        buildCamp(
+          `${this.seed}:${id}:camp`,
+          this.party.members.map((m) => m.name), // the fallen too: a night's rest brings them round
+          this.curseIds.length > 0,
+        ),
+    };
+    this.phase = 'rest';
+  }
+
+  /** Bring somebody to at least what `watches` asleep are worth in hit points. */
+  private mend(m: Character, watches: number): void {
+    const { ENOUGH, HALF } = TUNING.CAMP;
+    m.heal(Math.max(0, Math.ceil(m.maxHP * (watches >= ENOUGH ? 1 : HALF)) - m.hp));
+  }
+
+  /** Let one watch of the night go by. */
+  private async passWatch(): Promise<ActionResult> {
+    const camp = this.pendingPuzzle?.camp;
+    if (this.phase !== 'rest' || !camp) return { ok: false, error: 'no camp here' };
+    const { attacked, awake, text } = passWatch(camp);
+    if (!attacked) {
+      // They mend as they sleep, so the fallen are up in time to take a turn.
+      for (const m of this.party.members)
+        if (camp.slept[m.name] && !awake.includes(m.name)) this.mend(m, camp.slept[m.name]);
+      return { ok: true, notes: isDawn(camp) ? [text, ...this.dawn(camp)] : [text] };
+    }
+    this.pendingPuzzle = null;
+    this.night = camp;
+    const foes = await this.buildFoes(floorDifficulty(this.partyLevel(), 'combat'), {
+      seed: camp.seed,
+      kind: 'combat',
+      types: KIN_TYPES[camp.kin],
+    });
+    const settled = await this.startCombat(foes, {
+      initiativeOf: Object.fromEntries(
+        Object.keys(camp.slept)
+          .filter((n) => !awake.includes(n))
+          .map((n) => [n, TUNING.CAMP.GROGGY]),
+      ),
+    });
+    return { ok: true, notes: [text, ...(settled?.notes ?? [])] };
+  }
+
+  /** The night is over: everyone is as rested as they slept, and every job pays. */
+  private dawn({ seed, done, stranger, slept, alone }: Camp): string[] {
+    this.pendingPuzzle = null;
+    const notes = this.wake(slept);
+    const heroes = this.party.members.filter((m) => !m.isDead());
+    if ('cook' in done) {
+      const full = TUNING.CAMP.MEAL + this.partyLevel();
+      const hp = done.cook ? full : Math.floor(full / 2);
+      for (const m of heroes)
+        m.addTempHP(hp, { source: 'A hot meal', expiresIn: { rest: 'longRest' } });
+      notes.push(`A hot meal: ${hp} temporary hit points each.`);
+    }
+    if ('brew' in done) {
+      const item = done.brew
+        ? rollOneItem(`${seed}:brew`, this.avgLevel(), { consumable: true, rarityStep: 1 })
+        : MAGIC_ITEMS.find((i) => i.name === 'Potion of Healing')!;
+      const { recipient } = awardItem(this.party, item);
+      notes.push(`${item.name} (${item.rarity}) → ${recipient}.`);
+    }
+    if (done.tale) {
+      for (const m of heroes) m.grantInspiration();
+      notes.push('The tale stays with you: everyone has Inspiration.');
+    }
+    if (done.pray) {
+      const lifted = this.removeOneCurse();
+      if (lifted) notes.push(`${lifted} is lifted.`);
+    }
+    if (done.welcome && stranger) {
+      if (stranger.kind === 'pilgrim') {
+        this.favor += 1;
+        notes.push('The stranger was a pilgrim, and leaves a blessing: +1 Favor.');
+      } else if (stranger.kind === 'mapmaker') {
+        this.revealFloors(this.floor + 3);
+        notes.push('The stranger was a mapmaker, and leaves a sketch of the floors ahead.');
+      } else if (!alone) {
+        const item = rollOneItem(`${seed}:thief`, this.avgLevel(), { gear: true });
+        const { recipient, equipped } = awardItem(this.party, item);
+        notes.push(
+          'The stranger was a thief. Somebody was awake to catch them at it, and they ran without their bag.',
+          `${item.name} (${item.rarity}) → ${recipient}${equipped ? ' [equipped]' : ''}.`,
+        );
+      } else {
+        const lost = Math.round(this.party.gold * TUNING.CAMP.STOLEN);
+        this.party.spendGold(lost);
+        notes.push(`The stranger was a thief, and is gone, with ${lost} gp of yours.`);
+      }
+    }
+    return notes;
+  }
+
   /** Lay out a treasure room, and choose what is asleep in it. */
   private async enterTreasure(next: RoomNode, roomId: string): Promise<string[]> {
     const seed = `${this.seed}:${roomId}`;
@@ -2238,12 +2353,9 @@ export class GameStateManager {
     const find = (key: string, opts: Parameters<typeof rollOneItem>[2]) => ({
       item: rollOneItem(`${seed}:${key}`, avg, opts),
     });
-    const variant = puzzleById('stolen-cup');
     const act = actOf(next.floor, this.map.floors.length);
-    const [need, allowed] = TUNING.PUZZLE.SIZE[variant.size];
     this.pendingPuzzle = {
-      variant: variant.id,
-      stage: 'board',
+      ...this.plainBoard('stolen-cup', act),
       hoard: buildHoard(
         `${seed}:hoard`,
         act,
@@ -2266,15 +2378,6 @@ export class GameStateManager {
             : []),
         ],
       ),
-      obstacles: buildPuzzleObstacles(variant, act, this.mods.checkDcDelta),
-      cursor: 0,
-      successes: 0,
-      failures: 0,
-      successesNeeded: need,
-      failuresAllowed: allowed,
-      steps: [],
-      hasKey: false,
-      keyConsumed: false,
     };
     this.phase = 'puzzle';
     return [`${next.hoard ? 'A hoard' : 'Treasure'}, heaped round something asleep: ${block.name}.`];
@@ -2397,9 +2500,22 @@ export class GameStateManager {
       .map((m) => m.name);
   }
 
+  /** Everything somebody could do on the board right now. */
+  private boardActions(p: PendingPuzzle): GameAction[] {
+    const board = boardOf(p)!;
+    const free = this.freeOnBoard(p);
+    return free.flatMap((pcName) =>
+      board.squares(free).flatMap((square) =>
+        actsOf(board)
+          .filter((act) => !board.refuse(pcName, act, square, free))
+          .map((act) => ({ type: 'puzzleTry' as const, pcName, act, square })),
+      ),
+    );
+  }
+
   private async puzzleTry(pcName: string, act: BoardAct, square: number): Promise<ActionResult> {
     const p = this.pendingPuzzle;
-    if (this.phase !== 'puzzle' || !p) return { ok: false, error: 'not at a puzzle' };
+    if ((this.phase !== 'puzzle' && this.phase !== 'rest') || !p) return { ok: false, error: 'not at a puzzle' };
     const board = boardOf(p);
     if (!board || p.stage !== 'board') return { ok: false, error: 'not on a board' };
     const free = this.freeOnBoard(p);
@@ -2980,7 +3096,12 @@ export class GameStateManager {
    * and any temp ally. Sets `phase = 'combat'` and settles a one-sided open. */
   private async startCombat(
     enc: BuiltEncounter,
-    opts: { initiativeBonus?: number; kind?: 'combat' | 'elite' | 'boss'; seed?: string } = {},
+    opts: {
+      initiativeBonus?: number;
+      initiativeOf?: Record<string, number>;
+      kind?: 'combat' | 'elite' | 'boss';
+      seed?: string;
+    } = {},
   ): Promise<ActionResult | null> {
     this.pendingEncounter = enc;
     const encSeed = opts.seed ?? `${this.seed}:${this.currentRoomId}:variant`;
@@ -2988,6 +3109,7 @@ export class GameStateManager {
       party: this.party,
       monsters: enc.monsters,
       initiativeBonus: (this.mods.partyInitiativeBonus ?? 0) + (opts.initiativeBonus ?? 0),
+      initiativeOf: opts.initiativeOf,
       initiativeAdvantage: this.spendCharge('gambit'),
       allies: this.pendingAlly
         ? [new Monster(this.pendingAlly.block, { instanceLabel: this.pendingAlly.label })]
@@ -3019,7 +3141,12 @@ export class GameStateManager {
   /** Draw monsters for the live party, with the run's difficulty applied. */
   private buildFoes(
     target: BuiltEncounter['targetDifficulty'],
-    opts: { seed: string; kind: 'combat' | 'elite' | 'boss'; lead?: string },
+    opts: {
+      seed: string;
+      kind: 'combat' | 'elite' | 'boss';
+      lead?: string;
+      types?: readonly string[];
+    },
   ): Promise<BuiltEncounter> {
     return buildEncounter(
       this.party.members.map((m) => m.level ?? 1),
@@ -3435,6 +3562,17 @@ export class GameStateManager {
       };
     }
 
+    if (this.night) {
+      const camp = sleepIn(this.night);
+      this.night = null;
+      this.currentRoom().state = 'cleared';
+      this.phase = 'exploration';
+      return {
+        ok: true,
+        notes: ['You drive them off, and sleep what is left of the night.', ...levelNotes, ...this.dawn(camp)],
+      };
+    }
+
     if (this.gauntletActive && this.pendingGauntlet) {
       this.pendingGauntlet.wave += 1;
       if (this.pendingGauntlet.wave < 3) {
@@ -3553,8 +3691,8 @@ export class GameStateManager {
     }
   }
 
-  private doLongRest(): ActionResult {
-    if (this.phase !== 'rest') return { ok: false, error: 'no safe place to long rest' };
+  /** A long rest for whoever slept enough, half of one for a single watch, and none for no sleep. */
+  private wake(slept: Record<string, number>): string[] {
     if (this.tempered) {
       for (const m of this.party.members) {
         if (m.traits.some((t) => t.name === 'Tempered')) m.removeTrait('Tempered');
@@ -3569,12 +3707,29 @@ export class GameStateManager {
       this.oath?.kind === 'no-long-rest' && this.floor - this.oath.floorSworn < 2
         ? this.breakOath()
         : [];
-    this.party.longRestAll();
+    const { ENOUGH } = TUNING.CAMP;
+    const heroes = this.party.members;
+    const full = heroes.filter((m) => slept[m.name] >= ENOUGH);
+    const half = heroes.filter((m) => slept[m.name] === 1);
+    const none = heroes.filter((m) => !slept[m.name]);
+    this.party.longRestAll(full);
+    for (const m of half) {
+      this.mend(m, 1);
+      m.shortRest();
+    }
+    for (const m of none) m.addCondition('Exhaustion');
     this.phase = 'exploration';
-    return {
-      ok: true,
-      notes: [...oathNotes, 'The party takes a long rest. HP, slots, and resources restored.'],
-    };
+    const names = (of: typeof heroes) => of.map((m) => m.name).join(', ');
+    return [
+      ...oathNotes,
+      ...(none.length || half.length
+        ? [
+            full.length && `Fully rested, with HP, slots, and resources restored: ${names(full)}.`,
+            half.length && `Half-rested, with half their HP and no spell slots back: ${names(half)}.`,
+            none.length && `Exhausted, with no sleep at all: ${names(none)}.`,
+          ].filter((n) => typeof n === 'string')
+        : ['The party takes a long rest. HP, slots, and resources restored.']),
+    ];
   }
 
   private doShortRest(pcNames?: string[]): ActionResult {
@@ -3662,6 +3817,7 @@ export class GameStateManager {
         pendingAlly: this.pendingAlly,
         oath: this.oath,
         marks: this.marks,
+        camp: this.pendingPuzzle?.camp,
       },
     };
   }
@@ -3699,6 +3855,7 @@ export class GameStateManager {
     // Blessing/curse/Tempered traits ride along on Party.fromJSON; replay `apply` to rebuild
     // `mods` (idempotent — trait writes remove-then-add, so nothing doubles).
     gsm.rebuildModifiers();
+    if (gsm.phase === 'rest') gsm.enterCamp(save.run.camp);
     gsm.rebuildRelics();
     return gsm;
   }
@@ -3740,6 +3897,8 @@ export interface RunSave {
     pendingAlly?: { block: SrdStatBlock; label: string; floorsLeft: number } | null;
     oath?: OathState | null;
     marks?: Mark[];
+    /** The camp as it stood; absent in saves from before there were any. */
+    camp?: Camp;
   };
 }
 

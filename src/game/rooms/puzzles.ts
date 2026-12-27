@@ -34,6 +34,17 @@ import {
   type DarkView,
 } from './darkHall';
 import {
+  CAMP_ACTS,
+  CAMP_CHECK,
+  campReach,
+  campRefusal,
+  campView,
+  tryCamp,
+  type Camp,
+  type CampAct,
+  type CampView,
+} from './camp';
+import {
   HOARD_CHECK,
   handsFull,
   hoardReach,
@@ -144,7 +155,8 @@ export type PuzzleVariantId =
   | 'riddle'
   | 'vault'
   | 'hall-of-darkness'
-  | 'stolen-cup';
+  | 'stolen-cup'
+  | 'long-watch';
 
 /** A per-obstacle rider applied to the *assigned* PC when they fail. */
 export type PuzzleRider = 'damage8' | 'frightened';
@@ -304,6 +316,15 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     obstacles: [{ skill: 'Sleight of Hand', tags: ['agility'] }],
     size: 'standard',
   },
+  {
+    // What every rest room is, likewise.
+    id: 'long-watch',
+    title: 'The Long Watch',
+    blurb: 'A place to sleep, and eyes in the dark.',
+    weight: () => 0,
+    obstacles: [{ skill: 'Survival', tags: ['survival'] }],
+    size: 'standard',
+  },
 ];
 
 export function puzzleById(id: PuzzleVariantId): PuzzleVariant {
@@ -411,6 +432,8 @@ export interface PendingPuzzle {
   faces?: StoneFaces;
   /** A treasure room rather than a puzzle: it pays out as it goes. */
   hoard?: Hoard;
+  /** A rest room rather than a puzzle: it pays out at dawn. */
+  camp?: Camp;
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -465,6 +488,7 @@ export interface PuzzleView {
   tome?: TomeView;
   faces?: FacesView;
   hoard?: HoardView;
+  camp?: CampView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -515,7 +539,8 @@ export type BoardAct =
   | DarkAct
   | TomeAct
   | FaceAct
-  | HoardAct;
+  | HoardAct
+  | CampAct;
 
 /** What the game manager needs of a room's board, whichever it is. */
 export interface Board {
@@ -546,7 +571,7 @@ export interface Board {
 }
 
 export function boardOf(p: PendingPuzzle): Board | null {
-  const { floor, hall, span, lock, vault, dark, tome, faces, hoard } = p;
+  const { floor, hall, span, lock, vault, dark, tome, faces, hoard, camp } = p;
   if (floor)
     return {
       ...floor,
@@ -657,6 +682,18 @@ export function boardOf(p: PendingPuzzle): Board | null {
       attempt: (who, act, i, _, check) => tryHoard(hoard, who, act as HoardAct, i, check),
       half: () => tookPrize(hoard),
     };
+  if (camp)
+    return {
+      at: camp.at,
+      danger: 0,
+      acts: CAMP_ACTS,
+      checks: CAMP_CHECK,
+      spent: () => false, // whoever is up can still see to the fire
+      squares: () => campReach(camp),
+      refuse: (who, act, i, free) => campRefusal(camp, who, act as CampAct, i, free),
+      attempt: (who, act, i, _, check) => tryCamp(camp, who, act as CampAct, i, check),
+      half: () => false,
+    };
   return null;
 }
 
@@ -717,6 +754,7 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     tome: p.tome && tomeView(p.tome, boardHeroes(p, party, L)),
     faces: p.faces && facesView(p.faces, boardHeroes(p, party, L)),
     hoard: p.hoard && hoardView(p.hoard, boardHeroes(p, party, L)),
+    camp: p.camp && campView(p.camp, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,

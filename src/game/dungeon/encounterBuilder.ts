@@ -48,6 +48,8 @@ export async function buildEncounter(
     maxMonsters?: number;
     /** Slug of a creature that has to be among them. */
     lead?: string;
+    /** Creature types to draw from, where enough of them suit the level. */
+    types?: readonly string[];
     /** Run-difficulty multipliers (Burden, Mercenary Contract). */
     budgetMult?: number;
     damageMult?: number;
@@ -68,7 +70,9 @@ export async function buildEncounter(
   const isApex = (e: MonsterIndexEntry) => e.cr >= avgLevel + TUNING.BOSS.APEX_OVER[0];
   // Its own seed, so rooms that stay unthemed draw what they always did.
   let theme: Theme | undefined;
-  if (new Seed(`${opts.seed}:theme`).nextFloat() < TUNING.THEMES.CRYPT_CHANCE) {
+  const asked = pool.filter((e) => opts.types?.includes(e.type));
+  if (asked.length >= TUNING.THEMES.MIN_KINDS) pool = asked;
+  else if (new Seed(`${opts.seed}:theme`).nextFloat() < TUNING.THEMES.CRYPT_CHANCE) {
     const dwellers = pool.filter((e) => e.type === CRYPT.type);
     if (
       dwellers.length >= TUNING.THEMES.MIN_KINDS &&

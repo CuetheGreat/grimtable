@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
+import { campNight } from '../helpers/simRun';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
@@ -84,8 +85,8 @@ describe('GameStateManager — Oath Stone (§12.2)', () => {
   test('breaking "no long rest" inside the window lays the Oathbreaker curse', async () => {
     const { gsm, party } = await sworn('oath-break-rest', 0);
     await hopSameFloor(gsm, 'rest');
-    const res = await gsm.execute({ type: 'longRest' });
-    expect(res.notes!.join(' ')).toMatch(/break your oath/i);
+    const said = (await campNight(gsm)).join(' ');
+    expect(said).toMatch(/break your oath/i);
     expect(gsm.snapshot().oath).toBeNull();
     expect(gsm.snapshot().curses.some((c) => /Oathbreaker/i.test(c))).toBe(true);
     expect(
@@ -100,8 +101,8 @@ describe('GameStateManager — Oath Stone (§12.2)', () => {
     // @ts-expect-error — jump past the two-floor window without a break.
     gsm.floor = gsm.snapshot().oath!.kind === 'no-long-rest' ? gsm.snapshot().floor + 2 : gsm.snapshot().floor;
     await hopSameFloor(gsm, 'rest');
-    const res = await gsm.execute({ type: 'longRest' });
-    expect(res.notes!.join(' ')).not.toMatch(/break your oath/i);
+    const said = (await campNight(gsm)).join(' ');
+    expect(said).not.toMatch(/break your oath/i);
     expect(gsm.snapshot().curses.some((c) => /Oathbreaker/i.test(c))).toBe(false);
   });
 

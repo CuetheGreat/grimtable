@@ -1073,3 +1073,45 @@ difficulty if it would have been an ordinary one. Killing the sleeper in its own
 
 The simulated player lifts what is in plain sight while the odds of a stir are 35% or less and never
 touches the prize. Over 400 runs it wins 58%, against 60% before.
+
+## 20. Rest rooms (2026-12)
+
+**The Long Watch** (`rooms/camp.ts`, on the puzzle rooms' board). The night is three watches: dusk,
+midnight, before dawn. Everybody sleeps through a watch unless they are given a job in it.
+
+- **Sleep is the price.** Two watches asleep are a long rest. One mends to half, refreshes what a
+  short rest does, and brings no spell slots back. None is a level of Exhaustion.
+  Hit points come back as they sleep, so the fallen are up by midnight and can take a turn.
+- **Eyes in the dark** start 3 paces off and come closer each watch. At the camp, they
+  attack: whoever is asleep is ten slower to act, and everyone has mended only as far as they slept.
+  Win, and the party sleeps through what is left of the night, and dawn pays.
+- **The fire** burns low, steady or high, for 0, 1 or 2 logs a watch, out of five. It can be changed
+  at any time, by anybody.
+
+| Paces closer | Low | Steady | High |
+|---|---|---|---|
+| Beasts | 2 | 1 | 0 |
+| Raiders | 0 | 1 | 2 |
+
+- One more if nobody is awake, and one more for a racket. Keeping watch (Perception) tells which they
+  are; so does seeing how they take a low fire or a high one. What each fire would bring is always
+  shown.
+
+| Job | Roll | Logs | At dawn |
+|---|---|---|---|
+| Keep watch | Perception | none | nothing: it is what keeps the camp safe |
+| Gather wood | Athletics | brings 2 | a failure brings 1, and makes a racket |
+| Cook | Survival | 2 | temporary hit points: 3 and one a level, half on a failure |
+| Brew | Nature | 2 | a good consumable, or a plain Potion of Healing |
+| Tell a tale | Performance | 1 | Inspiration for everyone, or nothing |
+| Pray (when cursed) | Religion | 1 | lifts one curse, or nothing |
+| Size up the stranger | Insight | none | says at once who they are |
+| Let them keep watch | no roll | 1 | all the heroes can sleep that watch |
+
+- The jobs are as hard for the party's level in the last act as in the first.
+- Each job is done once a night, but for keeping watch. Cooking, brewing, tales and prayers need a
+  fire that is not low.
+- Half of all camps have a stranger. A pilgrim leaves +1 Favor, a mapmaker a sketch of the next
+  floors, and a thief takes 15% of the gold, unless a hero was up in the same watch: then they drop
+  their bag.
+- Breaking camp is always open, and gives nothing at all. The camp is saved with the run.

@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
+import { campNight } from '../helpers/simRun';
 import { __setSrdFetch } from '../../src/data/srdSource';
 import { __setMonsterFetch } from '../../src/data/monsterSource';
 import { srdFinders } from '../../src/data/srdFinders';
@@ -155,7 +156,7 @@ describe('hybrid leveling — persistence & snapshot', () => {
       if (snap.phase === 'combat') {
         await gsm.execute({ type: 'resolveCombat' });
       } else if (snap.phase === 'rest') {
-        await gsm.execute({ type: 'longRest' });
+        await campNight(gsm);
       } else if (snap.phase === 'exploration') {
         const moves = actions.filter((a) => a.type === 'move') as Array<{
           type: 'move';
