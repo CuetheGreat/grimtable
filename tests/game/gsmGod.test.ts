@@ -1,3 +1,4 @@
+import type { Loot } from '../../src/game/rooms/hoard';
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { srdFsFetch } from '../helpers/srdFsFetch';
 import { __setSrdFetch } from '../../src/data/srdSource';
@@ -271,18 +272,19 @@ describe('GameStateManager — god rooms', () => {
 describe('GameStateManager — blessing effects & shrine', () => {
   test('Silvered Purse scales treasure gold', async () => {
     // Control: plain treasure room. Same seed → same underlying roll.
+    const laidOut = ({ gsm }: typeof ctl) =>
+      // @ts-expect-error — what is really there, whoever gets to it.
+      (gsm.pendingPuzzle!.hoard!.loot as Loot[]).reduce((n, l) => n + (l.prize?.gold ?? 0), 0);
     const ctl = await roomFixture('purse-ctl', 'treasure', 20);
-    const ctlStart = ctl.party.gold;
     await ctl.gsm.execute({ type: 'move', roomId: ctl.targetId });
-    const ctlHaul = ctl.party.gold - ctlStart;
+    const ctlHaul = laidOut(ctl);
     expect(ctlHaul).toBeGreaterThan(0);
 
     const exp = await roomFixture('purse-ctl', 'treasure', 20);
-    const expStart = exp.party.gold;
     // @ts-expect-error — apply the mod directly (simulates holding the blessing).
     exp.gsm.mods.goldMult = 1.25;
     await exp.gsm.execute({ type: 'move', roomId: exp.targetId });
-    expect(exp.party.gold - expStart).toBe(Math.round(ctlHaul * 1.25));
+    expect(laidOut(exp)).toBe(Math.round(ctlHaul * 1.25));
   });
 
   test('Dawn’s Succor grants temp HP at the start of the next combat', async () => {

@@ -43,6 +43,7 @@ import type { Drag, RingView } from '../../game/rooms/sigilLock';
 import type { VaultView } from '../../game/rooms/codeVault';
 import type { TomeView } from '../../game/rooms/cursedTome';
 import type { FacesView } from '../../game/rooms/stoneFaces';
+import type { HoardView } from '../../game/rooms/hoard';
 import type { HallView, Point } from '../../game/rooms/mirrorHall';
 import type { FloorView } from '../../game/rooms/pressureFloor';
 import type { CreatureLook } from '../../game/state/GameStateManager';
@@ -63,6 +64,7 @@ import { buildMonster } from './monsters';
 import { buildDie } from './die';
 import { hpLoss } from './playback';
 import { makeFaces } from './faces';
+import { makeHoard } from './hoard';
 import { makeMirrors } from './mirrors';
 import { mix, paintCourses, paintGround, roughen } from './floor';
 import { loadKit, type Kit } from './kit';
@@ -97,6 +99,8 @@ export interface Field {
   vault?: boolean;
   /** Stone faces down the left side: `Marks.faces` says what is known of them. */
   faces?: number;
+  /** Loot lying about: `Marks.hoard` says what is left of it. */
+  hoard?: boolean;
   /** Little light to see by. */
   dark?: boolean;
 }
@@ -107,6 +111,8 @@ export interface Piece {
   y: number;
   size: number;
   down: boolean;
+  /** On its back if it walks upright, or else sunk down where it lies. */
+  asleep?: boolean;
   model: { hero: FigureSpec } | { creature: CreatureLook };
 }
 /** Everything drawn on the floor, by square index (`y * width + x`). */
@@ -141,6 +147,7 @@ export interface Marks {
   /** A page being read: its blots, and the line through it. */
   ink?: { page: TomeView['page']; strokes: number[][] };
   faces?: FacesView['faces'];
+  hoard?: HoardView;
 }
 export interface Pick {
   square: Square | null;
@@ -228,6 +235,7 @@ type Figure = typeof REST & {
   down: boolean;
   /** 0 standing, 1 flat on its back. */
   tip: number;
+  asleep: boolean;
 };
 interface Track {
   from: number;
@@ -865,6 +873,7 @@ export function mountBoard(
     const body = f.root.children[0];
     const fall = f.tip * f.tip; // gathers speed on the way down
     f.root.rotation.y = f.face;
+    body.scale.y = f.asleep && !f.joints.has('armR') ? 0.5 : 1;
     body.rotation.set(-fall * (Math.PI / 2) + f.pitch, 0, f.sway);
     body.position.set(f.side, fall * 0.3 + f.hop, fall * 0.7 + f.push);
     for (const [name, sign] of [
@@ -923,6 +932,7 @@ export function mountBoard(
           facing: 0,
           tip: 0,
           down: p.down,
+          asleep: !!p.asleep,
         };
         pose(f);
         root.updateMatrixWorld(true);
@@ -935,11 +945,12 @@ export function mountBoard(
       const foe = pieces
         .filter((q) => q.side !== p.side && !q.down)
         .sort((a, b) => mid(a).distanceTo(here) - mid(b).distanceTo(here))[0];
-      if (foe && !p.down) f.facing = bearing(here, mid(foe));
-      f.down = p.down;
+      if (foe && !p.down && !p.asleep) f.facing = bearing(here, mid(foe));
+      f.asleep = !!p.asleep;
+      f.down = p.down || (f.asleep && f.joints.has('armR'));
       if (fresh || !lively) {
         f.face = f.facing;
-        f.tip = p.down ? 1 : 0;
+        f.tip = f.down ? 1 : 0;
       }
       pose(f);
       f.root.updateMatrixWorld(true);
@@ -969,6 +980,7 @@ export function mountBoard(
   const rings = field.rings && makeRings(scene, field.rings, dressed, track);
   const vault = field.vault && makeVault(scene, texture, W, H, dressed, track);
   const faces = field.faces && makeFaces(scene, W, field.faces, dressed);
+  const hoard = field.hoard && makeHoard(scene, W, H, dressed);
   let die: ReturnType<typeof buildDie> | null = null;
 
   /** Advance every track, and ease each figure's turn and fall. True while anything still moves. */
@@ -1347,6 +1359,7 @@ export function mountBoard(
       if (rings && next.lock) rings.show(next.lock.rings, next.lock.ghosts, lively);
       if (vault && next.vault) vault.show(next.vault, lively);
       if (faces && next.faces) faces.show(next.faces);
+      if (hoard && next.hoard) hoard.show(next.hoard);
       dirtyFloor = dirtyWalls = true;
       redraw();
     },
@@ -1354,7 +1367,7 @@ export function mountBoard(
       point(clientX, clientY);
       const face = ray.intersectObject(land, false)[0]?.faceIndex;
       // What stands on the ground is in front of the squares behind it.
-      const over = mirrors?.under(ray) ?? (rings || vault || faces || undefined)?.under(ray);
+      const over = mirrors?.under(ray) ?? (rings || vault || faces || hoard || undefined)?.under(ray);
       const i = over ?? (face == null ? null : owner[face >> 1]);
       let id: string | null = null;
       let best = Infinity;

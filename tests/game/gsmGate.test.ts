@@ -76,7 +76,7 @@ describe('GameStateManager — locked doors', () => {
     expect(res.ok).toBe(true);
     const snap = gsm.snapshot();
     expect(snap.currentRoomId).toBe(targetId);
-    expect(snap.phase).toBe('exploration'); // treasure resolves on entry
+    expect(snap.phase).toBe('puzzle'); // the treasure, and what sleeps on it
     expect((res.notes ?? []).some((n) => /Treasure|gp/.test(n))).toBe(true);
   });
 

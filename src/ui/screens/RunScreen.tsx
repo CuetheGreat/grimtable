@@ -50,6 +50,7 @@ import {
   FACES_KIND,
   FLOOR_KIND,
   HALL_KIND,
+  HOARD_KIND,
   LOCK_KIND,
   SPAN_KIND,
   TOME_KIND,
@@ -2977,12 +2978,16 @@ function PuzzleRoomView() {
           </div>
         ) : (
           <button className="gt-choice" onClick={() => execute({ type: 'puzzleClaim' })}>
-            <span className="gt-choice__name">Move on</span>
+            <span className="gt-choice__name">
+              {p.hoard ? `${p.hoard.sleeper.name} is awake: fight` : 'Move on'}
+            </span>
             <span className="gt-choice__desc">{p.reward.text}</span>
           </button>
         )),
     };
-    return p.dark ? (
+    return p.hoard ? (
+      <PuzzleBoard kind={HOARD_KIND} view={p.hoard} {...shared} />
+    ) : p.dark ? (
       <PuzzleBoard kind={DARK_KIND} view={p.dark} {...shared} />
     ) : p.tome ? (
       <PuzzleBoard kind={TOME_KIND} view={p.tome} {...shared} />
@@ -3708,6 +3713,13 @@ function MapView() {
   };
 
   return (
+    <>
+    {snapshot.marks.map((m, i) => (
+      <p key={i} className="gt-mark">
+        <span aria-hidden="true">☠</span> Hunted. {m.name} finds you in the first fight
+        {m.due > snapshot.floor ? ` from floor ${m.due} on` : ' from now on'}.
+      </p>
+    ))}
     <div style={{ ...S.map, position: 'relative' }}>
       <div
         aria-hidden
@@ -3769,6 +3781,11 @@ function MapView() {
             }}
           >
             {f.floor}
+            {snapshot.marks.some((m) => Math.max(m.due, snapshot.floor) === f.floor) && (
+              <span className="gt-markfloor" title="You are hunted from here on">
+                ☠
+              </span>
+            )}
           </span>
           <div style={{ ...S.mapCells, gridTemplateColumns: `repeat(${f.roomIds.length}, 1fr)` }}>
             {f.roomIds.map((id) => {
@@ -3832,6 +3849,7 @@ function MapView() {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
@@ -4286,6 +4304,7 @@ const S: Record<string, React.CSSProperties> = {
   slotGroup: { display: 'inline-flex', alignItems: 'center', gap: 2 },
   slotLvl: { fontSize: '0.85rem', marginRight: 2 },
   mapFloor: {
+    position: 'relative',
     width: 32,
     height: 32,
     display: 'grid',

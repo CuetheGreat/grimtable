@@ -1956,3 +1956,25 @@ option {
     animation: none !important;
   }
 }
+
+/* treasure rooms: stones in the bag, and what the dungeon remembers */
+.gt-hall circle[data-stone='dark'] {
+  fill: var(--oxblood);
+  stroke: var(--oxblood-lit);
+  stroke-width: 0.02;
+}
+.gt-hall circle[data-stone='pale'] {
+  fill: var(--bone);
+  stroke: none;
+}
+.gt-mark {
+  margin: 0 0 0.5rem;
+  color: var(--oxblood-lit);
+}
+.gt-markfloor {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  line-height: 1;
+  color: var(--oxblood-lit);
+}

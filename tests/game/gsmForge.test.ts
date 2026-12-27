@@ -165,7 +165,10 @@ describe('GameStateManager — Emberstone faucets', () => {
     const { gsm, map, targetId } = await forgeFixture('faucet-hoard', 'treasure', 0);
     map.rooms[targetId].hoard = true;
     const res = await gsm.execute({ type: 'move', roomId: targetId });
-    expect(gsm.snapshot().emberstone).toBe(TUNING.FORGE.EMBER_PER_HOARD);
     expect((res.notes ?? []).some((n) => /hoard/i.test(n))).toBe(true);
+    const { loot, heroes } = gsm.snapshot().puzzle!.hoard!;
+    const { square } = loot.find((l) => l.kind === 'embers')!;
+    await gsm.execute({ type: 'puzzleTry', pcName: heroes[0].name, act: 'take', square });
+    expect(gsm.snapshot().emberstone).toBe(TUNING.FORGE.EMBER_PER_HOARD);
   });
 });

@@ -5,7 +5,7 @@
  * `src/game/config/tuning.ts` assume this floor of play.
  *
  *   - tests/playthrough.manual.test.ts  — 3 named seeds, prints a floor-by-floor trace
- *   - tests/playthrough.sim.test.ts     — 24 seeds, aggregates win rate / level / income
+ *   - tests/playthrough.sim.test.ts     — 72 seeds, aggregates win rate / level / income
  *
  * @module tests/helpers/simRun
  */
@@ -19,6 +19,7 @@ import { createParty, type PartyMemberChoice } from '../../src/game/progression/
 import { generateDungeon } from '../../src/game/dungeon/generator';
 import { DEFAULT_DUNGEON } from '../../src/game/dungeon/config';
 import { GameStateManager } from '../../src/game/state/GameStateManager';
+import { drawOdds } from '../../src/game/rooms/hoard';
 import type { Party } from '../../src/game/party/Party';
 
 /** Install the filesystem SRD/monster fetch shims (call in `beforeAll`, undo in `afterAll`). */
@@ -207,6 +208,21 @@ export async function playFullRun(seed: string, opts: { trace?: boolean } = {}):
       const pz = snap.puzzle!;
       if (pz.stage === 'riddle') {
         await gsm.execute({ type: 'puzzleAnswer', index: 0 });
+      } else if (pz.hoard && pz.stage === 'board') {
+        // Lifts the quietest thing in plain sight while the bag looks kind, and never the prize.
+        const { loot, noise, stirs, free, heroes } = pz.hoard;
+        const [next] = loot
+          .filter((l) => l.what && l.kind !== 'prize')
+          .sort((a, b) => a.noise - b.noise);
+        const thief = heroes
+          .filter((h) => !h.down && !h.holding)
+          .sort((a, b) => b.odds.take - a.odds.take)[0];
+        const risky = !free && (stirs > 0 || drawOdds(noise + (next?.noise ?? 0)) > 35);
+        await gsm.execute(
+          next && thief && !risky
+            ? { type: 'puzzleTry', pcName: thief.name, act: 'take', square: next.square }
+            : { type: 'leavePuzzle' },
+        );
       } else if (pz.stage === 'board') {
         await gsm.execute({ type: 'puzzleForce' }); // the naive player does not think it through
       } else if (pz.stage === 'challenge') {

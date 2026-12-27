@@ -34,6 +34,18 @@ import {
   type DarkView,
 } from './darkHall';
 import {
+  HOARD_CHECK,
+  handsFull,
+  hoardReach,
+  hoardRefusal,
+  hoardView,
+  tookPrize,
+  tryHoard,
+  type Hoard,
+  type HoardAct,
+  type HoardView,
+} from './hoard';
+import {
   TOME_ACTS,
   TOME_CHECK,
   halfRead,
@@ -131,7 +143,8 @@ export type PuzzleVariantId =
   | 'collapsing-span'
   | 'riddle'
   | 'vault'
-  | 'hall-of-darkness';
+  | 'hall-of-darkness'
+  | 'stolen-cup';
 
 /** A per-obstacle rider applied to the *assigned* PC when they fail. */
 export type PuzzleRider = 'damage8' | 'frightened';
@@ -282,6 +295,15 @@ export const PUZZLE_VARIANTS: PuzzleVariant[] = [
     size: 'standard',
     nonsenseWithoutTrait: ['Darkvision', 'Superior Darkvision', 'Keen Senses'],
   },
+  {
+    // What every treasure room is: played on the same boards, but never drawn for a puzzle room.
+    id: 'stolen-cup',
+    title: 'The Stolen Cup',
+    blurb: 'Treasure, heaped round something asleep.',
+    weight: () => 0,
+    obstacles: [{ skill: 'Sleight of Hand', tags: ['agility'] }],
+    size: 'standard',
+  },
 ];
 
 export function puzzleById(id: PuzzleVariantId): PuzzleVariant {
@@ -387,6 +409,8 @@ export interface PendingPuzzle {
   dark?: DarkHall;
   tome?: CursedTome;
   faces?: StoneFaces;
+  /** A treasure room rather than a puzzle: it pays out as it goes. */
+  hoard?: Hoard;
   /** Forced past its board: a full solve pays a plainer item. */
   forced?: boolean;
   riddle?: Riddle;
@@ -440,6 +464,7 @@ export interface PuzzleView {
   dark?: DarkView;
   tome?: TomeView;
   faces?: FacesView;
+  hoard?: HoardView;
   progress: {
     successes: number;
     successesNeeded: number;
@@ -489,7 +514,8 @@ export type BoardAct =
   | VaultAct
   | DarkAct
   | TomeAct
-  | FaceAct;
+  | FaceAct
+  | HoardAct;
 
 /** What the game manager needs of a room's board, whichever it is. */
 export interface Board {
@@ -515,12 +541,12 @@ export interface Board {
   ) => BoardEvent;
   /** Whether giving up now still earns something. */
   half: () => boolean;
-  /** What is said when the party stops thinking and runs for it. */
-  forced: string;
+  /** What is said when the party stops thinking and runs for it, where it can. */
+  forced?: string;
 }
 
 export function boardOf(p: PendingPuzzle): Board | null {
-  const { floor, hall, span, lock, vault, dark, tome, faces } = p;
+  const { floor, hall, span, lock, vault, dark, tome, faces, hoard } = p;
   if (floor)
     return {
       ...floor,
@@ -620,6 +646,17 @@ export function boardOf(p: PendingPuzzle): Board | null {
       half: () => halfAnswered(faces),
       forced: 'You stop weighing their words. The door itself has an older question.',
     };
+  if (hoard)
+    return {
+      at: hoard.at,
+      danger: hoard.danger,
+      checks: HOARD_CHECK,
+      spent: (who) => handsFull(hoard, who),
+      squares: () => hoardReach(hoard),
+      refuse: (who, act, i, free) => hoardRefusal(hoard, who, act as HoardAct, i, free),
+      attempt: (who, act, i, _, check) => tryHoard(hoard, who, act as HoardAct, i, check),
+      half: () => tookPrize(hoard),
+    };
   return null;
 }
 
@@ -679,6 +716,7 @@ export function puzzleView(p: PendingPuzzle, party: Party, L: number): PuzzleVie
     dark: p.dark && darkView(p.dark, boardHeroes(p, party, L)),
     tome: p.tome && tomeView(p.tome, boardHeroes(p, party, L)),
     faces: p.faces && facesView(p.faces, boardHeroes(p, party, L)),
+    hoard: p.hoard && hoardView(p.hoard, boardHeroes(p, party, L)),
     progress: {
       successes: p.successes,
       successesNeeded: p.successesNeeded,

@@ -120,6 +120,7 @@ async function advancePastEntrance(gsm: GameStateManager) {
     if (gsm.snapshot().phase === 'combat') {
       await gsm.execute({ type: 'resolveCombat' });
     }
+    if (gsm.snapshot().phase === 'puzzle') await gsm.execute({ type: 'leavePuzzle' });
     if (gsm.snapshot().phase === 'exploration' && gsm.snapshot().floor > 1) break;
   }
 }

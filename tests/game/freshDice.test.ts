@@ -190,10 +190,8 @@ describe("a room's loot is keyed on (seed, roomId), not stream position (AE6 / R
     const haul = async () => {
       const g = GameStateManager.restore(JSON.parse(JSON.stringify(save)));
       await g.execute({ type: 'move', roomId: targetId });
-      return {
-        gold: g.snapshot().gold,
-        items: g.party.members.flatMap((m) => m.inventory.map((it) => it.name)).sort(),
-      };
+      // @ts-expect-error — what is really there, shut chests included.
+      return g.pendingPuzzle!.hoard!.loot;
     };
     expect(await haul()).toEqual(await haul());
   });

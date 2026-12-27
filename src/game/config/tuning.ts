@@ -3,7 +3,7 @@
  * combat and dungeon code. Every value here is a deliberate deviation from raw 5e/DMG math to
  * make an auto-resolvable roguelike winnable-but-real.
  *
- * These numbers were fitted against `tests/playthrough.sim.test.ts` — 24 full 15-floor runs
+ * These numbers were fitted against `tests/playthrough.sim.test.ts` — 72 full 15-floor runs
  * under a naive auto-player (walks to the boss, fights everything, rests only when badly hurt).
  * At the values below naive play wins ~60%, reaches the boss at party level ~17, and loses mostly
  * to the boss, with the rest of the TPKs spread across floors 3-13. Re-run that test
@@ -20,8 +20,8 @@ export const TUNING = {
    * before Rage/species resistances; `resolveAttack.ts`). An auto-resolved party never kites or
    * spreads out, so raw 5e damage over-punishes it. Fitted together with the two knobs below on
    * 210 runs outside the guard's seeds (60% naive wins). Raising this to 1.0 costs a few points
-   * and moves deaths earlier (floors 7-10); re-fit in small steps and on more than 24 seeds,
-   * where the noise alone is about +/-10 points.
+   * and moves deaths earlier (floors 7-10); re-fit in small steps and on more than 72 seeds,
+   * where the noise alone is about +/-6 points.
    */
   MONSTER_DAMAGE_SCALE: 0.85,
 
@@ -209,6 +209,26 @@ export const TUNING = {
       OPEN: [3, 5] as [number, number],
     },
   },
+
+  /** Treasure rooms, The Stolen Cup (§19). The bag starts with `CALM` pale stones; lifting a piece
+   * adds its `NOISE` in dark ones (double on a slip), a snapping chest `BITE`, a botched look or tune
+   * `SLIP`, and a good tune takes out `HUSH`. `WAKES` dark draws wake the sleeper. A hero carries
+   * `HANDS` pieces. The finest is `PRIZE_STEP` rarity steps up, and is come for `HUNT_FLOORS` later. */
+  HOARD: {
+    WIDTH: 9,
+    HEIGHT: 5,
+    CALM: 10,
+    NOISE: { vial: 1, coins: 2, chest: 2, embers: 2, prize: 4 },
+    BITE: 4,
+    SLIP: 1,
+    HUSH: 3,
+    WAKES: 2,
+    HANDS: 2,
+    PRIZE_STEP: 1,
+    HUNT_FLOORS: 2,
+  },
+  /** Marks a party can carry at once. */
+  MARKS_MAX: 3,
 
   /** Blood Altar (docs/core-gameplay-design.md §12.2). Repeatable HP-for-loot: each living PC
    * pays `BASE + pulls * STEP` % of max HP (floored at 1) for one item rolled `RARITY_STEP`

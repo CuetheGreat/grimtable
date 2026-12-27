@@ -66,12 +66,22 @@ import {
   type FaceAct,
   type FacesView,
 } from '../../game/rooms/stoneFaces';
+import {
+  HOARD_CHECK,
+  TRAY,
+  denSquares,
+  drawOdds,
+  type HoardAct,
+  type HoardView,
+} from '../../game/rooms/hoard';
+import { TUNING } from '../../game/config/tuning';
+import { TRAY_ROW } from '../board3d/hoard';
 import type { PuzzleView } from '../../game/rooms/puzzles';
 import type { RoomKind } from './PuzzleBoard';
 
 /** The room's board, whichever it has, until the party forces its way past it. */
 export const boardIn = (p: PuzzleView | null | undefined) =>
-  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces;
+  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard;
 
 export const FLOOR_KIND: RoomKind<PlateAct, FloorView> = {
   acts: () => ['step', 'brace', 'study'],
@@ -795,4 +805,148 @@ export const FACES_KIND: RoomKind<FaceAct, FacesView> = {
       })}
     </svg>
   ),
+};
+
+const LOOT_NAMES = {
+  coins: 'Coins',
+  vial: 'Vial',
+  chest: 'Chest',
+  embers: 'Embers',
+  prize: 'Its prize',
+};
+const lootOn = (v: HoardView, i: number) => v.loot.find((l) => l.square === i);
+const inDen = (v: HoardView, i: number) => denSquares(v.den).includes(i);
+const { HUSH, HANDS, WAKES } = TUNING.HOARD;
+
+export const HOARD_KIND: RoomKind<HoardAct, HoardView> = {
+  acts: (v, i) => {
+    if (inDen(v, i)) return ['hush'];
+    const l = lootOn(v, i);
+    return l?.kind === 'chest' && !l.what ? ['take', 'study'] : ['take'];
+  },
+  name: (a) => ({ take: 'Take it', study: 'Look it over', hush: 'Hum it deeper asleep' })[a],
+  odds: (_, h, __, a) => `${HOARD_CHECK[a].skill} ${h.odds[a]}%`,
+  price: (v, h, i, a) => {
+    if (a === 'hush')
+      return `Takes ${HUSH} dark stones out of the bag. Fail, and one goes in. One try.`;
+    if (a === 'study')
+      return `Learn what is in it, or if it bites. Fail, and a dark stone goes in the bag. One look.`;
+    const l = lootOn(v, i)!;
+    const [clean, slip] = [l.noise, 2 * l.noise];
+    return [
+      l.what && `${l.what}${l.note ? `: ${l.note}` : '.'}`,
+      `Adds ${clean} noise, or ${slip} if it slips.`,
+      v.free
+        ? 'The first piece is free: no stone is drawn.'
+        : `Then ${drawOdds(v.noise + clean)}% that it ${v.stirs + 1 >= WAKES ? 'wakes' : 'stirs'}, ${drawOdds(v.noise + slip)}% after a slip.`,
+      l.kind === 'chest' && !l.what && `If it has teeth, ${h.spikes} damage and a lot of noise.`,
+      l.kind === 'prize' && `Leave with this, and it hunts you from floor ${v.due}.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  },
+  refuse: (v, i, a) => {
+    if (a === 'hush') return v.noise ? null : 'It is sleeping soundly already.';
+    return a === 'study' && lootOn(v, i)?.studied ? 'It has been looked over.' : null;
+  },
+  say: (v, i) => {
+    if (inDen(v, i))
+      return `${v.sleeper.name}, ${v.awake ? 'awake' : v.stirs ? 'stirring in its sleep' : 'asleep'}`;
+    const l = lootOn(v, i);
+    if (!l) return '';
+    if (l.bites) return 'Chest with teeth';
+    return `${LOOT_NAMES[l.kind]}${l.what ? `, ${l.what}` : ', shut'}, ${l.noise} noise`;
+  },
+  intro: `Take what you dare and leave when you like: what you have taken is yours. Every piece puts its dark stones in the bag, then one stone is drawn. Draw a dark one and the sleeper stirs. Draw a second and it wakes, and you fight it for nothing more. The first piece is free. One of the chests has teeth. Each hero can carry ${HANDS}.`,
+  note: (v) =>
+    `${v.noise} dark stones among ${v.noise + v.calm}. ${v.stirs ? `${v.sleeper.name} has stirred: the next dark stone wakes it.` : `${v.sleeper.name} is fast asleep.`}`,
+  spent: 'hands full',
+  hurt: 'Teeth piercing',
+  linger: 700,
+  aside: true,
+  leave: 'Leave with what you have',
+  verdict: ({ last }) =>
+    last?.drew
+      ? {
+          text: last.drew === 'dark' ? 'A dark stone: it stirs' : 'A pale stone: it sleeps on',
+          good: last.drew === 'pale',
+        }
+      : null,
+  others: (v) => [
+    {
+      id: v.sleeper.name,
+      side: 'monsters',
+      // A small one lies in the middle of its bed.
+      x: (v.den % v.width) + (2 - v.sleeper.size) / 2,
+      y: Math.floor(v.den / v.width) + (2 - v.sleeper.size) / 2,
+      size: v.sleeper.size,
+      down: false,
+      asleep: !v.awake,
+      model: { creature: v.sleeper.look },
+    },
+  ],
+  field: () => ({ hoard: true }),
+  marks: (v) => ({
+    hoard: v,
+    // The loot stands out by itself.
+    reach: new Set(v.awake ? [] : v.reach.filter((i) => !inDen(v, i))),
+    threat: new Set(v.stirs ? denSquares(v.den) : []),
+    words: v.awake
+      ? []
+      : [
+          {
+            square: v.den,
+            wide: 1,
+            text: v.stirs ? 'z…' : 'z z z',
+            color: v.stirs ? 'oxblood-lit' : 'bone',
+          },
+        ],
+  }),
+  cell: (v, i) => {
+    const l = lootOn(v, i);
+    if (inDen(v, i)) return { state: v.stirs ? 'heard' : 'face', content: null };
+    return l
+      ? { state: l.bites ? 'broken' : 'word', content: l.bites ? 'Teeth' : LOOT_NAMES[l.kind] }
+      : { state: 'bare', content: null };
+  },
+  overlay: (v) => {
+    const [x, y] = centre(v, v.den);
+    const step = (TRAY - 0.4) / (TRAY_ROW - 1);
+    return (
+      <svg className="gt-hall gt-words" viewBox={`0 0 ${v.width} ${v.height}`} aria-hidden="true">
+        <text x={x + 0.5} y={y + 0.6} textAnchor="middle" style={{ fill: 'var(--bone)' }}>
+          {v.sleeper.name}
+        </text>
+        {v.loot.flatMap((l) =>
+          l.bites
+            ? []
+            : Array.from({ length: l.noise }, (_, k) => {
+                const [cx, cy] = centre(v, l.square);
+                return (
+                  <circle
+                    key={`${l.square}-${k}`}
+                    data-stone="dark"
+                    cx={cx + (k - (l.noise - 1) / 2) * 0.19}
+                    cy={cy + 0.34}
+                    r={0.07}
+                  />
+                );
+              }),
+        )}
+        {Array.from({ length: v.noise + v.calm }, (_, k) => (
+          <circle
+            key={k}
+            data-stone={k < v.noise ? 'dark' : 'pale'}
+            cx={0.2 + (k % TRAY_ROW) * step}
+            cy={v.height - 0.78 + Math.floor(k / TRAY_ROW) * 0.24}
+            r={0.075}
+          />
+        ))}
+      </svg>
+    );
+  },
+  tag: (_, h) => {
+    const { carried } = h as HoardView['heroes'][number];
+    return carried ? <b>{`${carried}/${HANDS}`}</b> : null;
+  },
 };

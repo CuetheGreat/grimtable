@@ -63,6 +63,10 @@ export interface RoomKind<A extends string, V extends RoomView<A>> {
   /** `eyed` is the square being weighed up, and `act` the approach, once one is. */
   marks: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => Partial<Marks>;
   cell: (v: V, i: number) => { state: string; content: ReactNode };
+  /** What came of the last roll, when that is more than whether it was made. */
+  verdict?: (v: V) => { text: string; good: boolean } | null;
+  /** The way out, in rooms with nothing to force. */
+  leave?: string;
   /** Drawn across the whole flat board. */
   overlay?: (v: V, eyed: number | null, h?: V['heroes'][number], act?: A) => ReactNode;
   /** The marks light up only what is easy to get to, not all that can be tried. */
@@ -303,9 +307,10 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
     </div>
   );
   // What just happened, said where it happened. The full account is in the line over the board.
+  const came = last && kind.verdict?.(floor);
   const verdict = asked == null && last && !crossed && (last.roll || last.damage > 0) && (
-    <p key={last.n} className="gt-verdict" data-good={last.roll?.success} aria-hidden="true">
-      {last.roll!.success ? 'Made it' : last.damage ? `Failed, ${last.damage} damage` : 'Failed'}
+    <p key={last.n} className="gt-verdict" data-good={came?.good ?? last.roll?.success} aria-hidden="true">
+      {came ? came.text : last.roll!.success ? 'Made it' : last.damage ? `Failed, ${last.damage} damage` : 'Failed'}
     </p>
   );
   const pinned = menu
@@ -510,19 +515,21 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
       </div>
       {!crossed && (
         <div className="gt-floorexit">
-          <button
-            className="gt-tool"
-            disabled={playing}
-            onClick={() => execute({ type: 'puzzleForce' })}
-          >
-            Run for it: plain rolls, plainer reward
-          </button>
+          {!kind.leave && (
+            <button
+              className="gt-tool"
+              disabled={playing}
+              onClick={() => execute({ type: 'puzzleForce' })}
+            >
+              Run for it: plain rolls, plainer reward
+            </button>
+          )}
           <button
             className="gt-tool"
             disabled={playing}
             onClick={() => execute({ type: 'leavePuzzle' })}
           >
-            Give up
+            {kind.leave ?? 'Give up'}
           </button>
         </div>
       )}

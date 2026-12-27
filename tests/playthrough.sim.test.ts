@@ -1,5 +1,5 @@
 /**
- * The balance regression guard: 24 full 15-floor runs under the naive auto-player policy, with
+ * The balance regression guard: 72 full 15-floor runs under the naive auto-player policy, with
  * every system live (Blessings, the Forge, Puzzles, per-node locks, the §12 catalog). Prints an
  * aggregate table and asserts the win rate + progression + currency income stay in the bands the
  * `TUNING` knobs were fitted against. Re-run this after any change to `src/game/config/tuning.ts`.
@@ -12,7 +12,7 @@ import { installSrdShims, removeSrdShims, playFullRun, type RunResult } from './
 beforeAll(installSrdShims);
 afterAll(removeSrdShims);
 
-const SEEDS = Array.from({ length: 24 }, (_, i) => `sim-${String(i).padStart(2, '0')}`);
+const SEEDS = Array.from({ length: 72 }, (_, i) => `sim-${String(i).padStart(2, '0')}`);
 
 function median(xs: number[]): number {
   if (xs.length === 0) return 0;
@@ -24,7 +24,7 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 
 /* eslint-disable no-console */
 
-describe('balance sim — 24-seed aggregate', () => {
+describe('balance sim — 72-seed aggregate', () => {
   test(
     'naive play wins about 60% with sane progression and currency income',
     async () => {
@@ -91,8 +91,8 @@ describe('balance sim — 24-seed aggregate', () => {
     // suggest()/runToEnd, not a balance signal, and must fail loudly rather than read as a loss.
     if (stalled.length > 0) console.log(`STALLED: ${stalled.map((r) => r.seed).join(', ')}`);
     expect(stalled.length).toBe(0);
-    // Naive play wins 58% (14W/24) on these seeds and 60% over 210 others, which is where the
-    // monster and boss scales in tuning.ts were fitted. 24 seeds is a noisy sample (+/-10 points).
+    // Naive play wins about 58-60% over 400 other seeds, which is what the monster and boss scales
+    // in tuning.ts were fitted to. 72 seeds is still a noisy sample (+/-6 points; 24 was +/-10).
     // The seeded-dice opt-in in simRun keeps this byte-identical across executions. If a change
     // breaches the band, re-check on more seeds before retuning or widening it.
     expect(winRate).toBeGreaterThanOrEqual(0.5);
