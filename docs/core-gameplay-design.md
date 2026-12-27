@@ -1074,6 +1074,12 @@ difficulty if it would have been an ordinary one. Killing the sleeper in its own
 The simulated player lifts what is in plain sight while the odds of a stir are 35% or less and never
 touches the prize. Over 400 runs it wins 58%, against 60% before.
 
+**How hard a board's rolls are.** Easy in the first act and medium after it, never hard: the boards
+get harder by act on their own, and are laid out for rolls made about 55% of the time. Over 100
+simulated runs the best hero for a job makes it about 80, 61 and 55% of the time by act; with hard
+rolls the last act was 39%, and as low as 7% for the talking ones. Forcing the way past a board still
+meets the act's own difficulty.
+
 ## 20. Rest rooms (2026-12)
 
 **The Long Watch** (`rooms/camp.ts`, on the puzzle rooms' board). The night is three watches: dusk,
