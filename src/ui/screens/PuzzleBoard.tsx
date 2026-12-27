@@ -355,7 +355,7 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             style={{
               gridTemplateColumns: `repeat(${W}, 1fr)`,
               // Squarer boards stay short enough to see whole.
-              maxWidth: `min(640px, ${Math.round((62 * W) / floor.height)}vh)`,
+              ['--wide' as string]: W / floor.height,
             }}
           >
             {Array.from({ length: W * floor.height }, (_, i) => {
@@ -396,6 +396,14 @@ export function PuzzleBoard<A extends string, V extends RoomView<A>>({
             {pinned && (
               <div
                 className="gt-pinned"
+                // On a short screen the board is shorter than the menu: slide it up into view.
+                ref={(el) => {
+                  if (!el) return;
+                  el.style.translate = 'none';
+                  const room = el.closest('main')?.getBoundingClientRect().bottom ?? Infinity;
+                  const over = el.getBoundingClientRect().bottom - room;
+                  if (over > 0) el.style.translate = `0 ${-over}px`;
+                }}
                 data-below={pinnedRow < floor.height / 2 || (!!menu && !!kind.below)}
                 style={{
                   left: `clamp(${menu ? 136 : 80}px, ${menu && kind.aside === 'far' ? 100 : ((pinned.square.x + 0.5) / W) * 100}%, 100% - ${menu ? 136 : 80}px)`,

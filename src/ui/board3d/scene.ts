@@ -1493,7 +1493,10 @@ export function mountBoard(
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      // Now, not next frame: a resized canvas is blank until it is drawn on.
       redraw();
+      cancelAnimationFrame(frame);
+      step();
     },
     dispose() {
       cancelAnimationFrame(frame);

@@ -164,12 +164,12 @@ export function Board3D({
     const observer =
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => handle?.resize());
     observer?.observe(canvas);
-    // React listens for wheel passively, and this one has to stop the page scrolling.
+    // React listens for wheel passively, and this one has to stop the page scrolling: always, even
+    // with nothing left to zoom, or the end of one long scroll would move the page.
     const wheel = (e: WheelEvent) => {
-      if (!handle || (e.deltaY > 0 && !handle.zoomed())) return;
       if ((e.target as Element).closest('.gt-pinned')) return; // a long menu scrolls itself
       e.preventDefault();
-      handle.zoom(Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
+      handle?.zoom(Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
     };
     canvas.parentElement!.addEventListener('wheel', wheel, { passive: false });
     const box = canvas.parentElement!;
