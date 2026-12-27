@@ -61,6 +61,9 @@ interface Drag {
 const catalog = (name: string) => MAGIC_ITEMS.find((m) => m.name === name);
 
 function describe(item: InventoryItem): string {
+  return [plain(item), ...(item.forged ?? [])].join(' ');
+}
+function plain(item: InventoryItem): string {
   const magic = catalog(item.name);
   if (magic) return magic.note;
   const w = weaponStatsFor(item.name);

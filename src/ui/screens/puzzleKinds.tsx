@@ -94,6 +94,23 @@ import {
   type CampView,
   type Kin,
 } from '../../game/rooms/camp';
+import {
+  FORGE_CHECK,
+  HEATS,
+  IMP_NAME,
+  MASTERWORK,
+  PLACES as FORGE_PLACES,
+  finishText,
+  impAt,
+  isDone,
+  isLay,
+  isMaster,
+  jobRefusal,
+  layIndex,
+  type ForgeAct,
+  type ForgeBoardView,
+  type SmithHero,
+} from '../../game/rooms/forge';
 import { TUNING } from '../../game/config/tuning';
 import { TRAY_ROW } from '../board3d/hoard';
 import type { PuzzleView } from '../../game/rooms/puzzles';
@@ -101,7 +118,7 @@ import type { RoomKind } from './PuzzleBoard';
 
 /** The room's board, whichever it has, until the party forces its way past it. */
 export const boardIn = (p: PuzzleView | null | undefined) =>
-  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard ?? p?.camp;
+  p?.floor ?? p?.hall ?? p?.span ?? p?.lock ?? p?.vault ?? p?.dark ?? p?.tome ?? p?.faces ?? p?.hoard ?? p?.camp ?? p?.forge;
 
 export const FLOOR_KIND: RoomKind<PlateAct, FloorView> = {
   acts: () => ['step', 'brace', 'study'],
@@ -1137,4 +1154,131 @@ export const CAMP_KIND: RoomKind<CampAct, CampView> = {
     };
   },
   tag: (_, h) => <b>{`☾${(h as CampHero).slept}/${ENOUGH}`}</b>,
+};
+
+const { ENOUGH: FINISHED, MASTER } = TUNING.FORGE.WAGER;
+const flawsOf = (v: ForgeBoardView) => v.flaws.map(finishText).join(', ');
+const FORGE_NAMES = {
+  strike: 'Strike',
+  true: 'Work a flaw out',
+  bellows: 'Pump the bellows',
+  chase: 'Chase it off',
+};
+
+export const FORGE_KIND: RoomKind<ForgeAct, ForgeBoardView> = {
+  acts: (v, i, h) => {
+    if (i === FORGE_PLACES.bellows) return ['bellows'];
+    if (i !== FORGE_PLACES.anvil) return ['chase'];
+    if (v.work) return ['strike', 'true'];
+    // Each hero offers their own gear, and that of anyone who cannot speak up.
+    const mute = (name?: string) => !v.heroes.some((o) => o.name === name && !o.down);
+    return v.works.flatMap((w, k): ForgeAct[] =>
+      w.pcName === h.name || mute(w.pcName) ? [`lay:${k}`] : [],
+    );
+  },
+  name: (a, v) => (isLay(a) ? v.works[layIndex(a)].label : FORGE_NAMES[a]),
+  odds: (v, h, _, a) => {
+    if (!isLay(a)) return `${FORGE_CHECK[a].skill ?? 'Constitution'} ${h.odds[a]}%`;
+    const { ember, gold } = v.works[layIndex(a)];
+    return `${ember} Emberstone${gold ? `, ${gold} gp` : ''}`;
+  },
+  price: (v, _, __, a) => {
+    if (isLay(a)) return v.works[layIndex(a)].gives;
+    const white = v.heat === 3;
+    return {
+      strike: `${white ? 'White-hot: worth 2 strikes' : 'One good strike'}. Miss, and it takes ${white ? '2 flaws' : 'a flaw'}${v.next ? `${white ? ', first' : ':'} ${finishText(v.next)}` : ''}.`,
+      true: `Takes out ${v.flaws.length ? finishText(v.flaws[v.flaws.length - 1]) : 'the last flaw'}. Fail, and it stays.`,
+      bellows: 'Two steps hotter, or one if they tire. It cools a step every heat.',
+      chase: v.stones
+        ? 'Sends it back to the chimney. If it gets to the Emberstone, it takes one.'
+        : 'Sends it back to the chimney. With no Emberstone to steal, it will leave a flaw.',
+    }[a];
+  },
+  refuse: (v, _, a, __, h) => {
+    if (isLay(a)) return v.works[layIndex(a)].no ?? null;
+    return (h as SmithHero).busy ? `${h.name} has to get their breath back.` : jobRefusal(v, a);
+  },
+  say: (v, i) => {
+    if (i === FORGE_PLACES.anvil)
+      return v.work
+        ? `Anvil. ${v.work.label}, ${HEATS[v.heat]}, ${v.shape} of ${FINISHED} strikes`
+        : 'Anvil, empty';
+    if (i === FORGE_PLACES.bellows) return 'Bellows';
+    if (i === FORGE_PLACES.stones) return `Your Emberstone, ${v.stones}`;
+    return v.work && i === impAt(v.imp) ? IMP_NAME : '';
+  },
+  intro: `Put something on the anvil: you pay first, then do the work. ${FINISHED} good strikes finish it, and ${MASTER} make a masterwork. The metal cools every heat, and whoever works one heat rests the next. A miss leaves a flaw, which gives something and takes something.`,
+  note: (v) => {
+    if (!v.work) return `The anvil is free. ${v.stones} Emberstone.`;
+    return [
+      `${v.work.label}: ${v.shape} of ${isDone(v) ? `${MASTER} for a masterwork` : FINISHED}.`,
+      `The metal is ${HEATS[v.heat]}.`,
+      v.flaws.length && `${flawsOf(v)}.`,
+      `The imp is ${v.imp} ${v.imp === 1 ? 'heat' : 'heats'} from ${v.stones ? 'your Emberstone' : 'the metal'}.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  },
+  ready: (h) => !(h as SmithHero).busy,
+  hurt: 'Fire fire',
+  linger: 0,
+  aside: true,
+  exits: (v) => {
+    if (!v.work)
+      return [{ action: { type: 'leaveForge' }, label: 'Bank the fire and move on' }];
+    const with_ = [isMaster(v) && finishText(MASTERWORK[v.work.kind]), flawsOf(v)].filter(Boolean);
+    return [
+      { action: { type: 'passHeat' }, label: 'Next heat' },
+      {
+        action: { type: 'quench' },
+        label: isDone(v)
+          ? `Quench it: finished${with_.length ? `, ${with_.join(', ')}` : ', no flaws'}`
+          : `Give it up: ${v.work.ember} Emberstone back${v.work.gold ? ', not the gold' : ''}`,
+      },
+    ];
+  },
+  others: (v) =>
+    v.work
+      ? [
+          {
+            id: IMP_NAME,
+            side: 'monsters',
+            x: impAt(v.imp) % v.width,
+            y: Math.floor(impAt(v.imp) / v.width),
+            size: 1,
+            down: false,
+            model: {
+              creature: { name: 'Imp', type: 'fiend', size: 'Tiny', flies: false, actions: [] },
+            },
+          },
+        ]
+      : [],
+  field: () => ({ forge: true, dark: true }),
+  marks: (v) => ({
+    forge: v,
+    words: [
+      { square: FORGE_PLACES.bellows + v.width, wide: 1, text: 'Bellows', color: 'bone' },
+      { square: FORGE_PLACES.stones - 1, wide: 1, text: `${v.stones} stones`, color: 'brass-lit' },
+      ...(v.work
+        ? [
+            {
+              square: FORGE_PLACES.anvil + v.width,
+              wide: 1,
+              text: `${v.shape}/${isDone(v) ? MASTER : FINISHED}`,
+              color: isDone(v) ? 'verd-lit' : 'bone',
+            },
+          ]
+        : []),
+    ],
+  }),
+  cell: (v, i) => {
+    if (i === FORGE_PLACES.anvil)
+      return { state: 'word', content: v.work ? `${HEATS[v.heat]}, ${v.shape}/${isDone(v) ? MASTER : FINISHED}` : 'Anvil' };
+    if (i === FORGE_PLACES.bellows) return { state: 'word', content: 'Bellows' };
+    if (i === FORGE_PLACES.stones) return { state: 'word', content: `${v.stones} stones` };
+    return v.work && i === impAt(v.imp)
+      ? { state: 'heard', content: 'Imp' }
+      : { state: 'bare', content: null };
+  },
+  tag: (_, h) => ((h as SmithHero).busy ? <b>rests</b> : null),
 };

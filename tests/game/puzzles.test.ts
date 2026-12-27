@@ -28,8 +28,9 @@ const IDS: PuzzleVariantId[] = [
 
 describe('PUZZLE_VARIANTS catalog', () => {
   test('has exactly the expected variants', () => {
-    // The ninth is what treasure rooms are: no puzzle room is ever dealt it.
-    expect(PUZZLE_VARIANTS.filter((v) => v.id !== 'stolen-cup' && v.id !== 'long-watch').map((v) => v.id).sort()).toEqual([...IDS].sort());
+    // The last three are what treasure rooms, rest rooms and forges are: no puzzle room is dealt them.
+    const rooms = ['stolen-cup', 'long-watch', 'smiths-wager'];
+    expect(PUZZLE_VARIANTS.map((v) => v.id).sort()).toEqual([...IDS, ...rooms].sort());
   });
 
   test('every obstacle spec resolves to an ability (via ability or SKILL_ABILITY)', () => {

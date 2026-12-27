@@ -57,7 +57,8 @@ export type GameAction =
   | { type: 'leaveGod' }
   | { type: 'shrineChoose'; choice: 'mend' | 'offering'; pay?: 'hp' | 'gold' }
   | { type: 'leaveShrine' }
-  | { type: 'forgeChoose'; op: 'enhance' | 'reforge' | 'temper'; pcName?: string; itemName?: string }
+  | { type: 'passHeat' }
+  | { type: 'quench' }
   | { type: 'leaveForge' }
   | { type: 'puzzleAnswer'; index: number } // riddle stage: pick an answer
   | { type: 'puzzleTry'; pcName: string; act: BoardAct; square: number } // board stage: try a square
