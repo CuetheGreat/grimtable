@@ -88,8 +88,9 @@ class Builder {
       return Math.min(branchingFactor, prevCount + this.rng.nextInt(0, 2));
     }
     if (remaining <= Math.ceil(totalFloors * 0.25)) {
-      if (remaining <= 2) return Math.max(1, prevCount - this.rng.nextInt(1, 2));
-      return Math.max(2, prevCount - this.rng.nextInt(0, 1));
+      // At least two rooms at the last market (see `guarantee`), so there is a way round it.
+      if (remaining <= 2) return Math.max(remaining, prevCount - this.rng.nextInt(1, 2));
+      return Math.max(3, prevCount); // landmarks fill these floors: any narrower squeezes out fights
     }
     return Math.min(branchingFactor, Math.max(3, prevCount));
   }
@@ -237,6 +238,9 @@ class Builder {
     }
     // (a') a rest immediately before the boss.
     ensure(N - 1, 'rest');
+    // (a'') a last market the floor before that: later steps find no room for one in the final
+    // third. Too short a dungeon keeps its few rooms.
+    if (N >= 8) ensure(N - 2, 'shop');
     // (b) mid-act treasure, each marked a hoard (4x gold + Emberstone).
     const markHoard = (floor: number): void => {
       const t = roomsOnFloor(floor).find((r) => r.kind === 'treasure');
@@ -387,13 +391,13 @@ class Builder {
     }
 
     // (c7) a merchant per act and, from act 2, two specials per act. Landmarks fill about half the
-    // map, so the bag alone almost never placed either. Only fights are converted, and only on a
-    // floor that keeps another one, so a route through combat always stays open.
+    // map, so the bag alone almost never placed either. Only plain fights are converted, and only on
+    // a floor that keeps another fight, so a route through combat always stays open.
     const convert = (lo: number, hi: number, pick: (floor: number) => RoomKind | undefined) => {
       const spots = [];
       for (let f = lo; f <= hi; f++) {
-        const fights = roomsOnFloor(f).filter((r) => r.kind === 'combat');
-        if (fights.length > 1) spots.push(...fights);
+        const fights = roomsOnFloor(f).filter((r) => r.kind === 'combat' || r.kind === 'elite');
+        if (fights.length > 1) spots.push(...fights.filter((r) => r.kind === 'combat'));
       }
       if (spots.length === 0) return;
       const room = this.rng.choice(spots);
@@ -403,9 +407,11 @@ class Builder {
       locked.add(room.id);
     };
     thirds.forEach(([lo, hi], act) => {
-      let shop = false;
-      for (let f = lo; f <= hi; f++) shop ||= roomsOnFloor(f).some((r) => r.kind === 'shop');
-      if (!shop) convert(lo, hi, () => 'shop');
+      const shops = Object.values(this.rooms).filter(
+        (r) => r.kind === 'shop' && r.floor >= lo && r.floor <= hi,
+      );
+      for (const r of shops) locked.add(r.id); // or the last de-cluster makes them fights again
+      if (shops.length === 0) convert(lo, hi, () => 'shop');
       for (let i = 0; act > 0 && i < 2 && specialCount < SPECIALS_BUDGET; i++) {
         convert(lo, hi, (floor) => {
           const fresh = roomTypeWeights(floor / N)

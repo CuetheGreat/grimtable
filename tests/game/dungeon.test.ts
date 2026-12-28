@@ -458,8 +458,16 @@ describe('what a full-length map offers', () => {
 
   test('merchants and special rooms actually turn up', () => {
     const special = /quietRoom|cartographer|trapped|reliquary|stash|shrine|bloodAltar|mercCamp|boundAlly/;
-    expect(mean(perMap((k) => k === 'shop'))).toBeGreaterThan(1);
+    expect(mean(perMap((k) => k === 'shop'))).toBeGreaterThan(2.3);
     expect(mean(perMap((k) => special.test(k)))).toBeGreaterThan(1);
+  });
+
+  test('a last market stands two floors before the boss, with a way round it', () => {
+    for (const m of maps) {
+      const kinds = m.floors[DEFAULT_DUNGEON.totalFloors - 3].roomIds.map((id) => m.rooms[id].kind);
+      expect(kinds).toContain('shop');
+      expect(kinds.length).toBeGreaterThan(1);
+    }
   });
 
   test('no room is a dead end: some exit is always free of locks and tolls', () => {

@@ -80,6 +80,7 @@ shop / god / forge within a bounded window instead of "seed 9F3 had zero shops."
 | Rest before boss | Floor `totalFloors‑1` always contains ≥1 `rest`. (Extends the current `restEveryFloors` convert.) |
 | Mid‑act treasure | Floors `⌈N/3⌉` and `⌈2N/3⌉` contain ≥1 `treasure` or `forge`. |
 | One God Room per act | Exactly one `god` room in each third of the run, floor picked by seed. |
+| Merchants | At least one shop in each third where a fight can be spared, never a floor's last fight. Floor `totalFloors‑2` always has one, the last market before the boss, beside at least one other room (skipped under 8 floors). |
 | Forge availability | ≥1 `forge` in acts 2 and 3 (upgrades are meaningless at level 1–3). |
 | No two "big" rooms adjacent on one path | god / forge / shop don't stack on a single edge — spreads routing value. |
 
