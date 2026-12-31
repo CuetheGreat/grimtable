@@ -27,13 +27,16 @@ describe('generic monster bodies', () => {
     expect(looks.length).toBeGreaterThan(300);
     const used = new Set(looks.map((l) => buildOf(l).body));
     expect([...used].sort()).toEqual([
+      'bat',
       'beast',
       'blade',
       'blob',
       'crawler',
       'dragon',
       'giant',
+      'horse',
       'humanoid',
+      'rat',
       'serpent',
       'winged',
     ]);
@@ -58,9 +61,12 @@ describe('generic monster bodies', () => {
     ['Purple Worm', 'serpent'],
     ['Gelatinous Cube', 'blob'],
     ['Skeleton', 'humanoid'],
-    ['Warhorse Skeleton', 'beast'],
-    ['Swarm of Bats', 'winged'],
-    ['Swarm of Rats', 'beast'],
+    ['Warhorse Skeleton', 'horse'],
+    ['Sea Horse', 'serpent'],
+    ['Goat', 'horse'],
+    ['Vampire, Bat Form', 'bat'],
+    ['Swarm of Bats', 'bat'],
+    ['Swarm of Rats', 'rat'],
     ['Half-Red Dragon Veteran', 'humanoid'],
     ['Animated Armor', 'humanoid'],
   ])('%s is a %s', (name, body) => expect(named(name).body).toBe(body));
@@ -125,7 +131,7 @@ describe('miniatures', () => {
     expect(hinges('Eagle')).toEqual(['wingL', 'wingR']);
   });
 
-  test.each(['Adult Red Dragon', 'Wolf', 'Gorgon', 'Eagle', 'Giant Spider'])(
+  test.each(['Adult Red Dragon', 'Wolf', 'Gorgon', 'Eagle', 'Giant Spider', 'Pony', 'Rat', 'Bat'])(
     'no part of a %s is inside out',
     (name) => {
       const all = meshes(

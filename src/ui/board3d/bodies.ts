@@ -1,6 +1,6 @@
 /**
  * Which of a handful of generic bodies stands in for a creature, and in what colour. The bestiary
- * has hundreds of entries and the board has eight models, so this reads the name first ("giant
+ * has hundreds of entries and the board a dozen models, so this reads the name first ("giant
  * spider", "red dragon wyrmling") and falls back on the creature type.
  *
  * @module ui/board3d/bodies
@@ -9,7 +9,18 @@
 import type { CreatureLook } from '../../game/state/GameStateManager';
 
 export type Body =
-  'humanoid' | 'giant' | 'beast' | 'dragon' | 'winged' | 'serpent' | 'crawler' | 'blob' | 'blade';
+  | 'humanoid'
+  | 'giant'
+  | 'beast'
+  | 'horse'
+  | 'rat'
+  | 'dragon'
+  | 'winged'
+  | 'bat'
+  | 'serpent'
+  | 'crawler'
+  | 'blob'
+  | 'blade';
 
 export interface Build {
   body: Body;
@@ -24,16 +35,15 @@ export interface Build {
 const BY_NAME: [RegExp, Body][] = [
   [/flying sword/, 'blade'],
   [/half-red dragon|dragonborn/, 'humanoid'],
-  [/dragon turtle|(rat|wolf|boar|tiger|bear) form/, 'beast'],
+  [/dragon turtle|(wolf|boar|tiger|bear) form/, 'beast'],
+  [/\brats?\b|weasel/, 'rat'],
+  [/\bbats?\b|wasp|stirge|cloaker|darkmantle/, 'bat'],
   [
     /mist form|will-o|wisp|ooze|pudding|jelly|cube|mouther|mimic|otyugh|roper|octopus|kraken/,
     'blob',
   ],
   [/(air|fire|water) elemental|stalker|shrieker|fungus|shrub|mound|lemure|rug of/, 'blob'],
-  [
-    /bat form|bats?\b|raven|hawk|eagle|owl\b|owls|vulture|wasp|stirge|\broc\b|cloaker|darkmantle/,
-    'winged',
-  ],
+  [/raven|hawk|eagle|owl\b|owls|vulture|\broc\b/, 'winged'],
   [/cockatrice|blood hawk/, 'winged'],
   [/snake|naga|worm|couatl|behir|remorhaz|salamander|marilith|grick|aboleth|hydra/, 'serpent'],
   [/shark|whale|quipper|sea horse|plesiosaurus/, 'serpent'],
@@ -43,7 +53,9 @@ const BY_NAME: [RegExp, Body][] = [
   ],
   [/doppelganger|medusa|harpy|merrow|lamia/, 'humanoid'],
   [/minotaur|owlbear|treant|awakened tree|\bape\b|golem|guardian|earth elemental/, 'giant'],
-  [/warhorse|hell hound|nightmare|blink dog|unicorn|pegasus/, 'beast'],
+  [/horse|pony|mule|camel|centaur|nightmare|unicorn|pegasus|hippogriff/, 'horse'],
+  [/\bgoat\b|\belk\b|\bdeer\b/, 'horse'],
+  [/hell hound|blink dog/, 'beast'],
 ];
 
 const BY_TYPE: Record<string, Body> = {
@@ -109,7 +121,7 @@ export function buildOf({ name, type, size, flies }: CreatureLook): Build {
     body,
     color:
       COLOR_WORDS.find(([re]) => re.test(n))?.[1] ?? TYPE_COLOR[type] ?? PLAIN[hash % PLAIN.length],
-    wings: flies && FLESHY_WINGS.has(type) && !['winged', 'blob', 'serpent'].includes(body),
+    wings: flies && FLESHY_WINGS.has(type) && !['winged', 'bat', 'blob', 'serpent'].includes(body),
     horns:
       /goat|\belk\b|deer|gorgon|triceratops|rhino|unicorn|minotaur|chimera|balor|devil|bulette/.test(
         n,

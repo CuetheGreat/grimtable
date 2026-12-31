@@ -5,7 +5,14 @@
  * @module ui/board3d/monsters
  */
 
-import { Color, ConeGeometry, CylinderGeometry, Group, type MeshStandardMaterial } from 'three';
+import {
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  type MeshStandardMaterial,
+  type Vector3,
+} from 'three';
 import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
@@ -72,24 +79,66 @@ function feathers(parent: Group, y: number, z: number, scale: number, down: Inks
   }
 }
 
+const FUR: { roughness: number; defines: Record<string, string> } = {
+  roughness: 0.9,
+  defines: { FUR: '1' },
+};
+const TOOTH = { main: TALON, belly: HORN, dark: '#15110e' };
+
+/** Four legs hung at the hip; diagonal pairs share a name and swing together. */
+function legs(g: Group, name: string, fore: Vector3, hind: Vector3, hide: Inks, look = FUR) {
+  for (const s of [-1, 1]) {
+    const mirror = s < 0;
+    const hip = (v: Vector3) => at(s * v.x, v.y, v.z);
+    const front = hinge(g, mirror ? 'legA' : 'legB', hip(fore)).child;
+    grow(front, `${name}-fore`, hide, TOOTH, { ...look, mirror });
+    const back = hinge(g, mirror ? 'legB' : 'legA', hip(hind)).child;
+    grow(back, `${name}-hind`, hide, TOOTH, { ...look, mirror });
+  }
+}
+
 function beast(color: string, horns: boolean): Group {
   const g = new Group();
   const coat = { main: color, belly: mix(color, '#eadbbd', 0.6), dark: shade(color, 0.05) };
-  const bone = { main: TALON, belly: HORN, dark: '#15110e' };
-  const fur = { roughness: 0.9, defines: { FUR: '1' } };
-  grow(g, 'wolf', coat, bone, fur);
+  grow(g, 'wolf', coat, TOOTH, FUR);
   const mouth = { ...coat, dark: '#6e2a26' };
-  grow(hinge(g, 'jaw', at(0, 0.94, 0.45)).child, 'wolf-jaw', mouth, bone, { roughness: 0.6 });
-  // Diagonal pairs share a name and swing together.
-  for (const s of [-1, 1]) {
-    const mirror = s < 0;
-    const fore = hinge(g, mirror ? 'legA' : 'legB', at(s * 0.12, 0.6, 0.16)).child;
-    grow(fore, 'wolf-fore', coat, bone, { ...fur, mirror });
-    const hind = hinge(g, mirror ? 'legB' : 'legA', at(s * 0.12, 0.54, -0.25)).child;
-    grow(hind, 'wolf-hind', coat, bone, { ...fur, mirror });
-    if (horns) put(g, sculpted('rack', bone, mirror), at(0, 0, 0));
-  }
+  grow(hinge(g, 'jaw', at(0, 0.94, 0.45)).child, 'wolf-jaw', mouth, TOOTH, { roughness: 0.6 });
+  legs(g, 'wolf', at(0.12, 0.6, 0.16), at(0.12, 0.54, -0.25), coat);
+  if (horns) put(g, sculpted('rack', TOOTH), at(0, 0, 0));
   eyes(g, 0.983, 0.558, 0.053, 0.015);
+  return g;
+}
+
+function horse(color: string, name: string): Group {
+  const g = new Group();
+  // The dark is mane, tail, muzzle and shins; the belly's colour is also the blaze on its face.
+  const coat = /nightmare/i.test(name)
+    ? { main: color, belly: '#5a1410', dark: '#e0581a' }
+    : /unicorn|pegasus/i.test(name)
+      ? { main: color, belly: '#ffffff', dark: '#a9b6c6' }
+      : {
+          main: color,
+          belly: mix(color, '#f0e6d2', /horse|pony/i.test(name) ? 0.7 : 0.25),
+          dark: shade(color, 0.05),
+        };
+  const sleek = { roughness: 0.62, defines: {} };
+  grow(g, 'horse', coat, null, sleek);
+  legs(g, 'horse', at(0.1, 0.64, 0.165), at(0.1, 0.66, -0.25), coat, sleek);
+  if (/unicorn/i.test(name)) put(g, sculpted('spire', TOOTH), at(0, 0, 0));
+  else if (/elk|deer/i.test(name)) put(g, sculpted('antlers', TOOTH), at(0, 0, 0));
+  else if (/goat/i.test(name)) put(g, sculpted('rack', TOOTH), at(0, 0.156, -0.03)); // from the wolf's brow
+  eyes(g, 1.112, 0.464, 0.053, 0.014);
+  return g;
+}
+
+function rat(color: string): Group {
+  const g = new Group();
+  const coat = { main: color, belly: '#c98f82', dark: shade(color, 0.08) };
+  grow(g, 'rat', coat, TOOTH, FUR);
+  legs(g, 'rat', at(0.08, 0.26, 0.13), at(0.11, 0.25, -0.14), coat);
+  eyes(g, 0.304, 0.372, 0.044, 0.012);
+  g.scale.setScalar(1.25);
+  g.position.y = -0.024; // its feet back on the base
   return g;
 }
 
@@ -119,15 +168,23 @@ function dragon(color: string): Group {
 }
 
 /** Things that fly for a living stand on a wire, the way flying miniatures do. */
-function winged(color: string, leather: boolean): Group {
+function winged(color: string): Group {
   const g = new Group();
   limb(g, at(0, 0.09, 0), at(0, 0.7, 0), 0.01, '#8d958f');
   const down = { main: color, belly: mix(color, '#efe3c8', 0.7), dark: shade(color, 0.06) };
-  const horn = { main: TALON, belly: '#b98a35', dark: '#3a2f26' };
-  grow(g, 'hawk', down, horn, { roughness: 0.85 });
-  if (leather) wings(g, 0.88, 0.04, 0.72, down, WEB(color));
-  else feathers(g, 0.88, 0.04, 1, down);
+  grow(g, 'hawk', down, { main: TALON, belly: '#b98a35', dark: '#3a2f26' }, { roughness: 0.85 });
+  feathers(g, 0.88, 0.04, 1, down);
   eyes(g, 1.026, 0.33, 0.052, 0.014);
+  return g;
+}
+
+function bat(color: string): Group {
+  const g = new Group();
+  limb(g, at(0, 0.09, 0), at(0, 0.75, 0), 0.01, '#8d958f');
+  const coat = { main: color, belly: mix(color, '#e0ab8c', 0.6), dark: shade(color, 0.05) };
+  grow(g, 'bat', coat, TOOTH, FUR);
+  wings(g, 0.86, 0.02, 0.72, coat, WEB(color));
+  eyes(g, 0.98, 0.283, 0.041, 0.013);
   return g;
 }
 
@@ -232,17 +289,23 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
     const make = () =>
       b.body === 'beast'
         ? beast(b.color, b.horns)
-        : b.body === 'dragon'
-          ? dragon(b.color)
-          : b.body === 'winged'
-            ? winged(b.color, /bat|stirge|wasp|cloaker|darkmantle/i.test(look.name))
-            : b.body === 'serpent'
-              ? serpent(b.color)
-              : b.body === 'crawler'
-                ? crawler(b.color)
-                : b.body === 'blade'
-                  ? blade()
-                  : blob(b.color, look.type === 'ooze');
+        : b.body === 'horse'
+          ? horse(b.color, look.name)
+          : b.body === 'rat'
+            ? rat(b.color)
+            : b.body === 'bat'
+              ? bat(b.color)
+              : b.body === 'dragon'
+                ? dragon(b.color)
+                : b.body === 'winged'
+                  ? winged(b.color)
+                  : b.body === 'serpent'
+                    ? serpent(b.color)
+                    : b.body === 'crawler'
+                      ? crawler(b.color)
+                      : b.body === 'blade'
+                        ? blade()
+                        : blob(b.color, look.type === 'ooze');
     if (b.swarm)
       for (const [x, z, turn] of [
         [0, 0.24, 0],
@@ -256,7 +319,7 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
     else root.add(make());
   }
   if (b.wings && b.body !== 'dragon') {
-    const four = b.body === 'beast';
+    const four = b.body === 'beast' || b.body === 'horse';
     const hide = { main: b.color, belly: HORN, dark: shade(b.color, 0.3) };
     const [y, z] = four ? [0.74, 0.08] : [1.3, -0.16];
     if (look.type === 'celestial') feathers(root, y, z, 1, hide);
