@@ -1,6 +1,6 @@
 /**
  * Which of a handful of generic bodies stands in for a creature, and in what colour. The bestiary
- * has hundreds of entries and the board a dozen models, so this reads the name first ("giant
+ * has hundreds of entries and the board fifteen models, so this reads the name first ("giant
  * spider", "red dragon wyrmling") and falls back on the creature type.
  *
  * @module ui/board3d/bodies
@@ -12,6 +12,9 @@ export type Body =
   | 'humanoid'
   | 'giant'
   | 'beast'
+  | 'cat'
+  | 'bear'
+  | 'lizard'
   | 'horse'
   | 'rat'
   | 'dragon'
@@ -35,7 +38,11 @@ export interface Build {
 const BY_NAME: [RegExp, Body][] = [
   [/flying sword/, 'blade'],
   [/half-red dragon|dragonborn/, 'humanoid'],
-  [/dragon turtle|(wolf|boar|tiger|bear) form/, 'beast'],
+  [/(wolf|boar) form/, 'beast'],
+  [/\btiger\b|\blion\b|panther|\bcat\b|sphinx|griffon|manticore|chimera/, 'cat'],
+  [/\bbear\b|badger/, 'bear'],
+  [/\blizard\b|crocodile|basilisk|\bfrog\b|\btoad\b|dragon turtle/, 'lizard'],
+  [/tyrannosaurus|triceratops|tarrasque|bulette/, 'lizard'],
   [/\brats?\b|weasel/, 'rat'],
   [/\bbats?\b|wasp|stirge|cloaker|darkmantle/, 'bat'],
   [

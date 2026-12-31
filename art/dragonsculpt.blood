@@ -57,7 +57,7 @@ priv fn horn(p: bloodshot.V3, a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3,
 priv struct Fin { a: bloodshot.V3, b: bloodshot.V3, r: f32 }
 
 @derive(Copy)
-priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat }
+priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind }
 
 @derive(Copy)
 priv struct Dragon {
@@ -391,7 +391,7 @@ priv fn bony(f: Dragon, p: bloodshot.V3) -> f32 {
     }
 }
 
-// -- the other creatures: wolf, hawk, snake, spider, ooze, horse, rat and bat --
+// -- the other creatures: wolf, hawk, snake, spider, ooze, horse, rat, bat, cat, bear and lizard --
 
 priv fn hash(c: bloodshot.V3, k: f32) -> f32 {
     bloodshot.fract01(std.f32.sin(c.x * 12.71 + c.y * 31.17 + c.z * 7.47 + k * 5.13) * 4375.85)
@@ -424,6 +424,11 @@ priv fn form(part: Part, p: bloodshot.V3) -> f32 {
         .Horse => horse_form(p)
         .Rat => rat_form(p)
         .Bat => bat_form(p)
+        .Cat => cat_form(p)
+        .Mane => mane_form(p)
+        .Bear => bear_form(p)
+        .BearFore => bear_fore_form(p)
+        .BearHind => bear_hind_form(p)
         _ => belly_form(p)
     }
 }
@@ -929,6 +934,187 @@ priv fn bat(p: bloodshot.V3) -> f32 {
     smin(d, toes(x, HOOKS), 0.010)
 }
 
+// The big cat.
+priv const CAT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.90, z: 0.46 }
+priv const CAT_PAW: bloodshot.V3 = bloodshot.V3 { x: 0.115, y: 0.130, z: 0.195 }
+priv const CAT_PAD: bloodshot.V3 = bloodshot.V3 { x: 0.125, y: 0.130, z: -0.265 }
+/// The upper head of anything that bites, less its ears: the mouth is cut flat for the jaw.
+priv fn cat_head(q: bloodshot.V3) -> f32 {
+    let d = egg(q, v(0.0, 0.0, 0.0), v(0.086, 0.078, 0.095))
+    d = smin(d, egg(q, v(0.0, -0.024, 0.080), v(0.052, 0.042, 0.064)), 0.025)
+    d = smin(d, egg(q, v(0.023, -0.032, 0.116), v(0.026, 0.024, 0.030)), 0.010)
+    d = smin(d, rod(q, v(0.0, 0.028, 0.045), v(0.0, 0.004, 0.128), 0.030, 0.017), 0.018)
+    d = smin(d, egg(q, v(0.060, -0.028, -0.004), v(0.040, 0.050, 0.056)), 0.025)
+    d = smin(d, rod(q, v(0.066, 0.044, 0.044), v(0.026, 0.030, 0.092), 0.017, 0.010), 0.012)
+    d = smax(d, -egg(q, v(0.048, 0.014, 0.088), v(0.020, 0.012, 0.020)), 0.006)
+    d = smin(d, egg(q, v(0.0, 0.0, 0.147), v(0.018, 0.011, 0.011)), 0.005)
+    d += 0.0025 * std.f32.sin((q.z - q.y) * 210.0) * step(0.06, 0.085, q.z) * step(0.135, 0.12, q.z) * step(-0.02, 0.0, q.y)
+    d = smax(d, -(q.y + 0.045) - 0.3 * step(0.04, 0.0, q.z), 0.008)
+    std.f32.min(d, ear(q, v(0.056, 0.054, -0.012), v(0.080, 0.104, -0.022), 0.039))
+}
+priv fn cat_jaw(q: bloodshot.V3) -> f32 {
+    let d = rod(q, v(0.048, -0.050, -0.01), v(0.026, -0.064, 0.080), 0.023, 0.016)
+    d = smin(d, rod(q, v(0.026, -0.064, 0.080), v(0.0, -0.064, 0.118), 0.016, 0.020), 0.016)
+    d = smin(d, egg(q, v(0.0, -0.076, 0.045), v(0.036, 0.014, 0.075)), 0.016)
+    std.f32.min(d, rod(q, v(0.0, -0.058, 0.02), v(0.0, -0.048, 0.105), 0.019, 0.013))
+}
+priv fn cat_form(p: bloodshot.V3) -> f32 {
+    let x = fold(p)
+    let d = rod(p, v(0.0, 0.615, -0.31), v(0.0, 0.610, -0.05), 0.108, 0.106)
+    d = smin(d, egg(p, v(0.0, 0.600, 0.120), v(0.128, 0.165, 0.215)), 0.06)
+    d = smin(d, egg(x, v(0.066, 0.710, 0.120), v(0.044, 0.078, 0.068)), 0.025)
+    d = smin(d, egg(x, v(0.092, 0.620, 0.155), v(0.058, 0.115, 0.090)), 0.035)
+    d = smin(d, egg(x, v(0.080, 0.590, -0.275), v(0.068, 0.120, 0.118)), 0.035)
+    d = smin(d, rod(p, v(0.0, 0.700, 0.190), v(0.0, 0.860, 0.385), 0.116, 0.088), 0.06)
+    // Ribs, faintly.
+    d -= 0.003 * std.f32.sin(p.z * 95.0) * step(0.07, 0.11, x.x) * step(0.10, 0.02, std.f32.abs(p.z + 0.01))
+    smin(d, horn(p, v(0.0, 0.640, -0.385), v(0.06, 0.170, -0.700), v(0.260, 0.400, -0.640), 0.036, 0.0), 0.03)
+}
+priv fn cat(p: bloodshot.V3) -> f32 {
+    let d = coat(.Cat, p, 0.007, 0.5, 0.026, 0.070)
+    smin(d, cat_head(facing(p, CAT, 0.12)), 0.028)
+}
+priv fn mane_form(p: bloodshot.V3) -> f32 {
+    let q = facing(p, CAT, 0.12)
+    let d = egg(q, v(0.0, -0.012, -0.070), v(0.150, 0.158, 0.085))
+    d = smin(d, rod(p, v(0.0, 0.820, 0.300), v(0.0, 0.660, 0.230), 0.145, 0.130), 0.06)
+    d = smin(d, egg(p, v(0.0, 0.560, 0.255), v(0.080, 0.110, 0.075)), 0.05)
+    // Open at the face, and a tassel for the tail.
+    d = smax(d, -egg(q, v(0.0, -0.010, 0.060), v(0.090, 0.092, 0.110)), 0.02)
+    std.f32.min(d, egg(p, v(0.255, 0.405, -0.640), v(0.034, 0.052, 0.034)))
+}
+priv fn cat_fore(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.100, 0.600, 0.155), v(0.054, 0.120, 0.080))
+    d = smin(d, rod(p, v(0.104, 0.540, 0.150), v(0.115, 0.380, 0.112), 0.058, 0.046), 0.04)
+    d = smin(d, rod(p, v(0.115, 0.380, 0.112), v(0.115, 0.190, 0.172), 0.046, 0.032), 0.025)
+    d = smin(d, rod(p, v(0.115, 0.190, 0.172), CAT_PAW, 0.032, 0.034), 0.015)
+    smin(d, big_paw(p, CAT_PAW, 1.14), 0.016)
+}
+priv fn cat_hind(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.098, 0.555, -0.265), v(0.068, 0.135, 0.120))
+    d = smin(d, rod(p, v(0.105, 0.500, -0.245), v(0.130, 0.365, -0.135), 0.082, 0.052), 0.04)
+    d = smin(d, rod(p, v(0.130, 0.365, -0.135), v(0.126, 0.245, -0.325), 0.049, 0.029), 0.025)
+    d = smin(d, rod(p, v(0.126, 0.245, -0.325), CAT_PAD, 0.029, 0.031), 0.015)
+    smin(d, big_paw(p, CAT_PAD, 1.14), 0.016)
+}
+priv fn about(p: bloodshot.V3, c: bloodshot.V3, k: f32) -> bloodshot.V3 { p.sub(c).mul(1.0 / k).add(c) }
+priv fn big_paw(p: bloodshot.V3, c: bloodshot.V3, k: f32) -> f32 { paw(about(p, c, k), c) * k }
+
+// The bear.
+priv const BEAR: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.86, z: 0.49 }
+priv const BEAR_PAW: bloodshot.V3 = bloodshot.V3 { x: 0.150, y: 0.146, z: 0.200 }
+priv const BEAR_PAD: bloodshot.V3 = bloodshot.V3 { x: 0.150, y: 0.146, z: -0.245 }
+priv fn bear_head(q: bloodshot.V3) -> f32 {
+    let d = egg(q, v(0.0, 0.004, 0.0), v(0.106, 0.092, 0.105))
+    d = smin(d, rod(q, v(0.0, -0.012, 0.060), v(0.0, -0.022, 0.180), 0.060, 0.042), 0.035)
+    d = smin(d, egg(q, v(0.024, -0.032, 0.170), v(0.028, 0.024, 0.036)), 0.014)
+    d = smin(d, egg(q, v(0.074, -0.030, -0.012), v(0.046, 0.062, 0.066)), 0.03)
+    d = smin(d, rod(q, v(0.066, 0.046, 0.055), v(0.028, 0.034, 0.098), 0.018, 0.013), 0.018)
+    d = smax(d, -egg(q, v(0.054, 0.014, 0.098), v(0.018, 0.012, 0.019)), 0.007)
+    d = smin(d, egg(q, v(0.0, -0.002, 0.218), v(0.027, 0.019, 0.014)), 0.006)
+    d = smax(d, -ball(q, v(0.013, -0.004, 0.233), 0.007), 0.003)
+    d += 0.003 * std.f32.sin((q.z - q.y * 0.7) * 170.0) * step(0.09, 0.12, q.z) * step(0.20, 0.17, q.z) * step(-0.03, 0.0, q.y)
+    d = smax(d, -(q.y + 0.048) - 0.3 * step(0.05, 0.0, q.z), 0.008)
+    std.f32.min(d, ear(q, v(0.078, 0.066, -0.026), v(0.100, 0.108, -0.034), 0.041))
+}
+priv fn bear_jaw(q: bloodshot.V3) -> f32 {
+    let d = rod(q, v(0.056, -0.052, -0.01), v(0.028, -0.068, 0.120), 0.026, 0.018)
+    d = smin(d, rod(q, v(0.028, -0.068, 0.120), v(0.0, -0.066, 0.168), 0.018, 0.021), 0.018)
+    d = smin(d, egg(q, v(0.0, -0.080, 0.065), v(0.042, 0.015, 0.095)), 0.018)
+    std.f32.min(d, rod(q, v(0.0, -0.060, 0.03), v(0.0, -0.050, 0.150), 0.021, 0.014))
+}
+priv fn bear_form(p: bloodshot.V3) -> f32 {
+    let x = fold(p)
+    let d = egg(p, v(0.0, 0.590, -0.060), v(0.195, 0.205, 0.330))
+    d = smin(d, egg(p, v(0.0, 0.770, 0.130), v(0.125, 0.115, 0.150)), 0.08)
+    d = smin(d, egg(x, v(0.098, 0.610, 0.170), v(0.098, 0.170, 0.125)), 0.06)
+    d = smin(d, egg(p, v(0.0, 0.610, -0.270), v(0.180, 0.185, 0.165)), 0.06)
+    d = smin(d, rod(p, v(0.0, 0.720, 0.220), v(0.0, 0.845, 0.410), 0.150, 0.108), 0.07)
+    smin(d, ball(p, v(0.0, 0.650, -0.440), 0.040), 0.03)
+}
+priv fn bear(p: bloodshot.V3) -> f32 {
+    let q = facing(p, BEAR, 0.22)
+    let d = coat(.Bear, p, 0.034, 0.95, 0.044, 0.120)
+    smin(d, bear_head(q), 0.030)
+}
+priv fn bear_fore_form(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.130, 0.560, 0.170), v(0.074, 0.150, 0.100))
+    d = smin(d, rod(p, v(0.138, 0.480, 0.170), v(0.150, 0.320, 0.170), 0.080, 0.066), 0.05)
+    smin(d, rod(p, v(0.150, 0.320, 0.170), BEAR_PAW, 0.064, 0.050), 0.03)
+}
+priv fn bear_hind_form(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.125, 0.520, -0.265), v(0.082, 0.160, 0.130))
+    d = smin(d, rod(p, v(0.138, 0.440, -0.240), v(0.156, 0.320, -0.190), 0.096, 0.068), 0.05)
+    smin(d, rod(p, v(0.156, 0.320, -0.190), v(0.150, 0.170, -0.280), 0.064, 0.046), 0.03)
+}
+priv fn bear_fore(p: bloodshot.V3) -> f32 {
+    smin(coat(.BearFore, p, 0.026 * step(0.13, 0.24, p.y), 1.25, 0.040, 0.105), big_paw(p, BEAR_PAW, 1.55), 0.022)
+}
+priv fn bear_hind(p: bloodshot.V3) -> f32 {
+    smin(coat(.BearHind, p, 0.026 * step(0.13, 0.24, p.y), 1.25, 0.040, 0.105), big_paw(p, BEAR_PAD, 1.55), 0.022)
+}
+
+// The lizard: low, sprawling and armoured.
+priv const LIZARD: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.405, z: 0.42 }
+priv const LIZARD_HAND: bloodshot.V3 = bloodshot.V3 { x: 0.258, y: 0.128, z: 0.200 }
+priv const LIZARD_FOOT: bloodshot.V3 = bloodshot.V3 { x: 0.272, y: 0.128, z: -0.190 }
+priv const LASH: [bloodshot.V3; 3] = [
+    bloodshot.V3 { x: 0.0, y: 0.345, z: -0.30 }, bloodshot.V3 { x: -0.22, y: 0.03, z: -0.92 }, bloodshot.V3 { x: -0.50, y: 0.135, z: -0.12 }
+]
+priv fn lizard_head(q: bloodshot.V3) -> f32 {
+    let d = egg(q, v(0.0, 0.0, -0.005), v(0.090, 0.060, 0.105))
+    d = smin(d, egg(q, v(0.0, -0.010, 0.130), v(0.054, 0.038, 0.130)), 0.035)
+    d = smin(d, egg(q, v(0.0, -0.010, 0.232), v(0.040, 0.030, 0.034)), 0.02)
+    d = smin(d, egg(q, v(0.052, 0.040, 0.030), v(0.026, 0.024, 0.036)), 0.014)
+    d = smin(d, egg(q, v(0.070, -0.014, -0.030), v(0.040, 0.040, 0.062)), 0.02)
+    d = smin(d, ball(q, v(0.019, 0.012, 0.244), 0.015), 0.008)
+    d = smax(d, -egg(q, v(0.025, 0.016, 0.256), v(0.007, 0.006, 0.009)), 0.003)
+    d = smax(d, -egg(q, v(0.074, 0.040, 0.040), v(0.014, 0.012, 0.017)), 0.005)
+    // Knobs along the snout, and a lip that rises and falls with the teeth.
+    d -= 0.004 * std.f32.max(0.0, std.f32.sin(q.z * 120.0)) * step(0.005, 0.02, q.y) * step(0.06, 0.09, q.z)
+    smax(d, -(q.y + 0.028 + 0.005 * std.f32.sin(q.z * 48.0)) - 0.3 * step(0.03, -0.01, q.z), 0.006)
+}
+priv fn lizard_jaw(q: bloodshot.V3) -> f32 {
+    let d = rod(q, v(0.060, -0.034, -0.02), v(0.034, -0.046, 0.150), 0.021, 0.014)
+    d = smin(d, rod(q, v(0.034, -0.046, 0.150), v(0.0, -0.046, 0.235), 0.014, 0.018), 0.018)
+    d = smin(d, egg(q, v(0.0, -0.052, 0.085), v(0.046, 0.014, 0.130)), 0.016)
+    std.f32.min(d, rod(q, v(0.0, -0.042, 0.03), v(0.0, -0.036, 0.180), 0.020, 0.012))
+}
+priv fn lizard(p: bloodshot.V3) -> f32 {
+    let x = fold(p)
+    let d = egg(p, v(0.0, 0.355, -0.040), v(0.158, 0.120, 0.250))
+    d = smin(d, egg(p, v(0.0, 0.370, 0.150), v(0.122, 0.110, 0.140)), 0.05)
+    d = smin(d, egg(p, v(0.0, 0.350, -0.245), v(0.125, 0.105, 0.130)), 0.05)
+    d = smin(d, rod(p, v(0.0, 0.380, 0.200), v(0.0, 0.405, 0.370), 0.100, 0.076), 0.04)
+    d = smin(d, horn(p, LASH[0], LASH[1], LASH[2], 0.104, 0.0), 0.04)
+    // Rows of bone set in the hide.
+    d -= 0.009 * std.f32.max(0.0, std.f32.sin(p.z * 78.0) * std.f32.sin(x.x * 78.0 + 0.7)) * step(0.385, 0.430, p.y)
+    // The slack of the throat.
+    d = smin(d, egg(p, v(0.0, 0.325, 0.340), v(0.050, 0.040, 0.090)), 0.03)
+    smin(d, lizard_head(facing(p, LIZARD, 0.05)), 0.025)
+}
+priv fn lizard_fore(p: bloodshot.V3) -> f32 {
+    let d = rod(p, v(0.095, 0.350, 0.150), v(0.225, 0.355, 0.110), 0.066, 0.045)
+    d = smin(d, rod(p, v(0.225, 0.355, 0.110), v(0.252, 0.195, 0.175), 0.045, 0.030), 0.02)
+    d = smin(d, rod(p, v(0.252, 0.195, 0.175), LIZARD_HAND, 0.030, 0.028), 0.015)
+    smin(d, foot(p, LIZARD_HAND, 0.82), 0.015)
+}
+priv fn lizard_hind(p: bloodshot.V3) -> f32 {
+    let d = rod(p, v(0.095, 0.345, -0.235), v(0.245, 0.370, -0.165), 0.080, 0.052)
+    d = smin(d, rod(p, v(0.245, 0.370, -0.165), v(0.268, 0.200, -0.255), 0.050, 0.031), 0.025)
+    d = smin(d, rod(p, v(0.268, 0.200, -0.255), LIZARD_FOOT, 0.031, 0.029), 0.015)
+    smin(d, foot(p, LIZARD_FOOT, 0.86), 0.015)
+}
+/// Teeth from just behind the lip to the back of the mouth, with one long one near the front.
+priv fn bite(q: bloodshot.V3, y: f32, back_: f32, front: f32, wide: f32, tight: f32, n: u64, long: f32, fang: f32) -> f32 {
+    let d = tooth(q, tight, y, front, fang)
+    for i in 0..n {
+        let u = i.to_f32() / n.to_f32()
+        d = std.f32.min(d, tooth(q, mix(wide, tight, u * u), y, mix(back_, front, u), long))
+    }
+    std.f32.min(d, tooth(q, tight * 0.36, y, front + 0.012, long * 0.8))
+}
+
 priv fn beast_hide(f: Dragon, p: bloodshot.V3) -> f32 {
     match f.part {
         .Wolf => wolf(p)
@@ -949,6 +1135,19 @@ priv fn beast_hide(f: Dragon, p: bloodshot.V3) -> f32 {
         .RatFore => rat_fore(p)
         .RatHind => rat_hind(p)
         .Bat => bat(p)
+        .Cat => cat(p)
+        .CatJaw => cat_jaw(facing(p, CAT, 0.12))
+        .CatFore => cat_fore(p)
+        .CatHind => cat_hind(p)
+        .Mane => coat(.Mane, p, 0.046, 0.95, 0.036, 0.140)
+        .Bear => bear(p)
+        .BearJaw => bear_jaw(facing(p, BEAR, 0.22))
+        .BearFore => bear_fore(p)
+        .BearHind => bear_hind(p)
+        .Lizard => lizard(p)
+        .LizardJaw => lizard_jaw(facing(p, LIZARD, 0.05))
+        .LizardFore => lizard_fore(p)
+        .LizardHind => lizard_hind(p)
         _ => 9.0
     }
 }
@@ -1041,6 +1240,39 @@ priv fn beast_bone(f: Dragon, p: bloodshot.V3) -> f32 {
             }
             d
         }
+        .Cat => bite(facing(p, CAT, 0.12), -0.043, 0.045, 0.116, 0.040, 0.023, 3, 0.017, 0.042)
+        .CatJaw => bite(facing(p, CAT, 0.12), -0.056, 0.040, 0.108, 0.034, 0.018, 3, -0.014, -0.032)
+        .CatFore => nails(about(p, CAT_PAW, 1.14), CAT_PAW) * 1.14
+        .CatHind => nails(about(p, CAT_PAD, 1.14), CAT_PAD) * 1.14
+        .Sabers => {
+            let q = facing(p, CAT, 0.12)
+            horn(q, v(0.027, -0.036, 0.118), v(0.031, -0.120, 0.150), v(0.028, -0.190, 0.108), 0.0125, 0.0)
+        }
+        .Bear => bite(facing(p, BEAR, 0.22), -0.046, 0.070, 0.180, 0.044, 0.025, 4, 0.018, 0.042)
+        .BearJaw => bite(facing(p, BEAR, 0.22), -0.058, 0.060, 0.162, 0.038, 0.020, 4, -0.016, -0.034)
+        .BearFore => nails(about(p, BEAR_PAW, 1.75), BEAR_PAW.add(v(0.0, -0.002, -0.004))) * 1.75
+        .BearHind => nails(about(p, BEAR_PAD, 1.75), BEAR_PAD.add(v(0.0, -0.002, -0.004))) * 1.75
+        .Lizard => {
+            let d = bite(facing(p, LIZARD, 0.05), -0.026, 0.050, 0.225, 0.050, 0.030, 8, 0.018, 0.026)
+            // A saw down the spine and along the tail.
+            for i in 0..10 {
+                let z = 0.330 - 0.068 * i.to_f32()
+                let y = 0.462 - 0.10 * (z + 0.02) * (z + 0.02)
+                let tall = 0.062 - 0.02 * step(0.1, 0.35, z)
+                d = std.f32.min(d, rod(p, v(0.0, y - 0.03, z), v(0.0, y + tall, z - 0.034), 0.020, 0.003))
+            }
+            for i in 0..11 {
+                let t = 0.10 + 0.078 * i.to_f32()
+                let c = bend(LASH[0], LASH[1], LASH[2], t)
+                let along = bend(LASH[0], LASH[1], LASH[2], t + 0.02).sub(c).unit()
+                let thick = 0.104 * (1.0 - 0.88 * t)
+                d = std.f32.min(d, rod(p, c.add(v(0.0, thick * 0.6, 0.0)), c.add(v(0.0, thick + 0.050 * (1.0 - 0.6 * t), 0.0)).add(along.mul(0.028)), 0.018 * (1.0 - 0.5 * t), 0.0028))
+            }
+            d
+        }
+        .LizardJaw => bite(facing(p, LIZARD, 0.05), -0.040, 0.045, 0.215, 0.046, 0.026, 8, -0.015, -0.024)
+        .LizardFore => claws(p, LIZARD_HAND, 0.82)
+        .LizardHind => claws(p, LIZARD_FOOT, 0.86)
         .RatFore => scratch(p, RAT_HAND)
         .RatHind => scratch(p, RAT_FOOT)
         .Bat => {
@@ -1057,6 +1289,8 @@ priv fn beast_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
     let x = fold(p)
     if f.hard {
         return match f.part {
+            .CatFore => [0.3, 0.0], .CatHind => [0.3, 0.0], .BearFore => [0.2, 0.0], .BearHind => [0.2, 0.0], .LizardFore => [0.0, 0.3], .LizardHind => [0.0, 0.3]
+            .Lizard => [step(0.36, 0.42, p.z) * step(0.40, 0.385, p.y), 0.0]
             .RatFore => [0.0, 0.3], .RatHind => [0.0, 0.3], .HorseFore => [0.0, 0.2], .HorseHind => [0.0, 0.2]
             .Bat => [if p.y > 0.8 { 1.0 } else { 0.0 }, 0.0]
             .WolfFore => [0.0, 0.3], .WolfHind => [0.0, 0.3], .SpiderLegs => [0.0, 0.5], .Spider => [0.0, 0.3]
@@ -1161,6 +1395,44 @@ priv fn beast_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
             let bare = headed * step(0.080, 0.095, q.z) * step(-0.018, -0.010, q.y)
             [std.f32.max(std.f32.max(0.75 * inner, 0.6 * bare), 0.8 * ruff), std.f32.max(mouth, 0.7 * step(0.65, 0.60, p.y))]
         }
+        .Cat => {
+            let q = facing(p, CAT, 0.12)
+            let headed = step(0.03, 0.0, cat_head(q))
+            let nose = headed * step(0.142, 0.150, q.z) * step(-0.016, -0.008, q.y)
+            let mouth = headed * step(-0.038, -0.044, q.y) * step(0.02, 0.04, q.z)
+            let rim = headed * step(0.026, 0.018, q.sub(v(0.048, 0.014, 0.088)).length()) * 0.8
+            let ear_ = headed * step(0.084, 0.100, q.y) * step(0.1, -0.3, n.z)
+            let pale = std.f32.max(step(0.05, -0.6, n.y) * step(0.62, 0.54, p.y), headed * step(-0.012, -0.028, q.y))
+            let end = step(-0.60, -0.64, p.z) * step(0.16, 0.22, p.x)
+            [pale, std.f32.max(std.f32.max(nose, mouth), std.f32.max(rim, std.f32.max(0.8 * ear_, 0.8 * end)))]
+        }
+        .CatJaw => { let q = facing(p, CAT, 0.12)
+            [step(-0.058, -0.068, q.y), step(-0.064, -0.056, q.y)] }
+        .CatFore => [0.7 * step(0.24, 0.12, p.y), 0.0]
+        .CatHind => [0.7 * step(0.24, 0.12, p.y), 0.0]
+        .Mane => [0.0, 0.75 * step(0.88, 0.62, p.y)]
+        .Bear => {
+            let q = facing(p, BEAR, 0.22)
+            let headed = step(0.03, 0.0, bear_head(q))
+            let nose = headed * step(0.205, 0.215, q.z) * step(-0.022, -0.012, q.y)
+            let mouth = headed * step(-0.040, -0.047, q.y) * step(0.02, 0.05, q.z)
+            [headed * step(0.085, 0.125, q.z), std.f32.max(std.f32.max(nose, mouth), 0.35 * (1.0 - headed) * step(0.1, 0.8, n.y))]
+        }
+        .BearJaw => { let q = facing(p, BEAR, 0.22)
+            [step(-0.060, -0.070, q.y), step(-0.066, -0.058, q.y)] }
+        .BearFore => [0.0, 0.7 * step(0.34, 0.16, p.y)]
+        .BearHind => [0.0, 0.7 * step(0.34, 0.16, p.y)]
+        .Lizard => {
+            let q = facing(p, LIZARD, 0.05)
+            let headed = step(0.02, 0.0, lizard_head(q))
+            let mouth = headed * step(-0.018, -0.024, q.y) * step(-0.5, -0.8, n.y) * step(0.02, 0.05, q.z)
+            let bands = step(-0.1, 0.5, std.f32.sin(p.z * 34.0 + 3.0 * x.x)) * step(0.0, 0.6, n.y)
+            [step(-0.05, -0.6, n.y) * (1.0 - mouth), std.f32.max(mouth, 0.75 * bands * (1.0 - headed))]
+        }
+        .LizardJaw => { let q = facing(p, LIZARD, 0.05)
+            [step(-0.046, -0.054, q.y), step(-0.046, -0.038, q.y)] }
+        .LizardFore => [0.0, 0.6 * step(0.26, 0.14, p.y)]
+        .LizardHind => [0.0, 0.6 * step(0.26, 0.14, p.y)]
         _ => [0.0, 0.0]
     }
 }
@@ -1351,6 +1623,32 @@ priv fn beasts(path: str) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } f
         cut(Dragon { part: .RatHind, hard: true, ..d }, "rat-hind-horn", v(0.0, 0.08, -0.10), v(0.24, 0.20, 0.34), 0.0024, 300)?
         cut(Dragon { part: .Bat, ..d }, "bat", v(-0.22, 0.52, -0.22), v(0.22, 1.24, 0.40), 0.0045, 6500)?
         cut(Dragon { part: .Bat, hard: true, ..d }, "bat-horn", v(-0.12, 0.52, -0.06), v(0.12, 0.98, 0.36), 0.0028, 700)?
+        cut(Dragon { part: .Cat, ..d }, "cat", v(-0.26, 0.14, -0.82), v(0.34, 1.10, 0.68), 0.0055, 9500)?
+        cut(Dragon { part: .Cat, hard: true, ..d }, "cat-horn", v(-0.12, 0.74, 0.40), v(0.12, 0.98, 0.66), 0.003, 800)?
+        cut(Dragon { part: .CatJaw, ..d }, "cat-jaw", v(-0.12, 0.74, 0.40), v(0.12, 0.98, 0.66), 0.004, 1000)?
+        cut(Dragon { part: .CatJaw, hard: true, ..d }, "cat-jaw-horn", v(-0.12, 0.74, 0.40), v(0.12, 0.98, 0.66), 0.003, 600)?
+        cut(Dragon { part: .CatFore, ..d }, "cat-fore", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.005, 2200)?
+        cut(Dragon { part: .CatFore, hard: true, ..d }, "cat-fore-horn", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.0036, 450)?
+        cut(Dragon { part: .CatHind, ..d }, "cat-hind", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.005, 2200)?
+        cut(Dragon { part: .CatHind, hard: true, ..d }, "cat-hind-horn", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.0036, 450)?
+        cut(Dragon { part: .Bear, ..d }, "bear", v(-0.30, 0.30, -0.56), v(0.30, 1.06, 0.80), 0.0055, 11000)?
+        cut(Dragon { part: .Bear, hard: true, ..d }, "bear-horn", v(-0.12, 0.66, 0.40), v(0.12, 0.94, 0.78), 0.003, 800)?
+        cut(Dragon { part: .BearJaw, ..d }, "bear-jaw", v(-0.12, 0.66, 0.40), v(0.12, 0.94, 0.78), 0.004, 1000)?
+        cut(Dragon { part: .BearJaw, hard: true, ..d }, "bear-jaw-horn", v(-0.12, 0.66, 0.40), v(0.12, 0.94, 0.78), 0.003, 600)?
+        cut(Dragon { part: .BearFore, ..d }, "bear-fore", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.005, 2600)?
+        cut(Dragon { part: .BearFore, hard: true, ..d }, "bear-fore-horn", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.0036, 450)?
+        cut(Dragon { part: .BearHind, ..d }, "bear-hind", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.005, 2600)?
+        cut(Dragon { part: .BearHind, hard: true, ..d }, "bear-hind-horn", v(0.0, 0.07, -0.46), v(0.28, 0.76, 0.40), 0.0036, 450)?
+        cut(Dragon { part: .Lizard, ..d }, "lizard", v(-0.62, 0.05, -0.82), v(0.30, 0.62, 0.74), 0.0055, 11000)?
+        cut(Dragon { part: .Lizard, hard: true, ..d }, "lizard-horn", v(-0.62, 0.05, -0.82), v(0.30, 0.62, 0.74), 0.0042, 3200)?
+        cut(Dragon { part: .LizardJaw, ..d }, "lizard-jaw", v(-0.12, 0.28, 0.36), v(0.12, 0.46, 0.72), 0.004, 1100)?
+        cut(Dragon { part: .LizardJaw, hard: true, ..d }, "lizard-jaw-horn", v(-0.12, 0.28, 0.36), v(0.12, 0.46, 0.72), 0.003, 800)?
+        cut(Dragon { part: .LizardFore, ..d }, "lizard-fore", v(0.0, 0.07, -0.46), v(0.40, 0.50, 0.42), 0.005, 2200)?
+        cut(Dragon { part: .LizardFore, hard: true, ..d }, "lizard-fore-horn", v(0.0, 0.07, -0.46), v(0.40, 0.50, 0.42), 0.0036, 450)?
+        cut(Dragon { part: .LizardHind, ..d }, "lizard-hind", v(0.0, 0.07, -0.46), v(0.40, 0.50, 0.42), 0.005, 2200)?
+        cut(Dragon { part: .LizardHind, hard: true, ..d }, "lizard-hind-horn", v(0.0, 0.07, -0.46), v(0.40, 0.50, 0.42), 0.0036, 450)?
+        cut(Dragon { part: .Mane, ..d }, "mane", v(-0.26, 0.36, -0.74), v(0.34, 1.16, 0.62), 0.005, 6000)?
+        cut(Dragon { part: .Sabers, hard: true, ..d }, "sabers", v(-0.08, 0.64, 0.50), v(0.08, 0.90, 0.66), 0.003, 500)?
     ]
     save(path, pieces.view_of())?
 }

@@ -97,15 +97,75 @@ function legs(g: Group, name: string, fore: Vector3, hind: Vector3, hide: Inks, 
   }
 }
 
-function beast(color: string, horns: boolean): Group {
+type Spot = [number, number, number];
+type Hunter = 'beast' | 'cat' | 'bear' | 'lizard';
+/** Where each four-legged hunter is hinged, where its eyes sit, and how far its brow is from the wolf's. */
+const HUNTERS: Record<
+  Hunter,
+  {
+    part: string;
+    jaw: [number, number];
+    fore: Spot;
+    hind: Spot;
+    eye: [...Spot, number];
+    brow: [number, number];
+  }
+> = {
+  beast: {
+    part: 'wolf',
+    jaw: [0.94, 0.45],
+    fore: [0.12, 0.6, 0.16],
+    hind: [0.12, 0.54, -0.25],
+    eye: [0.983, 0.558, 0.053, 0.015],
+    brow: [0, 0],
+  },
+  cat: {
+    part: 'cat',
+    jaw: [0.85, 0.45],
+    fore: [0.1, 0.6, 0.155],
+    hind: [0.1, 0.55, -0.26],
+    eye: [0.905, 0.548, 0.046, 0.014],
+    brow: [-0.07, -0.01],
+  },
+  bear: {
+    part: 'bear',
+    jaw: [0.81, 0.48],
+    fore: [0.13, 0.56, 0.17],
+    hind: [0.13, 0.52, -0.26],
+    eye: [0.855, 0.586, 0.052, 0.013],
+    brow: [-0.1, 0.01],
+  },
+  lizard: {
+    part: 'lizard',
+    jaw: [0.375, 0.41],
+    fore: [0.1, 0.35, 0.15],
+    hind: [0.1, 0.35, -0.235],
+    eye: [0.444, 0.466, 0.069, 0.014],
+    brow: [-0.575, -0.05],
+  },
+};
+
+function beast(kind: Hunter, color: string, horns: boolean, name: string): Group {
   const g = new Group();
+  const { part, jaw, fore, hind, eye, brow } = HUNTERS[kind];
   const coat = { main: color, belly: mix(color, '#eadbbd', 0.6), dark: shade(color, 0.05) };
-  grow(g, 'wolf', coat, TOOTH, FUR);
+  const skin: typeof FUR =
+    kind === 'lizard'
+      ? { roughness: 0.6, defines: { SCALES: '60.0' } }
+      : { ...FUR, defines: { ...FUR.defines, ...(/tiger/i.test(name) && { STRIPES: '1' }) } };
+  grow(g, part, coat, TOOTH, skin);
   const mouth = { ...coat, dark: '#6e2a26' };
-  grow(hinge(g, 'jaw', at(0, 0.94, 0.45)).child, 'wolf-jaw', mouth, TOOTH, { roughness: 0.6 });
-  legs(g, 'wolf', at(0.12, 0.6, 0.16), at(0.12, 0.54, -0.25), coat);
-  if (horns) put(g, sculpted('rack', TOOTH), at(0, 0, 0));
-  eyes(g, 0.983, 0.558, 0.053, 0.015);
+  grow(hinge(g, 'jaw', at(0, jaw[0], jaw[1])).child, `${part}-jaw`, mouth, TOOTH, {
+    roughness: 0.6,
+  });
+  legs(g, part, at(...fore), at(...hind), coat, skin);
+  if (horns) put(g, sculpted('rack', TOOTH), at(0, brow[0], brow[1]));
+  if (/\blion|sphinx|manticore|chimera/i.test(name)) {
+    const hair = { main: shade(color, 0.4), belly: color, dark: shade(color, 0.06) };
+    grow(g, 'mane', hair, null, FUR);
+  }
+  if (/saber/i.test(name)) put(g, sculpted('sabers', TOOTH), at(0, 0, 0));
+  eyes(g, ...eye);
   return g;
 }
 
@@ -287,8 +347,8 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
     put(root, piece(new CylinderGeometry(0.5, 0.54, 0.09, 40), base), at(0, 0.045, 0));
     put(root, piece(new CylinderGeometry(0.46, 0.46, 0.005, 40), GROUND), at(0, 0.092, 0));
     const make = () =>
-      b.body === 'beast'
-        ? beast(b.color, b.horns)
+      b.body in HUNTERS
+        ? beast(b.body as Hunter, b.color, b.horns, look.name)
         : b.body === 'horse'
           ? horse(b.color, look.name)
           : b.body === 'rat'
@@ -319,10 +379,10 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
     else root.add(make());
   }
   if (b.wings && b.body !== 'dragon') {
-    const four = b.body === 'beast' || b.body === 'horse';
+    const four = b.body in HUNTERS || b.body === 'horse';
     const hide = { main: b.color, belly: HORN, dark: shade(b.color, 0.3) };
     const [y, z] = four ? [0.74, 0.08] : [1.3, -0.16];
-    if (look.type === 'celestial') feathers(root, y, z, 1, hide);
+    if (look.type === 'celestial' || /griff/i.test(look.name)) feathers(root, y, z, 1, hide);
     else wings(root, y, z, 0.75, hide, WEB(b.color));
   }
   return root;

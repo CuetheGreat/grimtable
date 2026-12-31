@@ -190,6 +190,10 @@ function weather(shader: { vertexShader: string; fragmentShader: string }): void
         float dome = smoothstep(0.0, 0.32, sqrt(near2) - sqrt(near1));
         diffuseColor.rgb *= mix(1.0, 0.5 + 0.62 * dome, fine);
       #endif
+      #ifdef STRIPES
+        float band = sin(vRaw.z * 58.0 + vRaw.y * 22.0 + 5.0 * cloud(vRaw * 11.0));
+        diffuseColor.rgb *= mix(1.0, 0.07, smoothstep(0.45, 0.7, band));
+      #endif
       #ifdef FUR // strands, combed back and down
         vec3 comb = vec3(vRaw.x, 0.87 * vRaw.y - 0.5 * vRaw.z, 0.0) * 130.0;
         comb.z = (0.5 * vRaw.y + 0.87 * vRaw.z) * 13.0;

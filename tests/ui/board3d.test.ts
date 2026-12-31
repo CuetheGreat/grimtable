@@ -28,14 +28,17 @@ describe('generic monster bodies', () => {
     const used = new Set(looks.map((l) => buildOf(l).body));
     expect([...used].sort()).toEqual([
       'bat',
+      'bear',
       'beast',
       'blade',
       'blob',
+      'cat',
       'crawler',
       'dragon',
       'giant',
       'horse',
       'humanoid',
+      'lizard',
       'rat',
       'serpent',
       'winged',
@@ -63,6 +66,9 @@ describe('generic monster bodies', () => {
     ['Skeleton', 'humanoid'],
     ['Warhorse Skeleton', 'horse'],
     ['Sea Horse', 'serpent'],
+    ['Lizardfolk', 'humanoid'],
+    ['Owlbear', 'giant'],
+    ['Werebear, Bear Form', 'bear'],
     ['Goat', 'horse'],
     ['Vampire, Bat Form', 'bat'],
     ['Swarm of Bats', 'bat'],
@@ -131,31 +137,40 @@ describe('miniatures', () => {
     expect(hinges('Eagle')).toEqual(['wingL', 'wingR']);
   });
 
-  test.each(['Adult Red Dragon', 'Wolf', 'Gorgon', 'Eagle', 'Giant Spider', 'Pony', 'Rat', 'Bat'])(
-    'no part of a %s is inside out',
-    (name) => {
-      const all = meshes(
-        buildMonster(
-          looks.find((l) => l.name === name)!,
-          true,
-        ),
-      );
-      // A mirrored part turned inside out would be lit from the wrong side.
-      for (const m of all) {
-        const [p, n] = ['position', 'normal'].map((k) => m.geometry.getAttribute(k));
-        let agree = 0;
-        for (let i = 0; i < p.count; i += 3) {
-          const e = (j: number, k: number) => p.getComponent(i + j, k) - p.getComponent(i, k);
-          const dot = [0, 1, 2].reduce((sum, k) => {
-            const [a, b] = [(k + 1) % 3, (k + 2) % 3];
-            return sum + (e(1, a) * e(2, b) - e(1, b) * e(2, a)) * n.getComponent(i, k);
-          }, 0);
-          if (dot >= 0) agree++;
-        }
-        expect(agree / (p.count / 3)).toBeGreaterThan(0.95);
+  test.each([
+    'Adult Red Dragon',
+    'Wolf',
+    'Gorgon',
+    'Eagle',
+    'Giant Spider',
+    'Pony',
+    'Rat',
+    'Bat',
+    'Lion',
+    'Brown Bear',
+    'Crocodile',
+  ])('no part of a %s is inside out', (name) => {
+    const all = meshes(
+      buildMonster(
+        looks.find((l) => l.name === name)!,
+        true,
+      ),
+    );
+    // A mirrored part turned inside out would be lit from the wrong side.
+    for (const m of all) {
+      const [p, n] = ['position', 'normal'].map((k) => m.geometry.getAttribute(k));
+      let agree = 0;
+      for (let i = 0; i < p.count; i += 3) {
+        const e = (j: number, k: number) => p.getComponent(i + j, k) - p.getComponent(i, k);
+        const dot = [0, 1, 2].reduce((sum, k) => {
+          const [a, b] = [(k + 1) % 3, (k + 2) % 3];
+          return sum + (e(1, a) * e(2, b) - e(1, b) * e(2, a)) * n.getComponent(i, k);
+        }, 0);
+        if (dot >= 0) agree++;
       }
-    },
-  );
+      expect(agree / (p.count / 3)).toBeGreaterThan(0.95);
+    }
+  });
 
   test('every kind of creature has a sound shape', () => {
     const kinds = new Map(looks.map((l) => [`${buildOf(l).body}/${l.type}`, l]));
