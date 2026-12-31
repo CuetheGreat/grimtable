@@ -80,7 +80,7 @@ describe('generic monster bodies', () => {
 
 describe('miniatures', () => {
   beforeAll(async () => {
-    for (const name of ['dragon', 'beasts'])
+    for (const name of ['dragon', 'beasts', 'heroes'])
       await readSculpts(new Uint8Array(readFileSync(`src/ui/board3d/${name}.glb`)).buffer);
   });
 
@@ -108,6 +108,29 @@ describe('miniatures', () => {
     expect(new Set(worn.map((m) => m.onBeforeCompile)).size).toBe(1);
     expect(worn[0].onBeforeCompile.toString()).toContain('wear');
   });
+
+  test.each([undefined, 'leather armor', 'chain mail', 'breastplate', 'plate armor'])(
+    'a human in %s keeps every hinge, and both sides match',
+    (armor) => {
+      const { root } = buildFigure({
+        species: 'Human',
+        cls: 'Fighter',
+        armor,
+        shield: false,
+        magic: [],
+        rings: 0,
+        accessories: [],
+      });
+      const all = meshes(root);
+      const hinges: string[] = [];
+      root.traverse((o) => o.name && hinges.push(o.name));
+      expect(hinges.sort()).toEqual(['armL', 'armR', 'legA', 'legB']);
+      const span = new Box3().setFromObject(root);
+      expect(span.min.x).toBeCloseTo(-span.max.x, 1);
+      const mailed = all.some((m) => 'MAIL' in (m.material as MeshStandardMaterial).defines!);
+      expect(mailed).toBe(armor === 'chain mail');
+    },
+  );
 
   test('a dragon has a jaw to breathe with, legs to walk on, and matching sides', () => {
     const root = buildMonster(

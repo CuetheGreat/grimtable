@@ -21,7 +21,7 @@ import dragon from './dragon.glb?url';
 import file from './dungeon.glb?url';
 import fire from './fire.webp';
 import type { Grain } from './floor';
-import { readSculpts } from './sculpts';
+import { loadPeople, loadSculpts } from './sculpts';
 import stone from './stone.jpg';
 
 export interface Kit {
@@ -54,11 +54,8 @@ async function read(): Promise<Kit> {
     photo(stone),
     photo(dirt),
     photo(fire),
-    ...[dragon, beasts].map((src) =>
-      fetch(src)
-        .then((r) => r.arrayBuffer())
-        .then(readSculpts),
-    ),
+    ...[dragon, beasts].map(loadSculpts),
+    loadPeople(),
   ]);
   const parts = new Map<string, BufferGeometry>();
   let skin: Texture | null = null;

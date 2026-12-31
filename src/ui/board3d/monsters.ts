@@ -5,14 +5,7 @@
  * @module ui/board3d/monsters
  */
 
-import {
-  Color,
-  ConeGeometry,
-  CylinderGeometry,
-  Group,
-  type MeshStandardMaterial,
-  type Vector3,
-} from 'three';
+import { Color, ConeGeometry, CylinderGeometry, Group, type Vector3 } from 'three';
 import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
@@ -31,7 +24,7 @@ import {
 } from '../inventory/figure';
 import { buildOf } from './bodies';
 import { mix } from './floor';
-import { type Inks, sculpted } from './sculpts';
+import { grow, type Inks, sculpted } from './sculpts';
 
 const TALON = '#2b2520';
 const WEB = (color: string): Inks => ({
@@ -39,23 +32,6 @@ const WEB = (color: string): Inks => ({
   belly: mix(color, '#e0a070', 0.3),
   dark: shade(color, 0.3),
 });
-
-/** One sculpted part and the horn, teeth or claws that grow from it. */
-function grow(
-  to: Group,
-  name: string,
-  hide: Inks,
-  horn: Inks | null,
-  { mirror = false, roughness = 0.56, defines = {} as Record<string, string> } = {},
-) {
-  const skin = put(to, sculpted(name, hide, mirror), at(0, 0, 0));
-  const material = skin.material as MeshStandardMaterial;
-  material.roughness = roughness;
-  material.defines = { ...material.defines, ...defines };
-  if (!horn) return;
-  const bone = put(to, sculpted(`${name}-horn`, horn, mirror), at(0, 0, 0));
-  (bone.material as MeshStandardMaterial).roughness = 0.42;
-}
 
 /** A pair of leather wings, hinged at the shoulder. */
 function wings(parent: Group, y: number, z: number, scale: number, hide: Inks, web: Inks) {

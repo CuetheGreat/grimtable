@@ -5,9 +5,17 @@
  * @module ui/board3d/sculpts
  */
 
-import { BufferAttribute, BufferGeometry, Color, Mesh } from 'three';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Mesh,
+  type MeshStandardMaterial,
+  type Object3D,
+} from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { paint, pigment } from '../inventory/figure';
+import { GLOW, paint, pigment } from '../inventory/paint';
+import heroes from './heroes.glb?url';
 
 /** What the paint channels stand for: the ground colour, then the belly or tip, then the dark. */
 export interface Inks {
@@ -35,6 +43,20 @@ export async function readSculpts(file: ArrayBuffer): Promise<void> {
     parts.set(o.name, g.scale(o.scale.x, o.scale.y, o.scale.z));
   }
 }
+
+export const loadSculpts = (src: string) =>
+  fetch(src)
+    .then((r) => r.arrayBuffer())
+    .then(readSculpts);
+let people: Promise<void> | null = null;
+/** The parts people are made of. The inventory needs these without the rest of the board. */
+export const loadPeople = () =>
+  (people ??= loadSculpts(heroes).catch((e) => {
+    people = null; // a dropped connection should not last the session
+    throw e;
+  }));
+
+export const sculptsHave = (name: string) => parts.has(name);
 
 /** One part, painted. `mirror` makes the left-hand one from the right. */
 export function sculpted(name: string, inks: Inks, mirror = false): Mesh {
@@ -66,4 +88,34 @@ export function sculpted(name: string, inks: Inks, mirror = false): Mesh {
   const mesh = new Mesh(g, material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Adds one sculpted part to `to`, with the horn, teeth or claws that grow from it. */
+export function grow(
+  to: Object3D,
+  name: string,
+  hide: Inks,
+  horn: Inks | null,
+  {
+    mirror = false,
+    metal = false,
+    magic = false,
+    roughness = 0.56,
+    defines = {} as Record<string, string>,
+  } = {},
+): void {
+  const skin = sculpted(name, hide, mirror);
+  const material = skin.material as MeshStandardMaterial;
+  material.roughness = roughness;
+  material.metalness = metal ? 0.85 : 0;
+  if (magic) {
+    material.emissive.set(GLOW);
+    material.emissiveIntensity = 0.42;
+  }
+  material.defines = { ...material.defines, ...defines };
+  to.add(skin);
+  if (!horn) return;
+  const bone = sculpted(`${name}-horn`, horn, mirror);
+  (bone.material as MeshStandardMaterial).roughness = 0.42;
+  to.add(bone);
 }
