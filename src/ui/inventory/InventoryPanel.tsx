@@ -88,6 +88,7 @@ export function figureSpec(pc: Character): FigureSpec {
   const armor = base('armor');
   return {
     species: pc.race ?? '',
+    complexion: pc.complexion,
     cls: pc.characterClass ?? '',
     weapon: weaponStatsFor(base('weapon') ?? '')?.name.toLowerCase(),
     ranged: weaponStatsFor(base('ranged') ?? '')?.name.toLowerCase(),

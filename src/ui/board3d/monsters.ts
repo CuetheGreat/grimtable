@@ -22,6 +22,7 @@ import {
   shade,
   THEIRS,
 } from '../inventory/figure';
+import { TONES } from '../inventory/complexion';
 import { buildOf } from './bodies';
 import { mix } from './floor';
 import { grow, type Inks, sculpted } from './sculpts';
@@ -285,10 +286,15 @@ function person(look: CreatureLook, color: string, giant: boolean, base: string)
             : look.type === 'humanoid'
               ? 'Goblin'
               : 'Tiefling';
+  const tones = Object.keys(TONES);
   return buildFigure({
     species: kin,
     cls: '',
-    skin: human ? '#c0906a' : color,
+    // Any people come in every complexion; the same creature always has the same one.
+    complexion: human
+      ? tones[[...look.name].reduce((n, c) => n + c.charCodeAt(0), 0) % tones.length]
+      : undefined,
+    skin: human ? undefined : color,
     cloth: human ? color : mix(color, '#4b3b2c', 0.72),
     base,
     weapon: held.find((a) => a in MELEE) ?? (giant ? 'greatclub' : undefined),

@@ -4,6 +4,7 @@ import { Box3, Mesh, type MeshStandardMaterial } from 'three';
 import { bake } from '../../src/ui/board3d/bake';
 import { buildMonster } from '../../src/ui/board3d/monsters';
 import { readSculpts } from '../../src/ui/board3d/sculpts';
+import { TONES } from '../../src/ui/inventory/complexion';
 import { buildFigure } from '../../src/ui/inventory/figure';
 import { buildOf } from '../../src/ui/board3d/bodies';
 import type { SrdStatBlock } from '../../src/data/monsterSource';
@@ -104,7 +105,7 @@ describe('miniatures', () => {
     });
     const worn = meshes(root).map((m) => m.material as MeshStandardMaterial);
     expect(new Set(worn.map((m) => m.metalness)).size).toBe(2);
-    expect(worn.filter((m) => 'MAIL' in m.defines!)).toHaveLength(1);
+    expect(worn.filter((m) => 'MAIL' in m.defines!)).toHaveLength(3); // the trunk and both sleeves
     expect(new Set(worn.map((m) => m.onBeforeCompile)).size).toBe(1);
     expect(worn[0].onBeforeCompile.toString()).toContain('wear');
   });
@@ -131,6 +132,40 @@ describe('miniatures', () => {
       expect(mailed).toBe(armor === 'chain mail');
     },
   );
+
+  const plain = { cls: 'Fighter', shield: false, magic: [], rings: 0, accessories: [] };
+  test.each([
+    'Human',
+    'Dwarf',
+    'Elf',
+    'Gnome',
+    'Goliath',
+    'Halfling',
+    'Orc',
+    'Tiefling',
+    'Dragonborn',
+  ])('%s stands on the base with both sides matching, in every complexion', (species) => {
+    for (const complexion of [undefined, ...Object.keys(TONES)]) {
+      const { root } = buildFigure({ ...plain, species, complexion });
+      const span = new Box3().setFromObject(root);
+      expect(span.min.y).toBeCloseTo(0, 2);
+      expect(span.max.y).toBeGreaterThan(1.2);
+      expect(span.min.x).toBeCloseTo(-span.max.x, 1);
+    }
+  });
+
+  test('a complexion changes those who have one, and no one else', () => {
+    const light = (species: string, complexion: string) => {
+      let sum = 0;
+      for (const m of meshes(buildFigure({ ...plain, species, complexion }).root)) {
+        const c = m.geometry.getAttribute('color');
+        for (let i = 0; c && i < c.count; i++) sum += c.getX(i);
+      }
+      return Math.round(sum);
+    };
+    expect(light('Elf', 'Ebony')).toBeLessThan(light('Elf', 'Fair'));
+    expect(light('Orc', 'Ebony')).toBe(light('Orc', 'Fair'));
+  });
 
   test('a dragon has a jaw to breathe with, legs to walk on, and matching sides', () => {
     const root = buildMonster(

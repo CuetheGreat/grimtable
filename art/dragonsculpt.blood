@@ -1,4 +1,4 @@
-/// Sculpts Grimtable's dragon and its other creatures: `dragonsculpt DRAGON.glb BEASTS.glb HEROES.glb`.
+/// Sculpts Grimtable's dragon, its other creatures and its people: `dragonsculpt DRAGON.glb BEASTS.glb HEROES.glb`.
 ///
 /// Every part is a blended distance field in the game's own coordinates (base top at y = 0.095,
 /// facing +z), so the game can hang each on its hinge. Vertex colour carries paint, not colour:
@@ -57,7 +57,7 @@ priv fn horn(p: bloodshot.V3, a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3,
 priv struct Fin { a: bloodshot.V3, b: bloodshot.V3, r: f32 }
 
 @derive(Copy)
-priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim }
+priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Umber, Dwarf, Elf, Gnome, Goliath, Halfling, Orc, Tiefling, Drake, DrakeHorn, DrakeEyes, Beard, Clasp, ElfHair, GnomeHair, OrcHair, Coils, Locs, Tusks, Horns, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim }
 
 @derive(Copy)
 priv struct Dragon {
@@ -425,6 +425,12 @@ priv fn form(part: Part, p: bloodshot.V3) -> f32 {
         .Rat => rat_form(p)
         .Bat => bat_form(p)
         .ManHair => hair_form(p)
+        .Beard => beard_form(p)
+        .ElfHair => elf_form(p)
+        .GnomeHair => gnome_form(p)
+        .OrcHair => orc_form(p)
+        .Coils => coils_form(p)
+        .Locs => locs_form(p)
         .Cat => cat_form(p)
         .Mane => mane_form(p)
         .Bear => bear_form(p)
@@ -1130,42 +1136,204 @@ priv fn cranium(q: bloodshot.V3) -> f32 {
     smin(d, egg(q, v(0.0, -0.010, -0.050), v(0.086, 0.090, 0.082)), 0.03)
 }
 priv const EYE: bloodshot.V3 = bloodshot.V3 { x: 0.0410, y: 0.0060, z: 0.0860 }
-priv fn man(p: bloodshot.V3) -> f32 {
+/// How a people's face departs from the plain one: how much heavier or longer each feature is.
+@derive(Copy)
+priv struct Folk { head: bool, jaw: f32, chin: f32, brow: f32, cheek: f32, nose: f32, out: f32, bridge: f32, lips: f32, slant: f32, ear: f32 }
+priv const PLAIN: Folk = Folk { head: true, jaw: 0.0, chin: 0.0, brow: 0.0, cheek: 0.0, nose: 1.0, out: 0.0, bridge: 0.0, lips: 0.0, slant: 0.0, ear: 0.0 }
+priv fn folk(part: Part) -> Folk {
+    match part {
+        .Man => PLAIN
+        .Umber => Folk { nose: 1.22, out: -0.002, bridge: -0.0025, lips: 0.0046, cheek: 0.003, ..PLAIN }
+        .Dwarf => Folk { jaw: 0.010, chin: 0.006, brow: 0.0050, cheek: 0.006, nose: 1.50, out: 0.007, bridge: 0.0035, ..PLAIN }
+        .Elf => Folk { jaw: -0.005, chin: -0.002, brow: -0.0025, cheek: 0.003, nose: 0.82, out: 0.001, bridge: -0.001, slant: 0.24, ear: 0.115, ..PLAIN }
+        .Gnome => Folk { jaw: -0.004, chin: 0.003, cheek: 0.008, nose: 1.75, out: 0.012, bridge: 0.001, ear: 0.060, ..PLAIN }
+        .Goliath => Folk { jaw: 0.011, chin: 0.009, brow: 0.0075, cheek: 0.004, nose: 1.25, out: 0.001, bridge: 0.003, ..PLAIN }
+        .Halfling => Folk { jaw: -0.001, cheek: 0.008, brow: -0.002, nose: 1.18, out: 0.000, bridge: -0.002, lips: 0.001, ear: 0.022, ..PLAIN }
+        .Orc => Folk { jaw: 0.016, chin: 0.013, brow: 0.0090, cheek: 0.005, nose: 1.50, out: -0.005, bridge: 0.001, lips: 0.001, slant: 0.14, ear: 0.055, ..PLAIN }
+        .Tiefling => Folk { jaw: -0.002, chin: 0.004, brow: 0.0020, cheek: 0.004, nose: 0.90, out: 0.002, slant: 0.26, ear: 0.075, ..PLAIN }
+        _ => Folk { head: false, ..PLAIN }
+    }
+}
+priv fn face(k: Folk, p: bloodshot.V3) -> f32 {
     let q = fold(p)
     let d = cranium(q)
     d = smin(d, egg(q, v(0.0, -0.034, 0.022), v(0.080, 0.105, 0.080)), 0.03)
-    d = smin(d, rod(q, v(0.066, -0.064, -0.006), v(0.032, -0.128, 0.058), 0.025, 0.022), 0.028)
-    d = smin(d, egg(q, v(0.0, -0.132, 0.076), v(0.027, 0.021, 0.020)), 0.018)
+    d = smin(d, rod(q, v(0.066 + k.jaw, -0.064, -0.006), v(0.032 + 0.8 * k.jaw, -0.128, 0.058 + 0.5 * k.chin), 0.025 + 0.5 * k.jaw, 0.022 + 0.4 * k.jaw), 0.028)
+    d = smin(d, egg(q, v(0.0, -0.132, 0.076 + k.chin), v(0.027 + 0.8 * k.jaw, 0.021 + 0.2 * k.jaw, 0.020)), 0.018)
     d = smin(d, egg(q, v(0.0, -0.078, 0.082), v(0.040, 0.036, 0.029)), 0.02)
     // Sockets first, then the brow over them and the cheekbones under.
     d = smax(d, -egg(q, v(0.043, 0.006, 0.112), v(0.027, 0.018, 0.026)), 0.014)
-    d = smin(d, rod(q, v(0.010, 0.026, 0.106), v(0.064, 0.030, 0.075), 0.0150, 0.0120), 0.014)
-    d = smin(d, egg(q, v(0.058, -0.022, 0.070), v(0.026, 0.016, 0.024)), 0.02)
+    d = smin(d, rod(q, v(0.010, 0.026, 0.106 + 0.7 * k.brow), v(0.064, 0.030 + 0.03 * k.slant, 0.075 + 0.5 * k.brow), 0.0150 + 0.6 * k.brow, 0.0120 + 0.5 * k.brow), 0.014)
+    d = smin(d, egg(q, v(0.058, -0.022, 0.070), v(0.026 + k.cheek, 0.016 + 0.8 * k.cheek, 0.024 + k.cheek)), 0.02)
     // Nose.
-    d = smin(d, rod(q, v(0.0, 0.020, 0.108), v(0.0, -0.030, 0.1250), 0.0100, 0.0125), 0.012)
-    d = smin(d, ball(q, v(0.0, -0.034, 0.1275), 0.0135), 0.007)
-    d = smin(d, egg(q, v(0.0135, -0.039, 0.1160), v(0.0095, 0.0085, 0.0120)), 0.005)
-    d = smax(d, -egg(q, v(0.0075, -0.0475, 0.1200), v(0.0042, 0.0036, 0.0055)), 0.003)
+    let w = k.nose
+    d = smin(d, rod(q, v(0.0, 0.020, 0.108 + 0.5 * k.bridge), v(0.0, -0.030, 0.1250 + 0.8 * k.out), 0.0100 + k.bridge, 0.0125 * mix(1.0, w, 0.6)), 0.012)
+    d = smin(d, ball(q, v(0.0, -0.034, 0.1275 + k.out), 0.0135 * mix(1.0, w, 0.7)), 0.007)
+    d = smin(d, egg(q, v(0.0135 * w, -0.039, 0.1160 + 0.6 * k.out), v(0.0095 * w, 0.0085 * w, 0.0120)), 0.005)
+    d = smax(d, -egg(q, v(0.0075 * w, -0.0475 - 0.006 * (w - 1.0), 0.1200 + 0.8 * k.out), v(0.0042 * w, 0.0036, 0.0055)), 0.003)
     // Lids: a ball with an almond cut from it, narrower toward the temple.
     let e = q.sub(EYE)
     let across = e.x / 0.0215
-    let slit = std.f32.abs(e.y + 0.0022 + 0.06 * e.x) - 0.0060 * (1.0 - across * across)
+    let slit = std.f32.abs(e.y + 0.0022 + (0.06 - k.slant) * e.x) - 0.0060 * (1.0 - across * across)
     let lid = smax(e.length() - 0.0228, -std.f32.max(slit, 0.004 - e.z), 0.0015)
     d = smin(smax(d, -(e.length() - 0.0205), 0.002), lid, 0.004)
     // Mouth.
     let curl = 0.10 * q.x
-    d = smin(d, rod(q, v(0.0, -0.0745, 0.1105), v(0.0225, -0.0790, 0.0985), 0.0062, 0.0035), 0.005)
-    d = smin(d, rod(q, v(0.0, -0.0880, 0.1080), v(0.0195, -0.0840, 0.0975), 0.0072, 0.0035), 0.005)
+    d = smin(d, rod(q, v(0.0, -0.0745, 0.1105), v(0.0225, -0.0790, 0.0985), 0.0062 + k.lips, 0.0035 + 0.4 * k.lips), 0.005)
+    d = smin(d, rod(q, v(0.0, -0.0880, 0.1080), v(0.0195, -0.0840, 0.0975), 0.0072 + k.lips, 0.0035 + 0.4 * k.lips), 0.005)
     d = smax(d, -egg(v(q.x, q.y - curl * 0.2, q.z), v(0.0, -0.0808, 0.1150), v(0.0270, 0.0014, 0.0110)), 0.0025)
     // Ears.
-    let w = v(q.x - 0.012 * (q.y / 0.03), q.y, q.z + 0.25 * q.y)
-    let lobe = egg(w, v(0.097, -0.004, -0.012), v(0.0120, 0.0340, 0.0210))
-    lobe = smax(lobe, -egg(w, v(0.108, 0.002, -0.008), v(0.0070, 0.0210, 0.0110)), 0.004)
+    let a = v(q.x - 0.012 * (q.y / 0.03), q.y, q.z + 0.25 * q.y)
+    let lobe = egg(a, v(0.097, -0.004, -0.012), v(0.0120, 0.0340, 0.0210))
+    lobe = smax(lobe, -egg(a, v(0.108, 0.002, -0.008), v(0.0070, 0.0210, 0.0110)), 0.004)
     d = smin(d, lobe, 0.006)
+    if k.ear > 0.0 {
+        // Drawn out to a point, up and back, and hollowed down the front.
+        let tip = v(0.102 + 0.62 * k.ear, 0.022 + 0.62 * k.ear, -0.022 - 0.50 * k.ear)
+        let from = v(0.098, 0.000, -0.012)
+        let leaf = rod(q, from, tip, 0.0215, 0.0030)
+        leaf = smax(leaf, -rod(q, from.add(v(0.012, 0.002, 0.016)), tip.add(v(0.002, -0.004, 0.006)), 0.0165, 0.0015), 0.004)
+        d = smin(d, leaf, 0.007)
+    }
     // Neck, with the two cords that meet at the collar.
     d = smin(d, rod(q, v(0.0, -0.090, -0.020), v(0.0, -0.250, -0.026), 0.058, 0.066), 0.022)
     smin(d, rod(q, v(0.060, -0.060, -0.022), v(0.016, -0.235, 0.036), 0.013, 0.013), 0.012)
 }
+/// Eyebrows: `bold` thicker, rising outward by `up`.
+priv fn brows(p: bloodshot.V3, bold: f32, up: f32, z: f32) -> f32 {
+    let q = fold(p)
+    let d = rod(q, v(0.0150, 0.0350 - 0.4 * up, 0.1195 + z), v(0.0420, 0.0425, 0.1070 + z), 0.0060 * bold, 0.0058 * bold)
+    std.f32.min(d, rod(q, v(0.0420, 0.0425, 0.1070 + z), v(0.0660, 0.0350 + up, 0.0860 + z), 0.0058 * bold, 0.0030 * bold))
+}
+priv fn off_face(d: f32, q: bloodshot.V3) -> f32 {
+    let e = smax(d, -egg(q, v(0.0, -0.036, 0.118), v(0.102, 0.122, 0.100)), 0.012)
+    smax(e, -egg(q, v(0.112, -0.006, -0.006), v(0.040, 0.046, 0.030)), 0.008)
+}
+priv fn beard_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    // Down the jaw, out over the chest, and split into two plaits.
+    let d = egg(q, v(0.0, -0.140, 0.062), v(0.088, 0.066, 0.064))
+    d = smin(d, rod(q, v(0.0, -0.180, 0.092), v(0.0, -0.315, 0.166), 0.062, 0.034), 0.04)
+    d = smin(d, rod(q, v(0.096, 0.010, 0.022), v(0.084, -0.100, 0.040), 0.012, 0.028), 0.02)
+    d = smax(d, -egg(q, v(0.0, -0.040, 0.128), v(0.064, 0.050, 0.050)), 0.010)
+    d = smax(d, -egg(q, v(0.0, -0.084, 0.128), v(0.027, 0.012, 0.040)), 0.006)
+    let tash = rod(q, v(0.010, -0.062, 0.129), v(0.050, -0.090, 0.116), 0.0135, 0.0150)
+    tash = smin(tash, rod(q, v(0.050, -0.090, 0.116), v(0.074, -0.190, 0.122), 0.0150, 0.0060), 0.012)
+    smin(d, tash, 0.006)
+}
+priv const PLAIT_A: bloodshot.V3 = bloodshot.V3 { x: 0.034, y: -0.230, z: 0.168 }
+priv const PLAIT_B: bloodshot.V3 = bloodshot.V3 { x: 0.052, y: -0.405, z: 0.226 }
+priv fn beard(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let t = ui.clamp01((PLAIT_A.y - q.y) / (PLAIT_A.y - PLAIT_B.y))
+    let c = PLAIT_A.lerp(PLAIT_B, t)
+    let weave = 0.0065 * std.f32.sin(q.y * 170.0 + 2.2 * std.f32.sin((q.x - c.x) * 90.0))
+    let plait = rod(q, PLAIT_A, PLAIT_B, 0.024, 0.017) - weave
+    std.f32.min(smin(coat(.Beard, p, 0.012, 1.45, 0.016, 0.130), plait, 0.012), brows(p, 1.75, 0.002, 0.009))
+}
+priv fn clasp(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let along = PLAIT_B.sub(PLAIT_A).unit()
+    let c = PLAIT_A.lerp(PLAIT_B, 0.80)
+    let u = q.sub(c).dot(along)
+    let away = q.sub(c).sub(along.mul(u)).length()
+    let d = smax(away - 0.0275, std.f32.abs(u) - 0.0145, 0.004)
+    d + 0.003 * step(0.004, 0.002, std.f32.abs(std.f32.abs(u) - 0.0075))
+}
+priv fn elf_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let d = cranium(q) - 0.010
+    d = smin(d, egg(q, v(0.0, 0.112, 0.026), v(0.078, 0.036, 0.080)), 0.03)
+    // A fall down the back, drawn behind the ears.
+    d = smin(d, rod(q, v(0.040, -0.020, -0.092), v(0.052, -0.330, -0.158), 0.058, 0.022), 0.03)
+    d = smin(d, rod(q, v(0.0, -0.040, -0.100), v(0.0, -0.360, -0.170), 0.058, 0.020), 0.03)
+    off_face(d, q)
+}
+priv fn elf_hair(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    // One thin braid before each ear.
+    let braid = rod(q, v(0.094, 0.040, 0.040), v(0.102, -0.205, 0.058), 0.0095, 0.0060) - 0.0022 * std.f32.sin(q.y * 330.0)
+    let d = smin(coat(.ElfHair, p, 0.010, 1.10, 0.014, 0.190), braid, 0.006)
+    std.f32.min(d, brows(p, 0.85, 0.008, 0.0015))
+}
+priv fn gnome_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    // Blown back off a high forehead, with a great moustache and a wisp of beard.
+    let d = cranium(q) - 0.014
+    d = smin(d, horn(q, v(0.0, 0.110, 0.030), v(0.0, 0.235, 0.010), v(0.0, 0.265, -0.120), 0.062, 0.0), 0.04)
+    d = smin(d, horn(q, v(0.055, 0.080, -0.010), v(0.105, 0.180, -0.040), v(0.115, 0.185, -0.150), 0.050, 0.0), 0.03)
+    d = smin(d, horn(q, v(0.075, 0.000, -0.060), v(0.140, 0.050, -0.100), v(0.150, 0.030, -0.190), 0.046, 0.0), 0.03)
+    d = off_face(d, q)
+    let tash = horn(q, v(0.006, -0.064, 0.128), v(0.055, -0.100, 0.135), v(0.098, -0.060, 0.098), 0.0170, 0.0)
+    let wisp = rod(q, v(0.0, -0.128, 0.092), v(0.0, -0.225, 0.122), 0.0260, 0.0040)
+    std.f32.min(d, std.f32.min(tash, wisp))
+}
+priv fn orc_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    // Shaved but for the crown, which is bound up and falls behind.
+    let d = smax(smax(cranium(q) - 0.014, q.x - 0.050 - 0.10 * std.f32.max(0.0, q.y), 0.008), 0.052 - 0.22 * (0.05 - q.z) - q.y, 0.010)
+    d = smin(d, ball(q, v(0.0, 0.172, -0.070), 0.034), 0.016)
+    smin(d, horn(q, v(0.0, 0.170, -0.078), v(0.0, 0.290, -0.180), v(0.0, -0.080, -0.215), 0.042, 0.0), 0.010)
+}
+priv fn coils_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let d = egg(q, v(0.0, 0.064, -0.018), v(0.132, 0.136, 0.154))
+    d = smin(d, egg(q, v(0.0, -0.010, -0.060), v(0.104, 0.090, 0.092)), 0.03)
+    d = smax(d, -egg(q, v(0.0, -0.040, 0.128), v(0.098, 0.126, 0.110)), 0.010)
+    d = smax(d, -egg(q, v(0.118, -0.026, -0.004), v(0.046, 0.042, 0.032)), 0.008)
+    smax(d, -0.078 + 0.30 * (q.z + 0.06) - q.y, 0.012)
+}
+priv fn locs_form(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    off_face(smin(cranium(q) - 0.014, egg(q, v(0.0, 0.112, 0.020), v(0.076, 0.036, 0.080)), 0.03), q)
+}
+priv fn locs(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let d = coat(.Locs, p, 0.010, 0.60, 0.022, 0.200)
+    for i in 0..7 {
+        // Two ranks of ropes from the crown, behind the ears and down past the shoulders.
+        let a = 0.10 + 0.265 * i.to_f32()
+        let (s, c) = (std.f32.sin(a), std.f32.cos(a))
+        let odd = (i % 2).to_f32()
+        let knots = 0.0018 * std.f32.sin(q.y * 210.0 + i.to_f32() * 2.0)
+        let top = v(s * 0.080, 0.085, -0.020 - c * 0.085)
+        let mid = v(s * 0.112, -0.030, -0.030 - c * 0.112)
+        let end = v(s * 0.118, -0.300 + 0.045 * odd, -0.050 - c * 0.112)
+        d = smin(d, rod(q, top, mid, 0.0150, 0.0165) - knots, 0.004)
+        d = smin(d, rod(q, mid, end, 0.0165, 0.0110) - knots, 0.004)
+    }
+    std.f32.min(d, brows(p, 0.95, 0.004, 0.0))
+}
+
+/// The dragonborn: the dragon's own skull, shorter in the snout, on a person's neck.
+priv const DRAKE: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.012, z: -0.012 }
+priv fn drake_frame(p: bloodshot.V3) -> bloodshot.V3 {
+    let q = facing(p, DRAKE, 0.26).mul(1.0 / 1.18)
+    v(q.x, q.y, if q.z > 0.05 { 0.05 + (q.z - 0.05) * 1.30 } else { q.z })
+}
+priv fn drake(p: bloodshot.V3) -> f32 {
+    let q = drake_frame(p)
+    let d = std.f32.min(skull(q), jaw(v(q.x, q.y - 0.006, q.z)))
+    let x = fold(p)
+    let neck = rod(x, v(0.0, -0.040, -0.050), v(0.0, -0.250, -0.030), 0.070, 0.062)
+    neck = smin(neck, rod(x, v(0.070, -0.040, -0.040), v(0.020, -0.200, 0.010), 0.018, 0.014), 0.02)
+    neck -= 0.010 * plates(-p.y, 0.034) * step(0.02, 0.05, p.z)
+    smin(d, neck, 0.03) * 0.8
+}
+priv fn drake_horn(p: bloodshot.V3) -> f32 {
+    let q = drake_frame(p)
+    let d = horn(q, v(0.050, 0.056, -0.045), v(0.105, 0.150, -0.130), v(0.115, 0.125, -0.300), 0.029, 0.09)
+    d = std.f32.min(d, horn(q, v(0.076, 0.020, -0.060), v(0.130, 0.040, -0.110), v(0.145, 0.010, -0.200), 0.019, 0.07))
+    d = std.f32.min(d, horn(q, v(0.084, -0.034, -0.040), v(0.120, -0.045, -0.075), v(0.128, -0.075, -0.140), 0.015, 0.0))
+    d = std.f32.min(d, horn(q, v(0.066, 0.066, 0.030), v(0.084, 0.090, 0.012), v(0.090, 0.104, -0.030), 0.011, 0.0))
+    d = std.f32.min(d, horn(q, v(0.0, -0.066, 0.225), v(0.0, -0.100, 0.215), v(0.0, -0.118, 0.170), 0.012, 0.0))
+    for i in 0..5 {
+        let u = i.to_f32() / 4.0
+        d = std.f32.min(d, tooth(q, mix(0.060, 0.034, u), -0.028, mix(0.090, 0.275, u), if i == 3 { 0.034 } else { 0.022 }))
+    }
+    d
+}
+
 priv fn hair_form(p: bloodshot.V3) -> f32 {
     let q = fold(p)
     let d = cranium(q) - 0.010
@@ -1510,23 +1678,53 @@ priv fn shield_rim(p: bloodshot.V3) -> f32 {
     d * 0.85
 }
 
+/// A goliath's clan marks: bars over the crown and brow, and a stripe down each cheek.
+priv fn marks(p: bloodshot.V3) -> f32 {
+    let q = fold(p)
+    let crown = step(0.0060, 0.0040, std.f32.abs(q.x - 0.030)) * step(0.052, 0.060, q.y)
+    let bar = step(0.0050, 0.0032, std.f32.abs(q.y - 0.062 - 0.35 * q.x)) * step(0.034, 0.036, q.x) * step(0.0, 0.02, q.z)
+    let cheek = step(0.0075, 0.0050, std.f32.abs(q.x - 0.058 + 0.20 * (q.y + 0.03))) * step(-0.120, -0.112, q.y) * step(-0.022, -0.030, q.y) * step(0.0, 0.02, q.z)
+    std.f32.max(crown, std.f32.max(bar, cheek))
+}
 priv fn man_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
     let q = fold(p)
+    let k = folk(f.part)
+    if k.head {
+        let tattoo = match f.part { .Goliath => 0.85 * marks(p), _ => 0.0 }
+        let lips = step(0.0, 0.003, 0.0265 - q.x) * step(0.0145, 0.0095, std.f32.abs(p.y + 0.0815) - k.lips) * step(0.094, 0.100, p.z)
+        let slot = step(0.0030, 0.0014, std.f32.abs(p.y + 0.0808)) * step(0.028, 0.022, q.x) * step(0.092, 0.098, p.z)
+        let nostril = step(0.0075, 0.0045, q.sub(v(0.0075 * k.nose, -0.0480 - 0.006 * (k.nose - 1.0), 0.1190 + 0.8 * k.out)).length())
+        let flush = 0.34 * std.f32.max(step(0.034, 0.010, q.sub(v(0.054, -0.030, 0.088)).length()), std.f32.max(step(0.022, 0.008, q.sub(v(0.0, -0.036, 0.129 + k.out)).length()), step(0.030, 0.012, q.sub(v(0.108, 0.0, -0.012)).length())))
+        let lash = 0.75 * step(0.0036, 0.0014, std.f32.abs(std.f32.abs(q.y - EYE.y + 0.0022 + (0.06 - k.slant) * (q.x - EYE.x)) - 0.0060 * (1.0 - std.f32.pow((q.x - EYE.x) / 0.0215, 2.0)))) * step(0.0235, 0.0215, q.sub(EYE).length()) * step(0.0, 0.004, q.y - EYE.y + 0.002) * step(0.096, 0.100, p.z)
+        return [std.f32.max(0.8 * lips, flush), std.f32.max(std.f32.max(0.75 * slot, 0.8 * nostril), std.f32.max(lash, tattoo))]
+    }
     match f.part {
-        .Man => {
-            let lips = step(0.0, 0.003, 0.0265 - q.x) * step(0.0145, 0.0095, std.f32.abs(p.y + 0.0815)) * step(0.094, 0.100, p.z)
-            let slot = step(0.0030, 0.0014, std.f32.abs(p.y + 0.0808)) * step(0.028, 0.022, q.x) * step(0.092, 0.098, p.z)
-            let nostril = step(0.0075, 0.0045, q.sub(v(0.0075, -0.0480, 0.1190)).length())
-            let flush = 0.34 * std.f32.max(step(0.034, 0.010, q.sub(v(0.054, -0.030, 0.088)).length()), std.f32.max(step(0.022, 0.008, q.sub(v(0.0, -0.036, 0.129)).length()), step(0.030, 0.012, q.sub(v(0.108, 0.0, -0.012)).length())))
-            let lash = 0.75 * step(0.0036, 0.0014, std.f32.abs(std.f32.abs(q.y - EYE.y + 0.0022 + 0.06 * (q.x - EYE.x)) - 0.0060 * (1.0 - std.f32.pow((q.x - EYE.x) / 0.0215, 2.0)))) * step(0.0235, 0.0215, q.sub(EYE).length()) * step(0.0, 0.004, q.y - EYE.y + 0.002) * step(0.096, 0.100, p.z)
-            [std.f32.max(0.8 * lips, flush), std.f32.max(std.f32.max(0.75 * slot, 0.8 * nostril), lash)]
-        }
         .ManEyes => {
             let e = q.sub(EYE)
             let r = v(e.x - 0.0004, e.y + 0.0004, 0.0).length()
             [step(0.0088, 0.0078, r), std.f32.max(step(0.0044, 0.0034, r), 0.7 * step(0.0014, 0.0004, std.f32.abs(r - 0.0088)))]
         }
         .ManHair => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .Beard => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .ElfHair => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .GnomeHair => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .OrcHair => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .Coils => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .Locs => [0.55 * step(0.2, 0.9, n.y), 0.0]
+        .Drake => {
+            let e = drake_frame(p)
+            let snout = step(0.03, -0.02, skull(e))
+            let mouth = step(-0.026, -0.032, e.y) * step(-0.050, -0.042, e.y) * step(0.02, 0.05, e.z)
+            let throat = step(0.02, 0.05, p.z) * step(-0.10, -0.14, p.y)
+            [std.f32.max(throat, step(-0.056, -0.066, e.y) * step(0.0, 0.04, e.z)), std.f32.max(mouth, 0.7 * snout * step(0.03, 0.07, e.y))]
+        }
+        .DrakeHorn => [0.0, 0.75 * step(0.030, 0.0, drake(p))]
+        .DrakeEyes => {
+            let e = drake_frame(p).sub(v(0.062, 0.026, 0.082))
+            let across = std.f32.abs(e.z * 0.85 - e.x * 0.5)
+            [step(0.004, 0.012, across), step(0.0036, 0.0022, across)]
+        }
+        .Horns => [0.0, 0.0]
         .Tunic => {
             let hem = step(0.643, 0.641, p.y)
             let collar = step(1.432, 1.440, p.y - 0.12 * p.z) * step(0.105, 0.095, v(p.x, 0.0, p.z).length())
@@ -1595,7 +1793,27 @@ priv fn beast_hide(f: Dragon, p: bloodshot.V3) -> f32 {
         .LizardJaw => lizard_jaw(facing(p, LIZARD, 0.05))
         .LizardFore => lizard_fore(p)
         .LizardHind => lizard_hind(p)
-        .Man => man(p)
+        .Man => face(folk(f.part), p)
+        .Umber => face(folk(f.part), p)
+        .Dwarf => face(folk(f.part), p)
+        .Elf => face(folk(f.part), p)
+        .Gnome => face(folk(f.part), p)
+        .Goliath => face(folk(f.part), p) + 0.0024 * marks(p)
+        .Halfling => face(folk(f.part), p)
+        .Orc => face(folk(f.part), p)
+        .Tiefling => face(folk(f.part), p)
+        .Drake => drake(p)
+        .DrakeHorn => drake_horn(p)
+        .DrakeEyes => ball(drake_frame(p), v(0.062, 0.026, 0.082), 0.0175)
+        .Beard => beard(p)
+        .Clasp => clasp(p)
+        .ElfHair => elf_hair(p)
+        .GnomeHair => std.f32.min(coat(.GnomeHair, p, 0.013, -0.35, 0.017, 0.120), brows(p, 1.5, 0.010, 0.002))
+        .OrcHair => std.f32.min(coat(.OrcHair, p, 0.010, 0.55, 0.014, 0.150), brows(p, 1.35, 0.006, 0.010))
+        .Coils => std.f32.min(coat(.Coils, p, 0.011, 0.90, 0.015, 0.024), brows(p, 1.05, 0.002, 0.0))
+        .Locs => locs(p)
+        .Tusks => horn(fold(p), v(0.026, -0.094, 0.104), v(0.036, -0.078, 0.134), v(0.034, -0.034, 0.126), 0.0095, 0.0)
+        .Horns => horn(fold(p), v(0.048, 0.078, 0.066), v(0.120, 0.215, 0.080), v(0.128, 0.190, -0.150), 0.0250, 0.10)
         .ManHair => man_hair(p)
         .ManEyes => fold(p).sub(EYE).length() - 0.0200
         .Tunic => tunic(p)
@@ -2128,6 +2346,26 @@ priv fn heroes(path: str) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } f
         cut(Dragon { part: .Man, ..d }, "man", v(-0.140, -0.270, -0.180), v(0.140, 0.180, 0.180), 0.0026, 6500)?
         cut(Dragon { part: .ManHair, ..d }, "man-hair", v(-0.150, -0.140, -0.200), v(0.150, 0.230, 0.180), 0.003, 5500)?
         cut(Dragon { part: .ManEyes, ..d }, "man-eyes", v(-0.070, -0.020, 0.060), v(0.070, 0.032, 0.110), 0.0016, 1200)?
+        cut(Dragon { part: .Umber, ..d }, "umber", v(-0.140, -0.270, -0.180), v(0.140, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Dwarf, ..d }, "dwarf", v(-0.15, -0.270, -0.180), v(0.15, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Elf, ..d }, "elf", v(-0.2, -0.270, -0.180), v(0.2, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Gnome, ..d }, "gnome", v(-0.17, -0.270, -0.180), v(0.17, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Goliath, ..d }, "goliath", v(-0.15, -0.270, -0.180), v(0.15, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Halfling, ..d }, "halfling", v(-0.15, -0.270, -0.180), v(0.15, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Orc, ..d }, "orc", v(-0.17, -0.270, -0.180), v(0.17, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Tiefling, ..d }, "tiefling", v(-0.18, -0.270, -0.180), v(0.18, 0.180, 0.180), 0.0026, 6500)?
+        cut(Dragon { part: .Drake, ..d }, "drake", v(-0.16, -0.27, -0.20), v(0.16, 0.16, 0.34), 0.0032, 7000)?
+        cut(Dragon { part: .DrakeHorn, ..d }, "drake-horn", v(-0.22, -0.20, -0.42), v(0.22, 0.26, 0.34), 0.003, 3600)?
+        cut(Dragon { part: .DrakeEyes, ..d }, "drake-eyes", v(-0.11, -0.03, 0.03), v(0.11, 0.09, 0.14), 0.0022, 1200)?
+        cut(Dragon { part: .Beard, ..d }, "beard", v(-0.15, -0.46, -0.04), v(0.15, 0.07, 0.27), 0.003, 6500)?
+        cut(Dragon { part: .Clasp, ..d }, "clasp", v(-0.10, -0.42, 0.15), v(0.10, -0.31, 0.27), 0.0022, 900)?
+        cut(Dragon { part: .ElfHair, ..d }, "elf-hair", v(-0.15, -0.40, -0.23), v(0.15, 0.20, 0.16), 0.003, 6500)?
+        cut(Dragon { part: .GnomeHair, ..d }, "gnome-hair", v(-0.23, -0.25, -0.28), v(0.23, 0.34, 0.17), 0.0032, 7000)?
+        cut(Dragon { part: .OrcHair, ..d }, "orc-hair", v(-0.12, -0.12, -0.27), v(0.12, 0.30, 0.16), 0.003, 4200)?
+        cut(Dragon { part: .Coils, ..d }, "coils", v(-0.17, -0.14, -0.21), v(0.17, 0.24, 0.17), 0.0028, 8000)?
+        cut(Dragon { part: .Locs, ..d }, "locs", v(-0.18, -0.34, -0.21), v(0.18, 0.20, 0.16), 0.003, 8000)?
+        cut(Dragon { part: .Tusks, ..d }, "tusks", v(-0.06, -0.12, 0.09), v(0.06, -0.02, 0.16), 0.0018, 600)?
+        cut(Dragon { part: .Horns, ..d }, "horns", v(-0.18, 0.03, -0.18), v(0.18, 0.26, 0.14), 0.0028, 2600)?
         cut(Dragon { part: .Tunic, ..d }, "tunic", v(-0.320, 0.570, -0.280), v(0.320, 1.520, 0.280), 0.005, 6500)?
         cut(Dragon { part: .Belt, ..d }, "belt", v(-0.260, 0.780, -0.220), v(0.260, 1.050, 0.240), 0.0036, 2600)?
         cut(Dragon { part: .Buckle, ..d }, "buckle", v(-0.120, 0.780, 0.100), v(0.220, 1.040, 0.220), 0.0024, 700)?

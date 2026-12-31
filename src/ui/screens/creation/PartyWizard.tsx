@@ -60,6 +60,7 @@ import {
 import { sanitizeName } from '../../../game/textUtils';
 import { Sigil } from '../../art/Sigil';
 import { Crest } from '../../art/Crest';
+import { hasTones, TONES } from '../../inventory/complexion';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
 
 const ABILITY_LABEL: Record<Ability, string> = {
@@ -75,6 +76,8 @@ interface DraftPC {
   name: string;
   className: string;
   species: string;
+  /** Skin tone, for the species that have one. */
+  complexion: string;
   background: string;
   rerollCount: number;
   scores: AbilityScores | null;
@@ -240,9 +243,7 @@ async function resolveContext(
     miLists.map(async (cls) => {
       const spells = await listSpells2024({ className: cls });
       magicInitiateSpells[cls] = {
-        cantrips: spells
-          .filter((s) => s.level === 0)
-          .map((s) => ({ slug: s.slug, name: s.name })),
+        cantrips: spells.filter((s) => s.level === 0).map((s) => ({ slug: s.slug, name: s.name })),
         level1: spells.filter((s) => s.level === 1).map((s) => ({ slug: s.slug, name: s.name })),
       };
     }),
@@ -281,14 +282,33 @@ async function resolveContext(
   };
 }
 
-const DEFAULT_PARTY: Array<Pick<DraftPC, 'name' | 'className' | 'species' | 'background'>> = [
-  { name: 'Bram', className: 'Fighter', species: 'Dwarf', background: 'Soldier' },
-  { name: 'Sable', className: 'Rogue', species: 'Elf', background: 'Criminal' },
-  { name: 'Wren', className: 'Wizard', species: 'Human', background: 'Sage' },
-  { name: 'Piety', className: 'Cleric', species: 'Halfling', background: 'Acolyte' },
+type Seed = Pick<DraftPC, 'name' | 'className' | 'species' | 'complexion' | 'background'>;
+const DEFAULT_PARTY: Seed[] = [
+  {
+    name: 'Bram',
+    className: 'Fighter',
+    species: 'Dwarf',
+    complexion: 'Fair',
+    background: 'Soldier',
+  },
+  {
+    name: 'Sable',
+    className: 'Rogue',
+    species: 'Elf',
+    complexion: 'Umber',
+    background: 'Criminal',
+  },
+  { name: 'Wren', className: 'Wizard', species: 'Human', complexion: 'Brown', background: 'Sage' },
+  {
+    name: 'Piety',
+    className: 'Cleric',
+    species: 'Halfling',
+    complexion: 'Olive',
+    background: 'Acolyte',
+  },
 ];
 
-function newDraft(seed: Pick<DraftPC, 'name' | 'className' | 'species' | 'background'>): DraftPC {
+function newDraft(seed: Seed): DraftPC {
   return {
     ...seed,
     rerollCount: 0,
@@ -323,6 +343,7 @@ function draftToChoice(pc: DraftPC): PartyMemberChoice {
   return {
     name: sanitizeName(pc.name),
     species: pc.species,
+    complexion: hasTones(pc.species) ? pc.complexion : undefined,
     class: pc.className,
     background: pc.background,
     skillProficiencies: pc.skillProficiencies,
@@ -676,8 +697,7 @@ export function PartyWizard({
       pc.versatileFeat === 'Crafter' ||
       pc.versatileFeat === 'Musician';
     const toolsOk =
-      !toolActive ||
-      (pc.featToolChoices.length === 3 && new Set(pc.featToolChoices).size === 3);
+      !toolActive || (pc.featToolChoices.length === 3 && new Set(pc.featToolChoices).size === 3);
     return miOk && toolsOk;
   };
 
@@ -858,6 +878,25 @@ export function PartyWizard({
               />
             </div>
 
+            {hasTones(draft.species) && (
+              <div style={S.field}>
+                <span style={S.label}>Skin tone</span>
+                <div style={S.skillGrid}>
+                  {Object.entries(TONES).map(([name, { skin }]) => (
+                    <button
+                      key={name}
+                      aria-pressed={draft.complexion === name}
+                      onClick={() => patch(active, { complexion: name })}
+                      className="gt-chip"
+                    >
+                      <span aria-hidden style={{ ...S.swatch, background: skin }} />
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {ctx && (
               <section style={S.section}>
                 <h3 style={S.h3}>
@@ -967,8 +1006,7 @@ export function PartyWizard({
                       </>
                     )}
 
-                    {(draft.versatileFeat === 'Crafter' ||
-                      draft.versatileFeat === 'Musician') &&
+                    {(draft.versatileFeat === 'Crafter' || draft.versatileFeat === 'Musician') &&
                       renderToolPicker(draft.versatileFeat)}
 
                     {draft.versatileFeat === 'Skilled' && (
@@ -1164,7 +1202,14 @@ export function PartyWizard({
                       <Select
                         label="Fighting Style (optional)"
                         value={draft.fightingStyle}
-                        options={['', 'defense', 'dueling', 'archery', 'great-weapon', 'protection']}
+                        options={[
+                          '',
+                          'defense',
+                          'dueling',
+                          'archery',
+                          'great-weapon',
+                          'protection',
+                        ]}
                         onChange={(v) =>
                           patch(active, { fightingStyle: v as DraftPC['fightingStyle'] })
                         }
@@ -1723,6 +1768,15 @@ const S: Record<string, React.CSSProperties> = {
   scoreLabel: { fontWeight: 600, fontSize: '0.85rem' },
   scoreVal: { font: '700 1.9rem/1 var(--font-display)' },
   scoreMod: { fontSize: '0.95rem' },
+  swatch: {
+    display: 'inline-block',
+    width: 14,
+    height: 14,
+    marginRight: 8,
+    borderRadius: '50%',
+    border: '1px solid var(--line-lit)',
+    verticalAlign: '-2px',
+  },
   skillGrid: { display: 'flex', flexWrap: 'wrap', gap: 6 },
   asiRow: { display: 'flex', alignItems: 'center', gap: '0.7rem', flexWrap: 'wrap' },
   asiWeight: { width: 42, flex: 'none', fontWeight: 600 },

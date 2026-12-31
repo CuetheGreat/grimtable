@@ -41,6 +41,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GearSlot } from '../../game/loot/equipment';
 import { grow, type Inks, sculptsHave } from '../board3d/sculpts';
+import { hasTones, TONES } from './complexion';
 import { BRASS, DARK_STEEL, GLOW, paint, STEEL } from './paint';
 
 export { paint } from './paint';
@@ -48,6 +49,8 @@ export { paint } from './paint';
 /** What the miniature shows. Item names are the game's own; unknown ones are simply not drawn. */
 export interface FigureSpec {
   species: string;
+  /** A name from `TONES`; without one, the species' usual skin. */
+  complexion?: string;
   cls: string;
   /** Mundane pieces, by SRD name in lowercase ("greatsword", "chain mail"). */
   weapon?: string;
@@ -584,17 +587,92 @@ export function dragonHead(color: string): Group {
   return g;
 }
 
-function manHead(b: Build, skin: Inks): Group {
+interface Face {
+  head: string;
+  hair?: string;
+  /** Hair for a coiled head of it, and the face that goes with that. */
+  coiled?: { head?: string; hair: string };
+  iris: string;
+  /** The head's own proportions. */
+  size: [number, number, number];
+  extras?: [name: string, color: string, metal?: boolean][];
+}
+/** How each people's sculpted head is put together. */
+const FACES: Record<string, Face> = {
+  Human: {
+    head: 'man',
+    hair: 'man-hair',
+    coiled: { head: 'umber', hair: 'coils' },
+    iris: '#5d7f92',
+    size: [1, 1, 1],
+  },
+  Dwarf: {
+    head: 'dwarf',
+    hair: 'man-hair',
+    coiled: { hair: 'coils' },
+    iris: '#7a5a34',
+    size: [1.1, 0.97, 1.05],
+    extras: [['clasp', BRASS, true]],
+  },
+  Elf: {
+    head: 'elf',
+    hair: 'elf-hair',
+    coiled: { hair: 'locs' },
+    iris: '#4f8f5e',
+    size: [0.93, 1.05, 0.98],
+  },
+  Gnome: { head: 'gnome', hair: 'gnome-hair', iris: '#3f7fae', size: [1.04, 0.97, 1.02] },
+  Goliath: { head: 'goliath', iris: '#8fa9b5', size: [1.05, 1.03, 1.02] },
+  Halfling: {
+    head: 'halfling',
+    hair: 'man-hair',
+    coiled: { hair: 'coils' },
+    iris: '#6b4a2a',
+    size: [1.06, 0.97, 1.02],
+  },
+  Orc: {
+    head: 'orc',
+    hair: 'orc-hair',
+    iris: '#c2702a',
+    size: [1.08, 1.02, 1.04],
+    extras: [['tusks', BONE]],
+  },
+  Tiefling: {
+    head: 'tiefling',
+    hair: 'elf-hair',
+    iris: '#f0b53a',
+    size: [0.95, 1.04, 1],
+    extras: [['horns', '#4a3a36']],
+  },
+  Dragonborn: { head: 'drake', iris: '#f07a1e', size: [1, 1, 1] },
+};
+
+function sculptHead(species: string, b: Build, skin: Inks, coiled: boolean): Group {
   const g = new Group();
-  const hair = b.hair!;
-  grow(g, 'man', skin, null, { roughness: 0.62 });
-  grow(g, 'man-eyes', { main: '#d8d0c0', belly: '#5d7f92', dark: '#0d0b0a' }, null, {
-    roughness: 0.2,
-  });
-  grow(g, 'man-hair', { main: hair, belly: shade(hair, 2), dark: shade(hair, 0.3) }, null, {
-    roughness: 0.7,
-  });
-  return g;
+  const f = FACES[species];
+  const one = (c: string) => ({ main: c, belly: c, dark: shade(c, 0.25) });
+  if (species === 'Dragonborn') {
+    grow(g, 'drake', skin, one(HORN), { roughness: 0.5, defines: { SCALES: '95.0' } });
+    const slit = { main: '#ffd45a', belly: f.iris, dark: '#120a06' };
+    grow(g, 'drake-eyes', slit, null, { roughness: 0.2 });
+  } else {
+    grow(g, (coiled && f.coiled?.head) || f.head, skin, null, { roughness: 0.62 });
+    const eye = {
+      main: species === 'Tiefling' ? '#e0a53a' : '#d8d0c0',
+      belly: coiled ? '#4a2c18' : f.iris,
+      dark: '#0d0b0a',
+    };
+    grow(g, 'man-eyes', eye, null, { roughness: 0.2 });
+  }
+  const hair = b.hair && { main: b.hair, belly: shade(b.hair, 2), dark: shade(b.hair, 0.3) };
+  if (hair && f.hair) {
+    grow(g, (coiled && f.coiled?.hair) || f.hair, hair, null, { roughness: 0.7 });
+    if (species === 'Dwarf') grow(g, 'beard', hair, null, { roughness: 0.7 });
+  }
+  for (const [name, color, metal] of f.extras ?? [])
+    grow(g, name, one(color), null, { metal, roughness: 0.4 });
+  g.scale.set(...f.size);
+  return new Group().add(g);
 }
 
 function buildHead(species: string, b: Build): Group {
@@ -693,7 +771,11 @@ function buildHead(species: string, b: Build): Group {
 export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<GearSlot, Vector3> } {
   const root = new Group();
   const own = SPECIES[spec.species] ?? HUMAN;
-  const b = spec.skin ? { ...own, skin: spec.skin } : own;
+  const tone = hasTones(spec.species) ? TONES[spec.complexion ?? ''] : undefined;
+  const b: Build = { ...own, ...tone, hair: tone?.hair ?? own.hair };
+  if (spec.skin) b.skin = spec.skin;
+  // White hair stays white, whoever has it.
+  if (spec.species === 'Gnome') b.hair = own.hair;
   const cloth = spec.cloth ?? CLASS_CLOTH[spec.cls] ?? '#8a8172';
   const isMagic = (slot: GearSlot) => spec.magic.includes(slot);
   const body = put(root, new Group(), at(0, 0.09, 0));
@@ -713,9 +795,18 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   const shell = light ? LEATHER : mail ? DARK_STEEL : STEEL;
   const robed = ROBED.has(spec.cls) && !heavy;
 
-  // People are sculpted; the other species, and robes, are not yet.
-  const fine = spec.species === 'Human' && !robed && sculptsHave('tunic');
-  const skin = { main: b.skin, belly: tint(b.skin, '#a5382e', 0.55), dark: '#35160f' };
+  // Goblins, the undead and robes are not sculpted yet.
+  const portrait = spec.species in FACES && sculptsHave('man');
+  const fine = portrait && !robed;
+  const flush = tone?.coiled ? 0.4 : 0.55; // deep skin shows less of the blood under it
+  const skin =
+    spec.species === 'Dragonborn'
+      ? { main: b.skin, belly: tint(b.skin, '#e8c987', 0.55), dark: shade(b.skin, 0.18) }
+      : {
+          main: b.skin,
+          belly: tint(b.skin, tone?.coiled ? '#8f453a' : '#a5382e', flush),
+          dark: spec.species === 'Goliath' ? '#38424a' : tint('#35160f', shade(b.skin, 0.1), 0.6),
+        };
   /** One colour for a piece, with a paler trim and a darker strap or groove. */
   const dyed = (c: string): Inks => ({
     main: c,
@@ -966,11 +1057,10 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   }
 
   // Head.
-  const portrait = spec.species === 'Human' && sculptsHave('man');
   if (!portrait) put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
   const head = put(
     root,
-    portrait ? manHead(b, skin) : buildHead(spec.species, b),
+    portrait ? sculptHead(spec.species, b, skin, !!tone?.coiled) : buildHead(spec.species, b),
     on(0, 1.5, 0).add(at(0, 0.125, 0.015)),
   );
   head.scale.setScalar(b.head * 0.88);
