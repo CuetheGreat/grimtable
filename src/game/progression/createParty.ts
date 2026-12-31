@@ -20,6 +20,7 @@ import { applyOriginFeat, applyVersatileFeat } from './originFeats';
 export interface PartyMemberChoice {
   name: string;
   species: string;
+  complexion?: string;
   class: string;
   background: string;
   /** Class-list skill picks -- exact count enforced by the builder. */
@@ -91,9 +92,17 @@ export async function createPartyMember(
   const styleEligible = ['Fighter', 'Paladin', 'Ranger'].includes(choice.class);
   const withStyle =
     choice.fightingStyle && styleEligible
-      ? { ...options, featureState: { ...options.featureState, fightingStyle: choice.fightingStyle } }
+      ? {
+          ...options,
+          featureState: { ...options.featureState, fightingStyle: choice.fightingStyle },
+        }
       : options;
-  return { ...withStyle, subclass: choice.subclass ?? withStyle.subclass, isPlayerCharacter: true };
+  return {
+    ...withStyle,
+    complexion: choice.complexion,
+    subclass: choice.subclass ?? withStyle.subclass,
+    isPlayerCharacter: true,
+  };
 }
 
 /**

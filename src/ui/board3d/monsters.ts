@@ -5,385 +5,258 @@
  * @module ui/board3d/monsters
  */
 
-import {
-  ConeGeometry,
-  CylinderGeometry,
-  Group,
-  Mesh,
-  type MeshStandardMaterial,
-  SphereGeometry,
-  type Vector3,
-} from 'three';
+import { Color, ConeGeometry, CylinderGeometry, Group, type Vector3 } from 'three';
 import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
   buildFigure,
-  dragonHead,
   eyes,
   GROUND,
   HORN,
   hinge,
   limb,
-  lump,
   MELEE,
   OURS,
   piece,
-  plate,
   put,
   shade,
   THEIRS,
-  tube,
-  turned,
 } from '../inventory/figure';
+import { TONES } from '../inventory/complexion';
 import { buildOf } from './bodies';
 import { mix } from './floor';
+import { grow, type Inks, sculpted } from './sculpts';
 
-/** A pair of wings, hinged at the shoulder: a membrane hung from an arm and three long fingers. */
-function wings(parent: Group, y: number, z: number, span: number, color: string, lift = 0.45) {
+const TALON = '#2b2520';
+const WEB = (color: string): Inks => ({
+  main: shade(color, 0.6),
+  belly: mix(color, '#e0a070', 0.3),
+  dark: shade(color, 0.3),
+});
+
+/** A pair of leather wings, hinged at the shoulder. */
+function wings(parent: Group, y: number, z: number, scale: number, hide: Inks, web: Inks) {
   for (const s of [-1, 1]) {
-    const p = (x: number, h: number): [number, number] => [x * span * s, h * span];
-    const tips = [p(1, 0.2), p(0.9, -0.16), p(0.56, -0.34), p(0.05, -0.26)];
-    const wrist = p(0.45, 0.32);
-    const edge: [number, number][] = [p(0, 0.05), wrist];
-    tips.forEach((tip, k) => {
-      if (k) {
-        // The skin hangs slack from one finger to the next.
-        const from = tips[k - 1];
-        for (const t of [0.25, 0.5, 0.75]) {
-          const slack = 0.34 * Math.sin(Math.PI * t);
-          edge.push(
-            [0, 1].map((a) => {
-              const on = from[a] + (tip[a] - from[a]) * t;
-              return on + (wrist[a] - on) * slack;
-            }) as [number, number],
-          );
-        }
-      }
-      edge.push(tip);
-    });
-    const w = plate(edge, 0.012, color);
-    const bone = shade(color, 0.6);
-    limb(w, at(0, 0.03, 0), at(...wrist, 0), 0.03, bone, false, 0.02);
-    for (const tip of tips.slice(0, 3))
-      limb(w, at(...wrist, 0), at(...tip, 0), 0.017, bone, false, 0.006);
     // Swept back, and tilted so the broad side faces a camera that looks down.
+    const w = put(parent, new Group(), at(s * 0.1, y, z), at(-0.75, s * 0.3, s * 0.45));
     w.name = s < 0 ? 'wingR' : 'wingL';
-    put(parent, w, at(s * 0.1, y, z), at(-0.75, s * 0.3, s * lift));
+    w.scale.setScalar(scale);
+    const horn = { main: TALON, belly: HORN, dark: '#3a2f26' };
+    grow(w, 'wing', hide, horn, { mirror: s < 0, defines: { SCALES: '52.0' } });
+    grow(w, 'skin', web, null, { mirror: s < 0, roughness: 0.6 });
   }
 }
 
-/** Four legs, hinged at the hip; diagonal pairs share a name and swing together. */
-function legs(parent: Group, hip: number, spots: [number, number][], r: number, color: string) {
-  spots.forEach(([x, z], i) => {
-    const { child } = hinge(parent, i === 0 || i === 3 ? 'legA' : 'legB', at(x, hip, z));
-    // Fore legs bend forward at the knee, hind legs back at the hock.
-    const knee = at(x * 1.15, hip * 0.55, z + (z > 0 ? 0.03 : -0.07));
-    const foot = at(x * 1.15, 0.12, z + (z > 0 ? 0 : -0.02));
-    limb(child, at(x, hip, z), knee, r * 1.5, color, false, r * 0.8);
-    limb(child, knee, foot, r * 0.78, color, false, r * 0.6);
-    limb(
-      child,
-      at(x * 1.15, 0.12, z),
-      at(x * 1.15, 0.115, z + 0.07),
-      r * 0.8,
-      color,
-      false,
-      r * 0.6,
-    );
-    for (const c of [-1, 0, 1])
-      put(
-        child,
-        piece(new ConeGeometry(r * 0.2, r * 0.8, 6), '#2a241e'),
-        at(x * 1.15 + c * r * 0.42, 0.108, z + 0.07 + r * 0.8),
-        at(1.9, 0, 0),
-      );
-  });
-}
-
-function beast(color: string, horns: boolean): Group {
-  const g = new Group();
-  const dark = shade(color, 0.55);
-  legs(
-    g,
-    0.52,
-    [
-      [-0.12, 0.22],
-      [0.12, 0.22],
-      [-0.12, -0.28],
-      [0.12, -0.28],
-    ],
-    0.05,
-    color,
-  );
-  // Rump, a drawn-up belly, deep chest and neck in one line.
-  tube(
-    g,
-    [
-      at(0, 0.6, -0.4),
-      at(0, 0.64, -0.24),
-      at(0, 0.63, 0),
-      at(0, 0.64, 0.2),
-      at(0, 0.82, 0.36),
-      at(0, 0.96, 0.44),
-    ],
-    [0.1, 0.17, 0.155, 0.205, 0.145, 0.11],
-    color,
-  );
-  // Its hackles.
-  for (let k = 0; k < 11; k++) {
-    const t = k / 10;
-    put(
-      g,
-      piece(new ConeGeometry(0.045, 0.15 - t * 0.05, 5), dark),
-      at(((k % 3) - 1) * 0.035, 0.98 - t * 0.2, 0.34 - t * 0.52),
-      at(-1.05 - t * 0.35, 0, 0),
-    );
-  }
-  const head = lump(36, (v) => {
-    const front = Math.max(0, v.z);
-    const thin = 1 - 0.5 * front ** 1.2;
-    v.set(v.x * 0.118 * thin, v.y * 0.108 * thin - 0.035 * front, v.z * (v.z > 0 ? 0.25 : 0.12));
-  });
-  put(g, piece(head, color), at(0, 1.01, 0.48));
-  put(g, piece(new SphereGeometry(0.026, 10, 8), '#1d1917'), at(0, 0.985, 0.72));
-  limb(g, at(0, 0.925, 0.52), at(0, 0.925, 0.65), 0.036, dark, false, 0.024); // the jaw
-  for (const s of [-1, 1])
-    put(
-      g,
-      piece(new ConeGeometry(0.009, 0.04, 6), HORN),
-      at(s * 0.03, 0.935, 0.68),
-      at(Math.PI, 0, 0),
-    );
-  eyes(g, 1.045, 0.575, 0.066, 0.017);
+function feathers(parent: Group, y: number, z: number, scale: number, down: Inks) {
   for (const s of [-1, 1]) {
-    const ear = put(
-      g,
-      piece(new ConeGeometry(0.042, 0.13, 8), dark),
-      at(s * 0.072, 1.13, 0.43),
-      at(-0.25, 0, -s * 0.3),
-    );
-    ear.scale.z = 0.5;
-    if (horns)
-      tube(
-        g,
-        [at(s * 0.06, 1.08, 0.46), at(s * 0.17, 1.2, 0.42), at(s * 0.22, 1.32, 0.52)],
-        [0.034, 0.026, 0.006],
-        HORN,
-        0.08,
-      );
+    const w = put(parent, new Group(), at(s * 0.1, y, z), at(-0.75, s * 0.3, s * 0.3));
+    w.name = s < 0 ? 'wingR' : 'wingL';
+    w.scale.setScalar(scale);
+    grow(w, 'hawk-wing', down, null, { mirror: s < 0, roughness: 0.85 });
   }
-  tube(g, [at(0, 0.62, -0.38), at(0, 0.58, -0.54), at(0, 0.38, -0.62)], [0.04, 0.062, 0.015], dark);
+}
+
+const FUR: { roughness: number; defines: Record<string, string> } = {
+  roughness: 0.9,
+  defines: { FUR: '1' },
+};
+const TOOTH = { main: TALON, belly: HORN, dark: '#15110e' };
+
+/** Four legs hung at the hip; diagonal pairs share a name and swing together. */
+function legs(g: Group, name: string, fore: Vector3, hind: Vector3, hide: Inks, look = FUR) {
+  for (const s of [-1, 1]) {
+    const mirror = s < 0;
+    const hip = (v: Vector3) => at(s * v.x, v.y, v.z);
+    const front = hinge(g, mirror ? 'legA' : 'legB', hip(fore)).child;
+    grow(front, `${name}-fore`, hide, TOOTH, { ...look, mirror });
+    const back = hinge(g, mirror ? 'legB' : 'legA', hip(hind)).child;
+    grow(back, `${name}-hind`, hide, TOOTH, { ...look, mirror });
+  }
+}
+
+type Spot = [number, number, number];
+type Hunter = 'beast' | 'cat' | 'bear' | 'lizard';
+/** Where each four-legged hunter is hinged, where its eyes sit, and how far its brow is from the wolf's. */
+const HUNTERS: Record<
+  Hunter,
+  {
+    part: string;
+    jaw: [number, number];
+    fore: Spot;
+    hind: Spot;
+    eye: [...Spot, number];
+    brow: [number, number];
+  }
+> = {
+  beast: {
+    part: 'wolf',
+    jaw: [0.94, 0.45],
+    fore: [0.12, 0.6, 0.16],
+    hind: [0.12, 0.54, -0.25],
+    eye: [0.983, 0.558, 0.053, 0.015],
+    brow: [0, 0],
+  },
+  cat: {
+    part: 'cat',
+    jaw: [0.85, 0.45],
+    fore: [0.1, 0.6, 0.155],
+    hind: [0.1, 0.55, -0.26],
+    eye: [0.905, 0.548, 0.046, 0.014],
+    brow: [-0.07, -0.01],
+  },
+  bear: {
+    part: 'bear',
+    jaw: [0.81, 0.48],
+    fore: [0.13, 0.56, 0.17],
+    hind: [0.13, 0.52, -0.26],
+    eye: [0.855, 0.586, 0.052, 0.013],
+    brow: [-0.1, 0.01],
+  },
+  lizard: {
+    part: 'lizard',
+    jaw: [0.375, 0.41],
+    fore: [0.1, 0.35, 0.15],
+    hind: [0.1, 0.35, -0.235],
+    eye: [0.444, 0.466, 0.069, 0.014],
+    brow: [-0.575, -0.05],
+  },
+};
+
+function beast(kind: Hunter, color: string, horns: boolean, name: string): Group {
+  const g = new Group();
+  const { part, jaw, fore, hind, eye, brow } = HUNTERS[kind];
+  const coat = { main: color, belly: mix(color, '#eadbbd', 0.6), dark: shade(color, 0.05) };
+  const skin: typeof FUR =
+    kind === 'lizard'
+      ? { roughness: 0.6, defines: { SCALES: '60.0' } }
+      : { ...FUR, defines: { ...FUR.defines, ...(/tiger/i.test(name) && { STRIPES: '1' }) } };
+  grow(g, part, coat, TOOTH, skin);
+  const mouth = { ...coat, dark: '#6e2a26' };
+  grow(hinge(g, 'jaw', at(0, jaw[0], jaw[1])).child, `${part}-jaw`, mouth, TOOTH, {
+    roughness: 0.6,
+  });
+  legs(g, part, at(...fore), at(...hind), coat, skin);
+  if (horns) put(g, sculpted('rack', TOOTH), at(0, brow[0], brow[1]));
+  if (/\blion|sphinx|manticore|chimera/i.test(name)) {
+    const hair = { main: shade(color, 0.4), belly: color, dark: shade(color, 0.06) };
+    grow(g, 'mane', hair, null, FUR);
+  }
+  if (/saber/i.test(name)) put(g, sculpted('sabers', TOOTH), at(0, 0, 0));
+  eyes(g, ...eye);
   return g;
 }
 
+function horse(color: string, name: string): Group {
+  const g = new Group();
+  // The dark is mane, tail, muzzle and shins; the belly's colour is also the blaze on its face.
+  const coat = /nightmare/i.test(name)
+    ? { main: color, belly: '#5a1410', dark: '#e0581a' }
+    : /unicorn|pegasus/i.test(name)
+      ? { main: color, belly: '#ffffff', dark: '#a9b6c6' }
+      : {
+          main: color,
+          belly: mix(color, '#f0e6d2', /horse|pony/i.test(name) ? 0.7 : 0.25),
+          dark: shade(color, 0.05),
+        };
+  const sleek = { roughness: 0.62, defines: {} };
+  grow(g, 'horse', coat, null, sleek);
+  legs(g, 'horse', at(0.1, 0.64, 0.165), at(0.1, 0.66, -0.25), coat, sleek);
+  if (/unicorn/i.test(name)) put(g, sculpted('spire', TOOTH), at(0, 0, 0));
+  else if (/elk|deer/i.test(name)) put(g, sculpted('antlers', TOOTH), at(0, 0, 0));
+  else if (/goat/i.test(name)) put(g, sculpted('rack', TOOTH), at(0, 0.156, -0.03)); // from the wolf's brow
+  eyes(g, 1.112, 0.464, 0.053, 0.014);
+  return g;
+}
+
+function rat(color: string): Group {
+  const g = new Group();
+  const coat = { main: color, belly: '#c98f82', dark: shade(color, 0.08) };
+  grow(g, 'rat', coat, TOOTH, FUR);
+  legs(g, 'rat', at(0.08, 0.26, 0.13), at(0.11, 0.25, -0.14), coat);
+  eyes(g, 0.304, 0.372, 0.044, 0.012);
+  g.scale.setScalar(1.25);
+  g.position.y = -0.024; // its feet back on the base
+  return g;
+}
+
+/** Sculpted, and hung on the same hinges as everything else. */
 function dragon(color: string): Group {
   const g = new Group();
-  const dark = shade(color, 0.5);
-  legs(
+  const hide = { main: color, belly: mix(color, '#e2c08c', 0.62), dark: shade(color, 0.3) };
+  const horn = { main: TALON, belly: HORN, dark: '#3a2f26' };
+  const scales = { defines: { SCALES: '52.0' } };
+  grow(g, 'body', hide, horn, scales);
+  const eyes = put(
     g,
-    0.5,
-    [
-      [-0.19, 0.2],
-      [0.19, 0.2],
-      [-0.21, -0.2],
-      [0.21, -0.2],
-    ],
-    0.066,
-    color,
+    sculpted('eyes', { main: '#ffd45a', belly: '#f07a1e', dark: '#120a06' }),
+    at(0, 0, 0),
   );
-  // Tail round the edge of the base, body, and neck up and forward: one animal, not a string of beads.
-  const spine = [
-    at(0.5, 0.17, -0.12),
-    at(0.44, 0.17, -0.42),
-    at(0.16, 0.3, -0.54),
-    at(0, 0.52, -0.3),
-    at(0, 0.58, 0),
-    at(0, 0.66, 0.22),
-    at(0, 0.94, 0.24),
-    at(0, 1.2, 0.3),
-    at(0, 1.29, 0.42),
-  ];
-  tube(g, spine, [0.012, 0.035, 0.075, 0.165, 0.2, 0.175, 0.1, 0.078, 0.07], color, 0.025);
-  tube(
-    g,
-    [at(0, 0.47, -0.14), at(0, 0.53, 0.2), at(0, 0.72, 0.31), at(0, 0.94, 0.295)],
-    [0.08, 0.15, 0.1, 0.055],
-    '#a8946a',
-    0.05,
-  );
-  put(g, dragonHead(color), at(0, 1.31, 0.44));
-  for (let k = 0; k < 9; k++) {
-    const t = k / 8;
-    const [y, z] =
-      t < 0.45
-        ? [1.24 - t * 1.0, 0.24 - t * 0.28]
-        : [0.81 - (t - 0.45) * 0.24, 0.02 - (t - 0.45) * 0.62];
-    const fin = put(g, piece(new ConeGeometry(0.035, 0.12, 4), dark), at(0, y, z), at(-0.75, 0, 0));
-    fin.scale.x = 0.45;
+  Object.assign(eyes.material, { emissive: new Color('#a83c08'), emissiveIntensity: 0.5 });
+  grow(hinge(g, 'jaw', at(0, 1.235, 0.47)).child, 'jaw', hide, horn, scales);
+  for (const s of [-1, 1]) {
+    const mirror = s < 0;
+    const fore = hinge(g, mirror ? 'legA' : 'legB', at(s * 0.16, 0.62, 0.15)).child;
+    grow(fore, 'fore', hide, horn, { ...scales, mirror });
+    const hind = hinge(g, mirror ? 'legB' : 'legA', at(s * 0.16, 0.5, -0.22)).child;
+    grow(hind, 'hind', hide, horn, { ...scales, mirror });
   }
-  wings(g, 0.78, -0.02, 0.98, shade(color, 0.72));
+  wings(g, 0.8, 0.02, 1, hide, WEB(color));
   return g;
 }
 
 /** Things that fly for a living stand on a wire, the way flying miniatures do. */
 function winged(color: string): Group {
   const g = new Group();
-  const dark = shade(color, 0.55);
   limb(g, at(0, 0.09, 0), at(0, 0.7, 0), 0.01, '#8d958f');
-  tube(
-    g,
-    [at(0, 0.7, -0.24), at(0, 0.77, -0.06), at(0, 0.86, 0.12), at(0, 0.98, 0.25)],
-    [0.05, 0.125, 0.13, 0.075],
-    color,
-  );
-  put(g, piece(new SphereGeometry(0.085, 18, 14), color), at(0, 1.01, 0.28)).scale.set(
-    0.9,
-    0.92,
-    1.15,
-  );
-  tube(
-    g,
-    [at(0, 1.01, 0.35), at(0, 1.005, 0.43), at(0, 0.955, 0.475)],
-    [0.036, 0.028, 0.004],
-    '#a07c34',
-  );
-  eyes(g, 1.035, 0.345, 0.052, 0.015);
-  wings(g, 0.88, 0.04, 0.76, dark, 0.3);
-  for (const s of [-1, 1])
-    tube(
-      g,
-      [at(s * 0.05, 0.7, 0), at(s * 0.06, 0.58, 0.05), at(s * 0.06, 0.54, 0.13)],
-      [0.03, 0.014, 0.004],
-      '#a07c34',
-    );
-  put(
-    g,
-    plate(
-      [
-        [-0.05, 0],
-        [0.05, 0],
-        [0.13, -0.26],
-        [0.05, -0.3],
-        [-0.05, -0.3],
-        [-0.13, -0.26],
-      ],
-      0.02,
-      dark,
-    ),
-    at(0, 0.74, -0.2),
-    at(1.2, 0, 0),
-  );
+  const down = { main: color, belly: mix(color, '#efe3c8', 0.7), dark: shade(color, 0.06) };
+  grow(g, 'hawk', down, { main: TALON, belly: '#b98a35', dark: '#3a2f26' }, { roughness: 0.85 });
+  feathers(g, 0.88, 0.04, 1, down);
+  eyes(g, 1.026, 0.33, 0.052, 0.014);
+  return g;
+}
+
+function bat(color: string): Group {
+  const g = new Group();
+  limb(g, at(0, 0.09, 0), at(0, 0.75, 0), 0.01, '#8d958f');
+  const coat = { main: color, belly: mix(color, '#e0ab8c', 0.6), dark: shade(color, 0.05) };
+  grow(g, 'bat', coat, TOOTH, FUR);
+  wings(g, 0.86, 0.02, 0.72, coat, WEB(color));
+  eyes(g, 0.98, 0.283, 0.041, 0.013);
   return g;
 }
 
 function serpent(color: string): Group {
   const g = new Group();
-  const dark = shade(color, 0.5);
-  // Tail tip on the ground, two turns of coil, then up.
-  const coil: Vector3[] = [];
-  const thick: number[] = [];
-  for (let k = 0; k <= 15; k++) {
-    const t = k / 15;
-    const a = 0.9 + t * Math.PI * 3.6;
-    const r = 0.36 - 0.14 * t;
-    coil.push(at(Math.cos(a) * r, 0.16 + 0.24 * t, Math.sin(a) * r - 0.03));
-    thick.push(0.015 + 0.09 * Math.min(1, t * 2.4));
-  }
-  coil.push(at(0, 0.6, -0.17), at(0, 0.86, -0.11), at(0, 1.06, 0.02), at(0, 1.15, 0.16));
-  thick.push(0.098, 0.088, 0.075, 0.066);
-  tube(g, coil, thick, color, 0.03);
-  const hood = lump(28, (v) => v.set(v.x * 0.17, v.y * 0.21, v.z * 0.05 - 0.05 * v.x * v.x));
-  put(g, piece(hood, dark), at(0, 0.96, -0.01), at(0.35, 0, 0));
-  const head = lump(32, (v) => {
-    const front = Math.max(0, v.z);
-    v.set(v.x * 0.105 * (1 - 0.4 * front), v.y * 0.066 * (1 - 0.35 * front), v.z * 0.17);
-  });
-  put(g, piece(head, color), at(0, 1.165, 0.24));
-  eyes(g, 1.195, 0.315, 0.064, 0.015);
-  for (const s of [-1, 1])
-    put(
-      g,
-      piece(new ConeGeometry(0.009, 0.075, 6), HORN),
-      at(s * 0.036, 1.095, 0.355),
-      at(Math.PI, 0, 0),
-    );
+  const hide = { main: color, belly: mix(color, '#ead9a8', 0.65), dark: shade(color, 0.07) };
+  const fang = { main: HORN, belly: HORN, dark: HORN };
+  const scales = { roughness: 0.45, defines: { SCALES: '44.0' } };
+  grow(g, 'snake', hide, fang, scales);
+  const mouth = { ...hide, dark: '#8c2f2f' };
+  grow(hinge(g, 'jaw', at(0, 1.17, 0.17)).child, 'snake-jaw', mouth, fang, { roughness: 0.45 });
+  eyes(g, 1.186, 0.252, 0.055, 0.014);
   return g;
 }
 
 function crawler(color: string): Group {
   const g = new Group();
-  const dark = shade(color, 0.6);
-  const belly = lump(40, (v) => {
-    const hairs = 1 + 0.035 * Math.sin(v.y * 31) * Math.sin(Math.atan2(v.x, v.z) * 17);
-    v.set(v.x * 0.24 * hairs, v.y * 0.2 * hairs, v.z * 0.29 * hairs);
-  });
-  put(g, piece(belly, color), at(0, 0.47, -0.22), at(0.2, 0, 0));
-  put(g, piece(new SphereGeometry(0.15, 18, 14), dark), at(0, 0.41, 0.13)).scale.set(1, 0.72, 1.15);
-  put(g, piece(new SphereGeometry(0.095, 16, 12), dark), at(0, 0.42, 0.3));
-  eyes(g, 0.475, 0.37, 0.045, 0.014);
-  eyes(g, 0.445, 0.395, 0.02, 0.012);
-  for (const s of [-1, 1]) {
-    for (const [a, reach] of [
-      [0.95, 0.44],
-      [0.3, 0.46],
-      [-0.3, 0.46],
-      [-0.95, 0.44],
-    ]) {
-      const dir = at(Math.cos(a) * s, 0, Math.sin(a));
-      const knee = dir
-        .clone()
-        .multiplyScalar(reach * 0.72)
-        .setY(0.66);
-      const foot = dir
-        .clone()
-        .multiplyScalar(reach * 1.18)
-        .setY(0.12);
-      limb(g, dir.clone().multiplyScalar(0.1).setY(0.42), knee, 0.036, dark, false, 0.026);
-      limb(g, knee, foot, 0.027, dark, false, 0.008);
-    }
-    put(
-      g,
-      piece(new ConeGeometry(0.022, 0.13, 8), '#3a2c22'),
-      at(s * 0.045, 0.36, 0.39),
-      at(1.9, 0, -s * 0.25),
-    );
-  }
+  const shell = { main: color, belly: mix(color, '#e6c98a', 0.65), dark: shade(color, 0.06) };
+  const horn = { main: TALON, belly: HORN, dark: '#15110e' };
+  grow(g, 'spider', shell, horn, { roughness: 0.6 });
+  for (const s of [-1, 1]) grow(g, 'spider-legs', shell, horn, { mirror: s < 0, roughness: 0.55 });
+  // Two big, two small above, two out at the side.
+  eyes(g, 0.475, 0.288, 0.03, 0.017);
+  eyes(g, 0.512, 0.262, 0.024, 0.011);
+  eyes(g, 0.49, 0.262, 0.064, 0.011);
   return g;
 }
 
-function blob(color: string): Group {
+/** `fed` leaves what it has eaten showing. */
+function blob(color: string, fed: boolean): Group {
   const g = new Group();
-  const lit = shade(color, 1.2);
-  g.add(
-    turned(
-      [
-        [0.46, 0.09],
-        [0.45, 0.2],
-        [0.36, 0.44],
-        [0.27, 0.66],
-        [0.15, 0.82],
-        [0, 0.88],
-      ],
-      color,
-    ),
-  );
-  for (const [x, y, z, r] of [
-    [-0.3, 0.26, 0.22, 0.17],
-    [0.32, 0.24, 0.12, 0.19],
-    [0.12, 0.22, -0.32, 0.18],
-  ])
-    put(g, piece(new SphereGeometry(r, 14, 10), color), at(x, y, z));
-  for (const [x, y, z, r] of [
-    [-0.1, 0.72, 0.17, 0.05],
-    [0.2, 0.48, 0.27, 0.06],
-    [-0.24, 0.5, 0.2, 0.04],
-  ])
-    put(g, piece(new SphereGeometry(r, 10, 8), lit), at(x, y, z));
-  eyes(g, 0.62, 0.29, 0.09, 0.03);
-  // Wet through.
-  g.traverse((o) => {
-    if (o instanceof Mesh) (o.material as MeshStandardMaterial).roughness = 0.22;
-  });
+  const slime = { main: color, belly: mix(color, '#f4ffd8', 0.45), dark: shade(color, 0.12) };
+  const bone = { main: HORN, belly: HORN, dark: HORN };
+  grow(g, 'ooze', slime, fed ? bone : null, { roughness: 0.18 });
+  eyes(put(g, new Group(), at(0.02, 0, 0)), 0.86, 0.25, 0.06, 0.026); // its head is off centre
   return g;
 }
 
@@ -413,10 +286,15 @@ function person(look: CreatureLook, color: string, giant: boolean, base: string)
             : look.type === 'humanoid'
               ? 'Goblin'
               : 'Tiefling';
+  const tones = Object.keys(TONES);
   return buildFigure({
     species: kin,
     cls: '',
-    skin: human ? '#c0906a' : color,
+    // Any people come in every complexion; the same creature always has the same one.
+    complexion: human
+      ? tones[[...look.name].reduce((n, c) => n + c.charCodeAt(0), 0) % tones.length]
+      : undefined,
+    skin: human ? undefined : color,
     cloth: human ? color : mix(color, '#4b3b2c', 0.72),
     base,
     weapon: held.find((a) => a in MELEE) ?? (giant ? 'greatclub' : undefined),
@@ -451,19 +329,25 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
     put(root, piece(new CylinderGeometry(0.5, 0.54, 0.09, 40), base), at(0, 0.045, 0));
     put(root, piece(new CylinderGeometry(0.46, 0.46, 0.005, 40), GROUND), at(0, 0.092, 0));
     const make = () =>
-      b.body === 'beast'
-        ? beast(b.color, b.horns)
-        : b.body === 'dragon'
-          ? dragon(b.color)
-          : b.body === 'winged'
-            ? winged(b.color)
-            : b.body === 'serpent'
-              ? serpent(b.color)
-              : b.body === 'crawler'
-                ? crawler(b.color)
-                : b.body === 'blade'
-                  ? blade()
-                  : blob(b.color);
+      b.body in HUNTERS
+        ? beast(b.body as Hunter, b.color, b.horns, look.name)
+        : b.body === 'horse'
+          ? horse(b.color, look.name)
+          : b.body === 'rat'
+            ? rat(b.color)
+            : b.body === 'bat'
+              ? bat(b.color)
+              : b.body === 'dragon'
+                ? dragon(b.color)
+                : b.body === 'winged'
+                  ? winged(b.color)
+                  : b.body === 'serpent'
+                    ? serpent(b.color)
+                    : b.body === 'crawler'
+                      ? crawler(b.color)
+                      : b.body === 'blade'
+                        ? blade()
+                        : blob(b.color, look.type === 'ooze');
     if (b.swarm)
       for (const [x, z, turn] of [
         [0, 0.24, 0],
@@ -476,13 +360,12 @@ export function buildMonster(look: CreatureLook, foe: boolean): Group {
       }
     else root.add(make());
   }
-  if (b.wings && b.body !== 'dragon')
-    wings(
-      root,
-      b.body === 'beast' ? 0.8 : 1.3,
-      b.body === 'beast' ? 0 : -0.16,
-      0.8,
-      shade(b.color, 0.7),
-    );
+  if (b.wings && b.body !== 'dragon') {
+    const four = b.body in HUNTERS || b.body === 'horse';
+    const hide = { main: b.color, belly: HORN, dark: shade(b.color, 0.3) };
+    const [y, z] = four ? [0.74, 0.08] : [1.3, -0.16];
+    if (look.type === 'celestial' || /griff/i.test(look.name)) feathers(root, y, z, 1, hide);
+    else wings(root, y, z, 0.75, hide, WEB(b.color));
+  }
   return root;
 }

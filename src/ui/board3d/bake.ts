@@ -36,12 +36,13 @@ export function bake(node: Object3D): void {
           const g = source.index ? source.toNonIndexed() : source.clone();
           g.applyMatrix4(new Matrix4().multiplyMatrices(home, child.matrixWorld));
           for (const name of Object.keys(g.attributes))
-            if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+            if (!['position', 'normal', 'color'].includes(name)) g.deleteAttribute(name);
           const n = g.attributes.position.count;
           const rgb = new Float32Array(n * 3);
           for (let i = 0; i < n; i++) m.color.toArray(rgb, i * 3);
-          g.setAttribute('color', new BufferAttribute(rgb, 3));
-          const key = `${m.metalness}/${m.emissiveIntensity}/${'MAIL' in m.defines!}`;
+          // A sculpt already has its colours; the rest take their material's.
+          if (!m.vertexColors) g.setAttribute('color', new BufferAttribute(rgb, 3));
+          const key = `${m.metalness}/${m.roughness}/${m.emissiveIntensity}/${Object.keys(m.defines!)}`;
           const bucket = buckets.get(key) ?? { parts: [], material: m.clone() };
           // A clone leaves these behind.
           bucket.material.onBeforeCompile = m.onBeforeCompile;

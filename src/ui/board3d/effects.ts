@@ -10,14 +10,22 @@ import {
   BoxGeometry,
   Color,
   ConeGeometry,
+  CustomBlending,
   CylinderGeometry,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
   Object3D,
   OctahedronGeometry,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  PlaneGeometry,
   PointLight,
+  ShaderMaterial,
   SphereGeometry,
+  Texture,
   TorusGeometry,
   Vector3,
   type BufferGeometry,
@@ -94,6 +102,60 @@ const STYLES: Record<string, Style> = {
 };
 const PHYSICAL = new Set(['slashing', 'piercing', 'bludgeoning', 'damage']);
 
+/** Breath that billows: the edge of the flame, its body, its heart, and what it leaves in the air. */
+// Overlapping puffs add up to about 1.3x these inks: only fire is pale enough to burn out to white.
+const BREATHS: Record<string, [string, string, string, string]> = {
+  fire: ['#b3200a', '#ff7a1c', '#fff0b0', '#1c1613'],
+  cold: ['#12356b', '#2f6ea8', '#86bfe2', '#6f93b0'],
+  acid: ['#2a4d08', '#6fa61c', '#c4dc6a', '#35411c'],
+  poison: ['#2a441a', '#5a8038', '#a9bd78', '#47562f'],
+};
+export const billows = (type?: string): boolean => !!type && type.toLowerCase() in BREATHS;
+
+const PUFF_VERTEX = `
+  attribute vec3 aim;
+  attribute vec4 when; // born, lasts, how big, which way up
+  uniform float now;
+  uniform vec3 mouth;
+  varying vec2 at;
+  varying float age;
+  void main() {
+    age = (now - when.x) / when.y;
+    float gone = 1.0 - pow(1.0 - clamp(age, 0.0, 1.0), 2.2);
+    vec3 p = mix(mouth, aim, when.w >= 0.0 ? gone : 1.0);
+    p.y += 0.35 * age * age;
+    float size = age <= 0.0 || age >= 1.0 ? 0.0 : when.z * (when.w >= 0.0 ? 0.22 + 0.78 * gone : 0.6 + 0.4 * gone);
+    float c = cos(when.w), s = sin(when.w);
+    vec4 seen = viewMatrix * vec4(p, 1.0);
+    seen.xy += mat2(c, s, -s, c) * position.xy * size;
+    at = uv;
+    gl_Position = projectionMatrix * seen;
+  }`;
+const PUFF_FRAGMENT = `
+  uniform sampler2D sheet;
+  uniform vec3 inks[4];
+  varying vec2 at;
+  varying float age;
+  vec2 frame(float n) {
+    vec2 cell = vec2(mod(n, 6.0), 5.0 - floor(n / 6.0));
+    vec2 uv = (cell + clamp(at, 0.01, 0.99)) / 6.0;
+    return vec2(texture2D(sheet, vec2(uv.x * 0.5, uv.y)).g, texture2D(sheet, vec2(uv.x * 0.5 + 0.5, uv.y)).g);
+  }
+  void main() {
+    float n = clamp(age, 0.0, 1.0) * 34.0;
+    vec2 seen = mix(frame(floor(n)), frame(floor(n) + 1.0), fract(n));
+    float edge = smoothstep(0.5, 0.18, length(at - 0.5)); // never a square corner
+    float cool = 1.0 - 0.75 * smoothstep(0.1, 0.85, age);
+    float heat = pow(seen.x, 1.8) * edge * cool;
+    float soot = clamp((seen.y - 0.2) * 1.7, 0.0, 1.0) * edge * smoothstep(0.25, 0.6, age) * (1.0 - smoothstep(0.7, 1.0, age));
+    vec3 glow = mix(inks[0], inks[1], smoothstep(0.05, 0.4, heat));
+    glow = mix(glow, inks[2], smoothstep(0.5, 0.9, heat));
+    float flame = smoothstep(0.0, 0.7, heat);
+    // Flame mostly adds its light, so it is hottest where it is thickest; soot only gets in the way.
+    gl_FragColor = vec4(glow * flame * 0.4 + inks[3] * soot * 0.85, flame * 0.3 + soot * 0.85 * (1.0 - flame));
+    #include <colorspace_fragment>
+  }`;
+
 /** `arcane` stands for magic with no damage type: charms, holds, curses. */
 export const styleOf = (type?: string): Style =>
   !type ? STYLES.arcane : (STYLES[type.toLowerCase()] ?? PLAIN);
@@ -107,7 +169,9 @@ export type Tracker = (
   end?: () => void,
 ) => void;
 
-export function makeEffects(scene: Scene, track: Tracker) {
+export function makeEffects(scene: Scene, track: Tracker, fire: TexImageSource) {
+  const sheet = new Texture(fire);
+  sheet.needsUpdate = true;
   // One light, always there: adding lights mid-fight would recompile every material.
   const glow = new PointLight('#ffffff', 0, 9, 1.6);
   scene.add(glow);
@@ -137,6 +201,7 @@ export function makeEffects(scene: Scene, track: Tracker) {
         scene.remove(mesh);
         (mesh.material as MeshBasicMaterial).dispose();
         if (mesh instanceof InstancedMesh) mesh.dispose();
+        else if (mesh.geometry instanceof InstancedBufferGeometry) mesh.geometry.dispose();
       },
     );
   };
@@ -251,6 +316,83 @@ export function makeEffects(scene: Scene, track: Tracker) {
     });
   };
 
+  /**
+   * A stream from `mouth` that spreads over `squares` for `ms`, and flares up on each as it gets
+   * there. `mouth` is asked for when the stream starts, once whoever breathes is in position.
+   */
+  const breath = (
+    mouth: () => Vector3,
+    squares: Vector3[],
+    type: string,
+    wait: number,
+    ms: number,
+  ) => {
+    const inks = BREATHS[type.toLowerCase()].map((c) => new Color(c));
+    const stream = 150;
+    const count = stream + squares.length;
+    const puffs = new InstancedBufferGeometry();
+    const card = new PlaneGeometry(1, 1);
+    puffs.index = card.index;
+    for (const name of ['position', 'uv']) puffs.setAttribute(name, card.getAttribute(name));
+    puffs.instanceCount = count;
+    const aim = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    const when = new InstancedBufferAttribute(new Float32Array(count * 4), 4);
+    puffs.setAttribute('aim', aim).setAttribute('when', when);
+    const material = new ShaderMaterial({
+      uniforms: {
+        sheet: { value: sheet },
+        inks: { value: inks },
+        now: { value: 0 },
+        mouth: { value: new Vector3() },
+      },
+      vertexShader: PUFF_VERTEX,
+      fragmentShader: PUFF_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: CustomBlending,
+      blendSrc: OneFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+    });
+    const from = new Vector3();
+    let begun = false;
+    const begin = () => {
+      begun = true;
+      from.copy(mouth());
+      const reach = Math.max(...squares.map((s) => s.distanceTo(from)));
+      const pour = ms * 0.5;
+      for (let i = 0; i < stream; i++) {
+        const to = squares[Math.floor(Math.random() * squares.length)];
+        const far = to.distanceTo(from) / reach;
+        aim.setXYZ(
+          i,
+          to.x + Math.random() - 0.5,
+          to.y + 0.3 + Math.random() * 0.7,
+          to.z + Math.random() - 0.5,
+        );
+        when.setXYZW(i, (i / stream) * pour, ms * 0.48, 1.5 + 1.7 * far, Math.random() * 6.28);
+      }
+      squares.forEach((s, k) => {
+        const i = stream + k;
+        aim.setXYZ(i, s.x, s.y + 0.6, s.z);
+        const late = (s.distanceTo(from) / reach) * ms * 0.3 + Math.random() * 60;
+        when.setXYZW(i, late, ms * 0.62, 2.6, -0.01 - Math.random() * 6.28);
+      });
+    };
+    show(new Mesh(puffs, material), wait, ms, (t) => {
+      if (!begun) begin();
+      // The head is still moving while it pours, and the stream stays with it.
+      if (t < 0.5) (material.uniforms.mouth.value as Vector3).copy(mouth());
+      material.uniforms.now.value = t * ms;
+    });
+    const color = new Color(BREATHS[type.toLowerCase()][1]);
+    track(wait, ms, (t) => {
+      glow.color.copy(color);
+      glow.position.copy(from).lerp(squares[squares.length >> 1], Math.min(1, t * 2));
+      glow.position.y += 0.7;
+      glow.intensity = 34 * Math.min(1, t * 6) * (1 - t) * (0.85 + 0.15 * Math.sin(t * 70));
+    });
+  };
+
   /** Something thrown: an arrow, or a ball of whatever it is trailing itself behind. */
   const missile = (from: Vector3, to: Vector3, type: string, wait: number, ms: number, arc = 0) => {
     const plain = isPhysical(type);
@@ -283,6 +425,7 @@ export function makeEffects(scene: Scene, track: Tracker) {
     scatter,
     zap,
     beam,
+    breath,
     missile,
     /** A single hit of `type` on whoever is at `at`. */
     hit(at: Vector3, type: string | undefined, wait: number, scale = 1) {
@@ -295,5 +438,6 @@ export function makeEffects(scene: Scene, track: Tracker) {
     dark() {
       glow.intensity = 0;
     },
+    dispose: () => sheet.dispose(),
   };
 }

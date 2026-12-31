@@ -61,7 +61,7 @@ import {
   type FigureSpec,
 } from '../inventory/figure';
 import { bake } from './bake';
-import { makeEffects, styleOf } from './effects';
+import { billows, makeEffects, styleOf } from './effects';
 import { buildGround, buildRim, LIFT, RIM } from './ground';
 import { buildMonster } from './monsters';
 import { buildDie } from './die';
@@ -234,7 +234,18 @@ const scaleOf = (p: Piece) => {
 };
 
 /** The parts of a pose that a movement sets and hands back when it is done. */
-const REST = { push: 0, side: 0, hop: 0, pitch: 0, sway: 0, gait: 0, armR: 0, armL: 0, flap: 0 };
+const REST = {
+  push: 0,
+  side: 0,
+  hop: 0,
+  pitch: 0,
+  sway: 0,
+  gait: 0,
+  armR: 0,
+  armL: 0,
+  flap: 0,
+  jaw: 0,
+};
 type Figure = typeof REST & {
   key: string;
   root: Group;
@@ -899,6 +910,7 @@ export function mountBoard(
       for (const o of f.joints.get(name) ?? []) o.rotation.x = sign * f.stride * f.gait;
     for (const o of f.joints.get('armR') ?? []) o.rotation.x = f.armR - f.stride * f.gait * 0.5;
     for (const o of f.joints.get('armL') ?? []) o.rotation.x = f.armL + f.stride * f.gait * 0.5;
+    for (const o of f.joints.get('jaw') ?? []) o.rotation.x = 0.1 + f.jaw;
     for (const o of f.joints.get('wingL') ?? []) o.rotation.z = 0.4 + f.flap;
     for (const o of f.joints.get('wingR') ?? []) o.rotation.z = -0.4 - f.flap;
   };
@@ -986,7 +998,7 @@ export function mountBoard(
   const track = (wait: number, ms: number, run: (t: number) => void, end?: () => void) =>
     tracks.push({ from: performance.now() + wait, ms, run, end });
 
-  const effects = makeEffects(scene, track);
+  const effects = makeEffects(scene, track, kit.fire);
   /** The same colours, but what is made of stone looks it. */
   const dressed = (name: string) =>
     name === 'line-lit' || name === 'slab-2' ? mix(color(name), '#94897a', 0.5) : color(name);
@@ -1159,8 +1171,10 @@ export function mountBoard(
     caught = new Set(e.targets);
     const p = mid(by);
     const type = e.helpful ? 'heal' : e.damageType;
-    const wind = 230 * pace;
     const squares = (e.area?.squares ?? []).filter((s) => !wallSet.has(s.y * W + s.x));
+    const breath =
+      (e.form === 'cone' || e.form === 'line') && billows(type) && squares.length ? type! : null;
+    const wind = (breath ? 420 : 230) * pace;
     const spot = (s: Square) => at(s.x + 0.5, groundY(s.x, s.y) + 0.12, s.y + 0.5);
     const victims = e.targets.flatMap((id) => {
       const q = pieces.find((x) => x.id === id);
@@ -1177,17 +1191,38 @@ export function mountBoard(
       if (to.distanceTo(p) > 0.6) from.facing = bearing(p, to);
     }
     const arms = from.joints.has('armR');
-    track(
-      0,
-      wind + fly + 260 * pace,
-      (t) => {
-        const up = Math.min(1, t * 3) * Math.min(1, (1 - t) * 3);
-        from.armL = from.armR = -2.3 * up;
-        from.pitch = (arms ? -0.08 : t < 0.35 ? -0.3 : 0.24) * up;
-        from.flap = 0.6 * up;
-      },
-      () => Object.assign(from, REST),
-    );
+    const pour = 1150 * pace;
+    if (breath && !arms) {
+      // Rear back, then lean into it with the jaws wide for as long as it lasts.
+      track(0, wind, (t) => {
+        from.pitch = -0.32 * Math.sin((t * Math.PI) / 2);
+        from.flap = 0.7 * t;
+        from.jaw = 0.15 * t;
+      });
+      track(
+        wind,
+        pour * 0.75,
+        (t) => {
+          const out = Math.min(1, t * 7) * Math.min(1, (1 - t) * 4);
+          from.pitch = -0.32 * Math.max(0, 1 - t * 7) + 0.2 * out;
+          from.push = 0.12 * out;
+          from.flap = 0.7 - 0.9 * out;
+          from.jaw = 0.55 * out;
+        },
+        () => Object.assign(from, REST),
+      );
+    } else
+      track(
+        0,
+        wind + fly + 260 * pace,
+        (t) => {
+          const up = Math.min(1, t * 3) * Math.min(1, (1 - t) * 3);
+          from.armL = from.armR = -2.3 * up;
+          from.pitch = (arms ? -0.08 : t < 0.35 ? -0.3 : 0.24) * up;
+          from.flap = 0.6 * up;
+        },
+        () => Object.assign(from, REST),
+      );
     if (!squares.length) {
       for (const { q, f } of victims) effects.hit(over(mid(q), f.tall * 0.3), type, wind, 1.15);
       return { impact: wind, total: wind + 200 * pace };
@@ -1198,6 +1233,21 @@ export function mountBoard(
     const heart = thrown ? centre : p;
     const reach = Math.max(1, ...squares.map((s) => spot(s).distanceTo(heart)));
     const sweep = Math.min(420, reach * 55) * pace;
+    if (breath) {
+      const jaw = from.joints.get('jaw')?.[0];
+      effects.breath(
+        () => jaw?.localToWorld(at(0, -0.02, 0.24)) ?? over(p, from.tall * 0.7),
+        squares.map(spot),
+        breath,
+        start,
+        pour,
+      );
+      if (squares.length > 12)
+        track(start, pour * 0.6, (t) => {
+          jolt = t < 1 ? Math.sin(t * 90) * 0.035 * (1 - t) : 0;
+        });
+      return { impact: start + pour * 0.3, total: start + pour * 0.8 };
+    }
     // A wave is one thing passing over every square; anything else breaks out on each of them.
     if (styleOf(type).motion === 'ring')
       effects.scatter([{ at: over(heart, 0.12), delay: 0 }], type, start, reach * 1.3);
@@ -1548,6 +1598,7 @@ export function mountBoard(
       discard(scene);
       for (const t of [texture, around, courses, top.bumpMap]) t?.dispose();
       light.dispose();
+      effects.dispose();
       renderer.dispose();
     },
   };

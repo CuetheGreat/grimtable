@@ -88,6 +88,7 @@ export function figureSpec(pc: Character): FigureSpec {
   const armor = base('armor');
   return {
     species: pc.race ?? '',
+    complexion: pc.complexion,
     cls: pc.characterClass ?? '',
     weapon: weaponStatsFor(base('weapon') ?? '')?.name.toLowerCase(),
     ranged: weaponStatsFor(base('ranged') ?? '')?.name.toLowerCase(),
@@ -135,8 +136,9 @@ function Figure({ pc, side }: { pc: Character; side: 'front' | 'back' }) {
         );
       }
     };
-    import('./figure')
-      .then((m) => {
+    const people = import('../board3d/sculpts').then((m) => m.loadPeople());
+    Promise.all([import('./figure'), people.catch(() => {})]) // without them, the plain figure
+      .then(([m]) => {
         if (gone) return;
         handle = m.mountFigure(canvas, drawLines);
         setFigure(handle);

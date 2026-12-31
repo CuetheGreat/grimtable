@@ -15,7 +15,6 @@ import {
   ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
-  DoubleSide,
   ExtrudeGeometry,
   Group,
   HemisphereLight,
@@ -23,7 +22,6 @@ import {
   LatheGeometry,
   Mesh,
   type Material,
-  MeshStandardMaterial,
   NeutralToneMapping,
   Object3D,
   PCFShadowMap,
@@ -42,10 +40,17 @@ import {
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GearSlot } from '../../game/loot/equipment';
+import { grow, type Inks, sculptsHave } from '../board3d/sculpts';
+import { hasTones, TONES } from './complexion';
+import { BRASS, DARK_STEEL, GLOW, paint, STEEL } from './paint';
+
+export { paint } from './paint';
 
 /** What the miniature shows. Item names are the game's own; unknown ones are simply not drawn. */
 export interface FigureSpec {
   species: string;
+  /** A name from `TONES`; without one, the species' usual skin. */
+  complexion?: string;
   cls: string;
   /** Mundane pieces, by SRD name in lowercase ("greatsword", "chain mail"). */
   weapon?: string;
@@ -115,12 +120,9 @@ const SPECIES: Record<string, Build> = {
   Tiefling: { height: 1.01, width: 0.95, head: 0.97, skin: '#b0505a', hair: '#2b2230' },
 };
 
-const STEEL = '#bfc6bd';
-const DARK_STEEL = '#8d958f';
 const LEATHER = '#8b5a34';
 const DARK_LEATHER = '#5b3c26';
 const WOOD = '#8a6238';
-const BRASS = '#e0b23e';
 const BONE = '#efe9d6';
 export const HORN = '#cfc4a4';
 /** What a miniature's base is topped with. */
@@ -128,80 +130,43 @@ export const GROUND = '#5d584d';
 /** The rim of a base, by whose side its miniature is on. */
 export const OURS = '#d6ccb2';
 export const THEIRS = '#8f3327';
-const GLOW = '#8fd8ff';
 
-const ROBED = new Set(['Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard']);
+const GILT = '#d2a548';
+/** What each robed class wears over its robe: the sculpt, its colour, and its embroidery. */
+const VESTMENTS: Record<string, [name: string, color: string, trim?: string][]> = {
+  Cleric: [
+    ['stole', '#97352b', GILT],
+    ['sunburst', BRASS],
+  ],
+  Druid: [
+    ['pelt', '#6d4a2d', '#b08a5c'],
+    ['brooch', BRASS],
+  ],
+  Sorcerer: [
+    ['collar', '#4a1826', GILT],
+    ['brooch', BRASS],
+  ],
+  Warlock: [
+    ['cowl', '#2c2140'],
+    ['brooch', BRASS],
+  ],
+  Wizard: [
+    ['mantle', '#22325f', GILT],
+    ['brooch', BRASS],
+  ],
+};
+const ROBED = new Set(Object.keys(VESTMENTS));
 const HEAVY = new Set(['plate armor', 'splint armor', 'chain mail', 'ring mail']);
 const LIGHT = new Set(['leather armor', 'studded leather armor', 'padded armor', 'hide armor']);
-
-const METAL = new Set([STEEL, DARK_STEEL, BRASS, '#aeb6ad']);
-
-/** Uneven colour and polish all over, so nothing looks moulded in plastic. */
-function weather(shader: { vertexShader: string; fragmentShader: string }): void {
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vRaw;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRaw = position;');
-  shader.fragmentShader = shader.fragmentShader
-    .replace(
-      '#include <common>',
-      `#include <common>
-      varying vec3 vRaw;
-      float speck(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-      float cloud(vec3 p) {
-        vec3 i = floor(p), f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        vec2 o = vec2(0.0, 1.0);
-        return mix(
-          mix(mix(speck(i), speck(i + o.yxx), f.x), mix(speck(i + o.xyx), speck(i + o.yyx), f.x), f.y),
-          mix(mix(speck(i + o.xxy), speck(i + o.yxy), f.x), mix(speck(i + o.xyy), speck(i + 1.0), f.x), f.y),
-          f.z);
-      }`,
-    )
-    .replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      float wear = 0.55 * cloud(vRaw * 9.0) + 0.3 * cloud(vRaw * 31.0) + 0.15 * cloud(vRaw * 90.0);
-      diffuseColor.rgb *= 0.66 + 0.6 * wear;
-      #ifdef USE_MAP // scenery comes in toy colours
-        diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 0.5);
-      #endif
-      #ifdef MAIL
-        vec2 row = vec2((vRaw.x + vRaw.z) * 42.0, vRaw.y * 58.0);
-        row.x += 0.5 * mod(floor(row.y), 2.0);
-        float link = smoothstep(0.22, 0.05, abs(length(fract(row) - 0.5) - 0.32));
-        // Too small to see from across the table: settle on the average.
-        link = mix(0.55, link, clamp(1.4 - 2.0 * fwidth(row.y), 0.0, 1.0));
-        diffuseColor.rgb *= 0.3 + 0.85 * link;
-      #endif`,
-    )
-    .replace(
-      '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>
-      roughnessFactor = clamp(roughnessFactor + (wear - 0.5) * 0.5, 0.2, 1.0);`,
-    );
-}
 
 export const shade = (color: string, k: number) =>
   `#${new Color(color).multiplyScalar(k).getHexString()}`;
 
-export const at = (x: number, y: number, z: number) => new Vector3(x, y, z);
+/** `color` with `k` of `other` mixed in. */
+const tint = (color: string, other: string, k: number) =>
+  `#${new Color(color).lerp(new Color(other), k).getHexString()}`;
 
-/** `mail` looks like rings linked together rather than a sheet. */
-export function paint(color: string, magic = false, mail = false): MeshStandardMaterial {
-  const metal = METAL.has(color);
-  const material = new MeshStandardMaterial({
-    color,
-    side: DoubleSide,
-    metalness: metal ? 0.85 : 0,
-    roughness: metal ? 0.42 : 0.84,
-    ...(magic ? { emissive: new Color(GLOW), emissiveIntensity: 0.42 } : {}),
-  });
-  const { h, s, l } = material.color.getHSL({ h: 0, s: 0, l: 0 });
-  if (!metal) material.color.setHSL(h, s * 0.72, l * 0.86); // pigment, not ink
-  if (mail) material.defines = { ...material.defines, MAIL: '' };
-  material.onBeforeCompile = weather;
-  return material;
-}
+export const at = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
 /** One painted piece. */
 export function piece(geometry: BufferGeometry, color: string, magic = false): Mesh {
@@ -452,12 +417,40 @@ const block = (w: number, h: number, magic: boolean) =>
     magic,
   );
 
-export const MELEE: Record<string, (magic: boolean) => Group> = {
+/** A sculpted weapon: its haft and grip, then its metal. Null until the sculpts are loaded. */
+function armed(name: string, magic: boolean, haft = WOOD): Group | null {
+  const key = name.replace(' ', '-');
+  const metal = `${key}-metal`;
+  if (!sculptsHave(key)) return null;
+  const g = new Group();
+  grow(g, key, { main: haft, belly: DARK_LEATHER, dark: shade(haft, 0.3) }, null, {
+    roughness: 0.7,
+    magic: magic && !sculptsHave(metal),
+  });
+  if (sculptsHave(metal))
+    grow(g, metal, { main: STEEL, belly: BRASS, dark: DARK_STEEL }, null, {
+      metal: true,
+      roughness: 0.3,
+      magic,
+    });
+  return g;
+}
+
+/** Plain shapes, for when the sculpts could not be loaded. */
+const PLAIN: Record<string, (magic: boolean) => Group> = {
   dagger: (m) => sword(0.3, 0.05, m),
   shortsword: (m) => sword(0.5, 0.065, m),
   scimitar: (m) => sword(0.62, 0.07, m, 0.07),
   rapier: (m) => sword(0.78, 0.034, m),
-  longsword: (m) => sword(0.76, 0.075, m),
+  longsword: (m) => {
+    if (!sculptsHave('blade')) return sword(0.76, 0.075, m);
+    const g = new Group();
+    const plain = (c: string) => ({ main: c, belly: c, dark: c });
+    grow(g, 'blade', plain(STEEL), null, { metal: true, roughness: 0.25, magic: m });
+    grow(g, 'hilt', plain(BRASS), null, { metal: true, roughness: 0.38 });
+    grow(g, 'grip', plain(DARK_LEATHER), null, { roughness: 0.6 });
+    return g;
+  },
   greatsword: (m) => sword(1.02, 0.105, m),
   handaxe: (m) => hafted(0.36, axeHead(0.12, m)),
   battleaxe: (m) => hafted(0.58, axeHead(0.18, m)),
@@ -506,6 +499,8 @@ export const MELEE: Record<string, (magic: boolean) => Group> = {
     return hafted(0.18, hook, 0.32);
   },
   spear: (m) => polearm([lifted(spike(0.22, m), 0.1)]),
+  pike: (m) => polearm([lifted(spike(0.22, m), 0.1)], 1.18),
+  lance: (m) => polearm([lifted(spike(0.16, m), 0.07)], 1.18),
   javelin: (m) => polearm([lifted(spike(0.16, m, 0.03), 0.07)], 0.6),
   trident: (m) =>
     polearm([-0.09, 0, 0.09].map((x) => lifted(spike(x ? 0.2 : 0.26, m, 0.026), 0.12, x))),
@@ -537,8 +532,22 @@ export const MELEE: Record<string, (magic: boolean) => Group> = {
   },
 };
 
+export const MELEE: typeof PLAIN = Object.fromEntries(
+  Object.entries(PLAIN).map(([name, plain]) => [name, (m) => armed(name, m) ?? plain(m)]),
+);
+
 function rangedWeapon(name: string, magic: boolean): { model: Group; onBack: boolean } {
   const model = new Group();
+  const [sculpt, size] = name.includes('crossbow')
+    ? ['crossbow', name.startsWith('hand') ? 0.62 : name.startsWith('heavy') ? 1.15 : 1]
+    : [/^(short|long)bow$|musket|pistol|blowgun/.test(name) ? name : 'pouch', 1];
+  const made = armed(sculpt, magic);
+  if (made) {
+    made.scale.setScalar(size);
+    if (sculpt.endsWith('tbow') || sculpt === 'longbow') made.position.x = -0.3;
+    model.add(made);
+    return { model, onBack: sculpt !== 'pouch' && sculpt !== 'pistol' };
+  }
   if (name.endsWith('bow') && !name.includes('cross')) {
     const r = name === 'longbow' ? 0.56 : 0.42;
     const arc = piece(new TorusGeometry(r, 0.02, 6, 24, Math.PI * 0.8), WOOD, magic);
@@ -638,6 +647,94 @@ export function dragonHead(color: string): Group {
   return g;
 }
 
+interface Face {
+  head: string;
+  hair?: string;
+  /** Hair for a coiled head of it, and the face that goes with that. */
+  coiled?: { head?: string; hair: string };
+  iris: string;
+  /** The head's own proportions. */
+  size: [number, number, number];
+  extras?: [name: string, color: string, metal?: boolean][];
+}
+/** How each people's sculpted head is put together. */
+const FACES: Record<string, Face> = {
+  Human: {
+    head: 'man',
+    hair: 'man-hair',
+    coiled: { head: 'umber', hair: 'coils' },
+    iris: '#5d7f92',
+    size: [1, 1, 1],
+  },
+  Dwarf: {
+    head: 'dwarf',
+    hair: 'man-hair',
+    coiled: { hair: 'coils' },
+    iris: '#7a5a34',
+    size: [1.1, 0.97, 1.05],
+    extras: [['clasp', BRASS, true]],
+  },
+  Elf: {
+    head: 'elf',
+    hair: 'elf-hair',
+    coiled: { hair: 'locs' },
+    iris: '#4f8f5e',
+    size: [0.93, 1.05, 0.98],
+  },
+  Gnome: { head: 'gnome', hair: 'gnome-hair', iris: '#3f7fae', size: [1.04, 0.97, 1.02] },
+  Goliath: { head: 'goliath', iris: '#8fa9b5', size: [1.05, 1.03, 1.02] },
+  Halfling: {
+    head: 'halfling',
+    hair: 'man-hair',
+    coiled: { hair: 'coils' },
+    iris: '#6b4a2a',
+    size: [1.06, 0.97, 1.02],
+  },
+  Orc: {
+    head: 'orc',
+    hair: 'orc-hair',
+    iris: '#c2702a',
+    size: [1.08, 1.02, 1.04],
+    extras: [['tusks', BONE]],
+  },
+  Tiefling: {
+    head: 'tiefling',
+    hair: 'elf-hair',
+    iris: '#f0b53a',
+    size: [0.95, 1.04, 1],
+    extras: [['horns', '#4a3a36']],
+  },
+  Dragonborn: { head: 'drake', iris: '#f07a1e', size: [1, 1, 1] },
+};
+
+function sculptHead(species: string, b: Build, skin: Inks, coiled: boolean): Group {
+  const g = new Group();
+  const f = FACES[species];
+  const one = (c: string) => ({ main: c, belly: c, dark: shade(c, 0.25) });
+  if (species === 'Dragonborn') {
+    grow(g, 'drake', skin, one(HORN), { roughness: 0.5, defines: { SCALES: '95.0' } });
+    const slit = { main: '#ffd45a', belly: f.iris, dark: '#120a06' };
+    grow(g, 'drake-eyes', slit, null, { roughness: 0.2 });
+  } else {
+    grow(g, (coiled && f.coiled?.head) || f.head, skin, null, { roughness: 0.62 });
+    const eye = {
+      main: species === 'Tiefling' ? '#e0a53a' : '#d8d0c0',
+      belly: coiled ? '#4a2c18' : f.iris,
+      dark: '#0d0b0a',
+    };
+    grow(g, 'man-eyes', eye, null, { roughness: 0.2 });
+  }
+  const hair = b.hair && { main: b.hair, belly: shade(b.hair, 2), dark: shade(b.hair, 0.3) };
+  if (hair && f.hair) {
+    grow(g, (coiled && f.coiled?.hair) || f.hair, hair, null, { roughness: 0.7 });
+    if (species === 'Dwarf') grow(g, 'beard', hair, null, { roughness: 0.7 });
+  }
+  for (const [name, color, metal] of f.extras ?? [])
+    grow(g, name, one(color), null, { metal, roughness: 0.4 });
+  g.scale.set(...f.size);
+  return new Group().add(g);
+}
+
 function buildHead(species: string, b: Build): Group {
   const g = new Group();
   if (species === 'Dragonborn') {
@@ -734,7 +831,11 @@ function buildHead(species: string, b: Build): Group {
 export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<GearSlot, Vector3> } {
   const root = new Group();
   const own = SPECIES[spec.species] ?? HUMAN;
-  const b = spec.skin ? { ...own, skin: spec.skin } : own;
+  const tone = hasTones(spec.species) ? TONES[spec.complexion ?? ''] : undefined;
+  const b: Build = { ...own, ...tone, hair: tone?.hair ?? own.hair };
+  if (spec.skin) b.skin = spec.skin;
+  // White hair stays white, whoever has it.
+  if (spec.species === 'Gnome') b.hair = own.hair;
   const cloth = spec.cloth ?? CLASS_CLOTH[spec.cls] ?? '#8a8172';
   const isMagic = (slot: GearSlot) => spec.magic.includes(slot);
   const body = put(root, new Group(), at(0, 0.09, 0));
@@ -754,6 +855,28 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   const shell = light ? LEATHER : mail ? DARK_STEEL : STEEL;
   const robed = ROBED.has(spec.cls) && !heavy;
 
+  // Goblins and the undead are not sculpted yet.
+  const fine = spec.species in FACES && sculptsHave('man');
+  const flush = tone?.coiled ? 0.4 : 0.55; // deep skin shows less of the blood under it
+  const skin =
+    spec.species === 'Dragonborn'
+      ? { main: b.skin, belly: tint(b.skin, '#e8c987', 0.55), dark: shade(b.skin, 0.18) }
+      : {
+          main: b.skin,
+          belly: tint(b.skin, tone?.coiled ? '#8f453a' : '#a5382e', flush),
+          dark: spec.species === 'Goliath' ? '#38424a' : tint('#35160f', shade(b.skin, 0.1), 0.6),
+        };
+  /** One colour for a piece, with a paler trim and a darker strap or groove. */
+  const dyed = (c: string): Inks => ({
+    main: c,
+    belly: tint(c, '#e8c987', 0.5),
+    dark: shade(c, 0.12),
+  });
+  const forged = { metal: true, roughness: 0.38, magic: armorMagic };
+  const rings = { ...forged, defines: { MAIL: '' } };
+  const plated =
+    !armor || mail || light ? null : heavy ? 'full' : armor.startsWith('half') ? 'arms' : 'chest';
+
   /** A hinge with room for both kinds of part: those scaled with the body and those that are not. */
   const joint = (name: string, x: number, y: number, z: number) => {
     const { child } = hinge(root, name, on(x, y, z));
@@ -768,33 +891,43 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     const { body: leg } = joint(side < 0 ? 'legA' : 'legB', side * 0.1, 0.84, 0);
     const knee = at(side * 0.13, 0.46, 0.03);
     const ankle = at(side * 0.15, 0.1, 0);
-    limb(leg, at(side * 0.1, 0.84, 0), knee, 0.09, DARK_LEATHER, false, 0.062);
-    limb(leg, knee, ankle, 0.06, heavy ? shell : DARK_LEATHER, heavy && armorMagic, 0.044, 0.16);
-    if (heavy) put(leg, piece(new SphereGeometry(0.07, 14, 10), shell, armorMagic), knee);
+    if (!fine) {
+      limb(leg, at(side * 0.1, 0.84, 0), knee, 0.09, DARK_LEATHER, false, 0.062);
+      limb(leg, knee, ankle, 0.06, heavy ? shell : DARK_LEATHER, heavy && armorMagic, 0.044, 0.16);
+      if (heavy) put(leg, piece(new SphereGeometry(0.07, 14, 10), shell, armorMagic), knee);
+    }
     const winged = spec.boots === 'Winged Boots';
     const shoe = spec.boots ? (winged ? BRASS : LEATHER) : '#3b2f27';
-    limb(
-      leg,
-      at(side * 0.15, 0.055, -0.03),
-      at(side * 0.17, 0.045, 0.12),
-      0.056,
-      shoe,
-      false,
-      0.046,
-    );
-    if (spec.boots) {
-      put(
+    if (fine) {
+      if (!robed) grow(leg, 'trouser', dyed('#4a3a2c'), null, { mirror: side < 0, roughness: 0.9 });
+      if (plated === 'full')
+        grow(leg, 'greave', dyed(STEEL), null, { ...forged, mirror: side < 0 });
+      else grow(leg, 'boot', dyed(shoe), null, { mirror: side < 0, roughness: 0.62 });
+    } else {
+      limb(
         leg,
-        turned(
-          [
-            [0.075, 0.05],
-            [0.082, 0.3],
-            [0.1, 0.36],
-          ],
-          shoe,
-        ),
-        at(side * 0.147, 0, 0),
+        at(side * 0.15, 0.055, -0.03),
+        at(side * 0.17, 0.045, 0.12),
+        0.056,
+        shoe,
+        false,
+        0.046,
       );
+      if (spec.boots)
+        put(
+          leg,
+          turned(
+            [
+              [0.075, 0.05],
+              [0.082, 0.3],
+              [0.1, 0.36],
+            ],
+            shoe,
+          ),
+          at(side * 0.147, 0, 0),
+        );
+    }
+    if (spec.boots) {
       if (winged) {
         const wing = plate(
           [
@@ -811,54 +944,7 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     }
   }
 
-  // Cloth, then armor over it.
-  const hem: [number, number][] = robed
-    ? [
-        [0.3, 0.13],
-        [0.24, 0.5],
-      ]
-    : [[0.23, 0.62]];
-  const trunk: [number, number][] = [
-    [0.2, 0.88],
-    [0.168, 1.0],
-    [0.212, 1.22],
-    [0.218, 1.34],
-    [0.14, 1.42],
-    [0.06, 1.47],
-  ];
-  put(body, turned([...hem, ...trunk], cloth, false, robed ? 0.075 : 0.05), at(0, 0, 0)).scale.z =
-    robed ? 0.85 : 0.72;
-  if (armor) {
-    const skirt: [number, number][] = light
-      ? [[0.215, 0.84]]
-      : [
-          [0.25, 0.66],
-          [0.22, 0.86],
-        ];
-    const fit = turned(
-      [...skirt, [0.185, 1.0], [0.232, 1.22], [0.234, 1.35], [0.15, 1.43], [0.09, 1.46]],
-      shell,
-      armorMagic,
-    );
-    if (mail) fit.material = paint(shell, armorMagic, true);
-    put(body, fit, at(0, 0, 0)).scale.z = robed ? 0.88 : 0.78;
-    if (heavy || armor === 'half plate armor') {
-      for (const side of [-1, 1]) {
-        const cap = new SphereGeometry(0.12, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-        put(body, piece(cap, shell, armorMagic), at(side * 0.265, 1.34, 0), at(0, 0, -side * 0.5));
-      }
-    }
-    if (armor === 'studded leather armor') {
-      for (const [x, y] of [
-        [-0.09, 1.28],
-        [0.09, 1.28],
-        [-0.07, 1.14],
-        [0.07, 1.14],
-      ]) {
-        put(body, new Mesh(new SphereGeometry(0.017, 8, 6), paint(BRASS)), at(x, y, 0.172));
-      }
-    }
-  } else if (armorMagic) {
+  if (!armor && armorMagic) {
     // An enchantment with nothing under it shows as a trim of light at the collar.
     put(
       body,
@@ -867,32 +953,114 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
       at(Math.PI / 2, 0, 0),
     );
   }
-  put(
-    body,
-    piece(new CylinderGeometry(0.192, 0.196, 0.05, 36, 1, true), DARK_LEATHER),
-    at(0, 0.985, 0),
-  ).scale.z = 0.8;
-  put(body, plate(BUCKLE, 0.02, BRASS), at(0, 0.985, 0.158));
-  put(
-    body,
-    piece(new CapsuleGeometry(0.032, 0.025, 4, 12), DARK_LEATHER),
-    at(0.135, 0.945, 0.11),
-    at(0, 0.7, 0),
-  ).scale.x = 1.25;
+
+  // Cloth, then armor over it.
+  if (fine) {
+    if (mail) {
+      grow(body, 'hauberk', dyed(DARK_STEEL), null, rings);
+      if (!robed) grow(body, 'tabard', dyed(cloth), null, { roughness: 0.9 });
+    } else if (!robed) grow(body, 'tunic', dyed(cloth), null, { roughness: 0.9 });
+    if (robed) {
+      grow(body, 'robe', dyed(cloth), null, { roughness: 0.9 });
+      for (const [name, color, trim] of VESTMENTS[spec.cls]) {
+        if (name === 'sunburst' && plated) continue; // under the breastplate
+        if (name === 'brooch' && spec.cloak) continue; // the cloak has its own clasp
+        // The collar stands too high for the sculpt file, so it is kept lower and lifted here.
+        const to = name === 'collar' ? put(body, new Group(), at(0, 1.4, 0)) : body;
+        grow(
+          to,
+          name,
+          { main: color, belly: trim ?? color, dark: shade(color, 0.2) },
+          null,
+          color === BRASS ? { metal: true, roughness: 0.38 } : { roughness: 0.9 },
+        );
+      }
+    }
+    if (light) grow(body, 'jerkin', dyed(LEATHER), null, { roughness: 0.6, magic: armorMagic });
+    if (plated) grow(body, 'cuirass', dyed(STEEL), null, forged);
+    grow(body, 'belt', dyed(DARK_LEATHER), null, { roughness: 0.6 });
+    grow(body, 'buckle', dyed(BRASS), null, { metal: true, roughness: 0.38 });
+  } else {
+    const hem: [number, number][] = robed
+      ? [
+          [0.3, 0.13],
+          [0.24, 0.5],
+        ]
+      : [[0.23, 0.62]];
+    const trunk: [number, number][] = [
+      [0.2, 0.88],
+      [0.168, 1.0],
+      [0.212, 1.22],
+      [0.218, 1.34],
+      [0.14, 1.42],
+      [0.06, 1.47],
+    ];
+    put(body, turned([...hem, ...trunk], cloth, false, robed ? 0.075 : 0.05), at(0, 0, 0)).scale.z =
+      robed ? 0.85 : 0.72;
+    if (armor) {
+      const skirt: [number, number][] = light
+        ? [[0.215, 0.84]]
+        : [
+            [0.25, 0.66],
+            [0.22, 0.86],
+          ];
+      const fit = turned(
+        [...skirt, [0.185, 1.0], [0.232, 1.22], [0.234, 1.35], [0.15, 1.43], [0.09, 1.46]],
+        shell,
+        armorMagic,
+      );
+      if (mail) fit.material = paint(shell, armorMagic, true);
+      put(body, fit, at(0, 0, 0)).scale.z = robed ? 0.88 : 0.78;
+      if (heavy || armor === 'half plate armor') {
+        for (const side of [-1, 1]) {
+          const cap = new SphereGeometry(0.12, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+          put(
+            body,
+            piece(cap, shell, armorMagic),
+            at(side * 0.265, 1.34, 0),
+            at(0, 0, -side * 0.5),
+          );
+        }
+      }
+      if (armor === 'studded leather armor') {
+        for (const [x, y] of [
+          [-0.09, 1.28],
+          [0.09, 1.28],
+          [-0.07, 1.14],
+          [0.07, 1.14],
+        ]) {
+          put(body, new Mesh(new SphereGeometry(0.017, 8, 6), paint(BRASS)), at(x, y, 0.172));
+        }
+      }
+    }
+    put(
+      body,
+      piece(new CylinderGeometry(0.192, 0.196, 0.05, 36, 1, true), DARK_LEATHER),
+      at(0, 0.985, 0),
+    ).scale.z = 0.8;
+    put(body, plate(BUCKLE, 0.02, BRASS), at(0, 0.985, 0.158));
+    put(
+      body,
+      piece(new CapsuleGeometry(0.032, 0.025, 4, 12), DARK_LEATHER),
+      at(0.135, 0.945, 0.11),
+      at(0, 0.7, 0),
+    ).scale.x = 1.25;
+  }
 
   // Arms. The right hand is at -x: the viewer's left when the figure faces out.
   const sleeve = heavy ? shell : cloth;
   const trim = heavy ? DARK_LEATHER : shade(cloth, 0.45);
-  put(
-    body,
-    piece(new TorusGeometry(0.072, 0.014, 10, 28), trim),
-    at(0, 1.452, 0.004),
-    at(Math.PI / 2 + 0.12, 0, 0),
-  );
+  if (!fine)
+    put(
+      body,
+      piece(new TorusGeometry(0.072, 0.014, 10, 28), trim),
+      at(0, 1.452, 0.004),
+      at(Math.PI / 2 + 0.12, 0, 0),
+    );
   const elbowR = at(-0.37, 1.1, 0.0);
   const handR = at(-0.4, 1.0, 0.25);
   const elbowL = at(0.37, 1.1, -0.02);
-  const handL = at(0.36, 0.92, 0.2);
+  const handL = fine ? at(0.4, 1.0, 0.25) : at(0.36, 0.92, 0.2);
   const hand = spec.gloves
     ? spec.gloves === 'Gauntlets of Ogre Power'
       ? STEEL
@@ -905,6 +1073,21 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     [1, elbowL, handL],
   ] as const) {
     const arm = (side < 0 ? armR : armL).body;
+    if (fine) {
+      const mirror = side < 0;
+      if (robed) grow(arm, 'bell-sleeve', dyed(cloth), null, { roughness: 0.9, mirror });
+      else if (mail) grow(arm, 'sleeve', dyed(DARK_STEEL), null, { ...rings, mirror });
+      else grow(arm, 'sleeve', dyed(cloth), null, { roughness: 0.9, mirror });
+      const bracers = spec.gloves?.startsWith('Bracers');
+      const flesh = { ...skin, main: spec.gloves && !bracers ? hand : b.skin };
+      grow(arm, 'hand', flesh, null, { mirror, metal: hand === STEEL, roughness: 0.6 });
+      if (plated && plated !== 'chest')
+        grow(arm, 'armplate', dyed(STEEL), null, { ...forged, mirror });
+      else if (bracers)
+        grow(arm, 'bracer', dyed(BRASS), null, { metal: true, roughness: 0.38, mirror });
+      else if (!robed) grow(arm, 'bracer', dyed(DARK_LEATHER), null, { roughness: 0.6, mirror });
+      continue;
+    }
     limb(arm, at(side * 0.232, 1.335, 0), elbow, 0.066, sleeve, heavy && armorMagic, 0.05, 0.05);
     // The end of the sleeve, turned back.
     const end = elbow.clone().lerp(wrist, robed ? 0.55 : 0.12);
@@ -950,8 +1133,12 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   }
 
   // Head.
-  put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
-  const head = put(root, buildHead(spec.species, b), on(0, 1.5, 0).add(at(0, 0.125, 0.015)));
+  if (!fine) put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
+  const head = put(
+    root,
+    fine ? sculptHead(spec.species, b, skin, !!tone?.coiled) : buildHead(spec.species, b),
+    on(0, 1.5, 0).add(at(0, 0.125, 0.015)),
+  );
   head.scale.setScalar(b.head * 0.88);
 
   // In the hands.
@@ -969,18 +1156,28 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
       [-0.11, -0.2],
       [-0.19, -0.02],
     ];
-    const shield = put(armL.root, new Group(), on(0.44, 1.0, 0.22), at(0, 0.55, 0));
-    shield.add(plate(face, 0.035, STEEL, isMagic('shield')));
-    put(
-      shield,
-      plate(
-        face.map(([x, y]) => [x * 0.8, y * 0.8]),
-        0.02,
-        cloth,
-      ),
-      at(0, 0, 0.022),
+    const shield = put(
+      armL.root,
+      new Group(),
+      fine ? on(0.43, 1.0, 0.345) : on(0.44, 1.0, 0.22),
+      at(0, fine ? 0.3 : 0.55, 0),
     );
-    put(shield, piece(new SphereGeometry(0.055, 14, 10), BRASS), at(0, 0.02, 0.035));
+    if (sculptsHave('shield-rim')) {
+      grow(shield, 'shield-rim', dyed(STEEL), null, { metal: true, magic: isMagic('shield') });
+      grow(shield, 'shield-face', dyed(cloth), null, { roughness: 0.6 });
+    } else {
+      shield.add(plate(face, 0.035, STEEL, isMagic('shield')));
+      put(
+        shield,
+        plate(
+          face.map(([x, y]) => [x * 0.8, y * 0.8]),
+          0.02,
+          cloth,
+        ),
+        at(0, 0, 0.022),
+      );
+      put(shield, piece(new SphereGeometry(0.055, 14, 10), BRASS), at(0, 0.02, 0.035));
+    }
   }
 
   // On the back.
@@ -1007,10 +1204,14 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     if (onBack) {
       const sling = put(root, new Group(), on(0, 1.12, -0.3), at(0, 0, 0.55));
       sling.add(model);
-      if (!spec.ranged.includes('hand')) {
+      if (spec.ranged.endsWith('bow') && !spec.ranged.includes('hand')) {
         const quiver = put(root, new Group(), on(0.1, 1.12, -0.25), at(0, 0, -0.35));
-        quiver.add(piece(new CylinderGeometry(0.06, 0.05, 0.42, 12), LEATHER));
-        for (const x of [-0.025, 0.02]) limb(quiver, at(x, 0.2, 0), at(x, 0.32, 0), 0.01, BONE);
+        const full = armed('quiver', false, BONE);
+        if (full) quiver.add(full);
+        else {
+          quiver.add(piece(new CylinderGeometry(0.06, 0.05, 0.42, 12), LEATHER));
+          for (const x of [-0.025, 0.02]) limb(quiver, at(x, 0.2, 0), at(x, 0.32, 0), 0.01, BONE);
+        }
       }
     } else put(root, model, on(0.2, 0.9, 0.08));
   }

@@ -338,6 +338,8 @@ export interface CharacterOptions {
   deathSaveFailures?: number;
   xp?: number;
   race?: string;
+  /** Skin tone, by name: how the miniature is painted, and nothing else. */
+  complexion?: string;
   characterClass?: string;
   subclass?: string;
   background?: string;
@@ -408,6 +410,8 @@ export class Character {
   deathSaveFailures: number;
   xp: number;
   race?: string;
+  /** Skin tone, by name: how the miniature is painted, and nothing else. */
+  complexion?: string;
   characterClass?: string;
   subclass?: string;
   background?: string;
@@ -467,6 +471,7 @@ export class Character {
     this.deathSaveFailures = params.deathSaveFailures ?? 0;
     this.xp = params.xp ?? 0;
     this.race = params.race;
+    this.complexion = params.complexion;
     this.characterClass = params.characterClass;
     this.subclass = params.subclass;
     this.background = params.background;
@@ -1313,6 +1318,7 @@ export class Character {
       deathSaveFailures: this.deathSaveFailures,
       xp: this.xp,
       race: this.race,
+      complexion: this.complexion,
       characterClass: this.characterClass,
       subclass: this.subclass,
       background: this.background,

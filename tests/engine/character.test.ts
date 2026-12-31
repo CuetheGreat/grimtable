@@ -1034,9 +1034,19 @@ describe('Character', () => {
     });
 
     test('no-op on a conscious or dead character', () => {
-      const conscious = new Character({ name: 'A', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      const conscious = new Character({
+        name: 'A',
+        abilityScores: baseAbilityScores,
+        maxHP: 10,
+        ac: 15,
+      });
       assert.equal(conscious.stabilize(), false);
-      const dead = new Character({ name: 'B', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      const dead = new Character({
+        name: 'B',
+        abilityScores: baseAbilityScores,
+        maxHP: 10,
+        ac: 15,
+      });
       dead.takeDamage(10);
       dead.deathSaveFailures = 3;
       assert.equal(dead.stabilize(), false);
@@ -2325,13 +2335,20 @@ describe('Character', () => {
 
   describe('toJSON / fromJSON', () => {
     test('round-trips through JSON.stringify and JSON.parse', () => {
-      const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
+      const c = new Character({
+        name: 'T',
+        abilityScores: baseAbilityScores,
+        maxHP: 10,
+        ac: 15,
+        complexion: 'Umber',
+      });
       c.takeDamage(3);
 
       const restored = Character.fromJSON(JSON.parse(JSON.stringify(c)));
 
       assert.ok(restored instanceof Character);
       assert.deepEqual(restored.toJSON(), c.toJSON());
+      assert.equal(restored.complexion, 'Umber');
       assert.equal(restored.hp, 7);
     });
 
@@ -2620,7 +2637,12 @@ describe('Character', () => {
     test('an equipped item grants damage resistance; unequipping removes it', () => {
       const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
       assert.equal(c.resistsDamageType('fire'), false);
-      c.addItem({ name: 'Ring of Fire Resistance', slot: 'accessory', equipped: true, damageResistances: ['fire'] });
+      c.addItem({
+        name: 'Ring of Fire Resistance',
+        slot: 'accessory',
+        equipped: true,
+        damageResistances: ['fire'],
+      });
       assert.equal(c.resistsDamageType('fire'), true);
       assert.equal(c.resistsDamageType('Fire'), true); // case-insensitive
       c.unequipItem('Ring of Fire Resistance');
@@ -2630,13 +2652,23 @@ describe('Character', () => {
     test('an equipped item grants save advantage vs a named condition', () => {
       const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
       assert.equal(c.hasSaveAdvantageAgainst('Frightened'), false);
-      c.addItem({ name: 'Scarab of Protection', slot: 'accessory', equipped: true, saveAdvantageVs: ['Frightened', 'Charmed'] });
+      c.addItem({
+        name: 'Scarab of Protection',
+        slot: 'accessory',
+        equipped: true,
+        saveAdvantageVs: ['Frightened', 'Charmed'],
+      });
       assert.equal(c.hasSaveAdvantageAgainst('Frightened'), true);
     });
 
     test('an equipped item grants blanket save advantage on an ability, reaching rollAbilityCheck', () => {
       const c = new Character({ name: 'T', abilityScores: baseAbilityScores, maxHP: 10, ac: 15 });
-      c.addItem({ name: 'Mantle of Spell Resistance', slot: 'accessory', equipped: true, saveAdvantageAbilities: ['wis'] });
+      c.addItem({
+        name: 'Mantle of Spell Resistance',
+        slot: 'accessory',
+        equipped: true,
+        saveAdvantageAbilities: ['wis'],
+      });
       setDiceRng(d20Queue(2, 19)); // advantage picks the 19
       const r = c.rollAbilityCheck('wis', 10, { isSavingThrow: true });
       resetDiceRng();
