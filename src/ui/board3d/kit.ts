@@ -16,11 +16,16 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { paint } from '../inventory/figure';
 import dirt from './dirt.jpg';
+import dragon from './dragon.glb?url';
 import file from './dungeon.glb?url';
+import fire from './fire.webp';
 import type { Grain } from './floor';
+import { readSculpts } from './sculpts';
 import stone from './stone.jpg';
 
 export interface Kit {
+  /** A ball of fire from first to last, frame by frame: flame on the left, soot on the right. */
+  fire: CanvasImageSource & TexImageSource;
   /** What stone and dirt look like close to. */
   grain: Grain;
   /**
@@ -43,10 +48,14 @@ export function loadKit(): Promise<Kit> {
 
 async function read(): Promise<Kit> {
   const photo = (src: string) => new ImageLoader().loadAsync(src);
-  const [{ scene }, ...photos] = await Promise.all([
+  const [{ scene }, rock, earth, blaze] = await Promise.all([
     new GLTFLoader().loadAsync(file),
     photo(stone),
     photo(dirt),
+    photo(fire),
+    fetch(dragon)
+      .then((r) => r.arrayBuffer())
+      .then(readSculpts),
   ]);
   const parts = new Map<string, BufferGeometry>();
   let skin: Texture | null = null;
@@ -59,7 +68,8 @@ async function read(): Promise<Kit> {
     skin ??= (o.material as MeshStandardMaterial).map;
   }
   return {
-    grain: { stone: photos[0], dirt: photos[1] },
+    fire: blaze,
+    grain: { stone: rock, dirt: earth },
     model(name, color, wide, tall, turn = 0) {
       const from = parts.get(name);
       if (!from) throw new Error(`no such scenery: ${name}`);

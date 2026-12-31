@@ -6,6 +6,7 @@
  */
 
 import {
+  Color,
   ConeGeometry,
   CylinderGeometry,
   Group,
@@ -18,7 +19,6 @@ import type { CreatureLook } from '../../game/state/GameStateManager';
 import {
   at,
   buildFigure,
-  dragonHead,
   eyes,
   GROUND,
   HORN,
@@ -37,6 +37,7 @@ import {
 } from '../inventory/figure';
 import { buildOf } from './bodies';
 import { mix } from './floor';
+import { sculpted } from './sculpts';
 
 /** A pair of wings, hinged at the shoulder: a membrane hung from an arm and three long fingers. */
 function wings(parent: Group, y: number, z: number, span: number, color: string, lift = 0.45) {
@@ -176,52 +177,42 @@ function beast(color: string, horns: boolean): Group {
   return g;
 }
 
+/** Sculpted, and hung on the same hinges as everything else, with one more at the jaw. */
 function dragon(color: string): Group {
   const g = new Group();
-  const dark = shade(color, 0.5);
-  legs(
+  const hide = { main: color, belly: mix(color, '#e2c08c', 0.62), dark: shade(color, 0.3) };
+  const horn = { main: '#2b2520', belly: HORN, dark: '#3a2f26' };
+  const web = {
+    main: shade(color, 0.6),
+    belly: mix(color, '#e0a070', 0.3),
+    dark: shade(color, 0.3),
+  };
+  const add = (to: Group, name: string, mirror = false) => {
+    const skin = to.add(sculpted(name, hide, mirror)).children.at(-1) as Mesh;
+    const material = skin.material as MeshStandardMaterial;
+    material.roughness = 0.56;
+    material.defines = { ...material.defines, SCALES: '52.0' };
+    const bone = to.add(sculpted(`${name}-horn`, horn, mirror)).children.at(-1) as Mesh;
+    (bone.material as MeshStandardMaterial).roughness = 0.42;
+  };
+  add(g, 'body');
+  const eyes = put(
     g,
-    0.5,
-    [
-      [-0.19, 0.2],
-      [0.19, 0.2],
-      [-0.21, -0.2],
-      [0.21, -0.2],
-    ],
-    0.066,
-    color,
+    sculpted('eyes', { main: '#ffd45a', belly: '#f07a1e', dark: '#120a06' }),
+    at(0, 0, 0),
   );
-  // Tail round the edge of the base, body, and neck up and forward: one animal, not a string of beads.
-  const spine = [
-    at(0.5, 0.17, -0.12),
-    at(0.44, 0.17, -0.42),
-    at(0.16, 0.3, -0.54),
-    at(0, 0.52, -0.3),
-    at(0, 0.58, 0),
-    at(0, 0.66, 0.22),
-    at(0, 0.94, 0.24),
-    at(0, 1.2, 0.3),
-    at(0, 1.29, 0.42),
-  ];
-  tube(g, spine, [0.012, 0.035, 0.075, 0.165, 0.2, 0.175, 0.1, 0.078, 0.07], color, 0.025);
-  tube(
-    g,
-    [at(0, 0.47, -0.14), at(0, 0.53, 0.2), at(0, 0.72, 0.31), at(0, 0.94, 0.295)],
-    [0.08, 0.15, 0.1, 0.055],
-    '#a8946a',
-    0.05,
-  );
-  put(g, dragonHead(color), at(0, 1.31, 0.44));
-  for (let k = 0; k < 9; k++) {
-    const t = k / 8;
-    const [y, z] =
-      t < 0.45
-        ? [1.24 - t * 1.0, 0.24 - t * 0.28]
-        : [0.81 - (t - 0.45) * 0.24, 0.02 - (t - 0.45) * 0.62];
-    const fin = put(g, piece(new ConeGeometry(0.035, 0.12, 4), dark), at(0, y, z), at(-0.75, 0, 0));
-    fin.scale.x = 0.45;
+  Object.assign(eyes.material, { emissive: new Color('#a83c08'), emissiveIntensity: 0.5 });
+  add(hinge(g, 'jaw', at(0, 1.235, 0.47)).child, 'jaw');
+  for (const s of [-1, 1]) {
+    const left = s < 0;
+    add(hinge(g, left ? 'legA' : 'legB', at(s * 0.16, 0.62, 0.15)).child, 'fore', left);
+    add(hinge(g, left ? 'legB' : 'legA', at(s * 0.16, 0.5, -0.22)).child, 'hind', left);
+    const w = put(g, new Group(), at(s * 0.1, 0.8, 0.02), at(-0.75, s * 0.3, s * 0.45));
+    w.name = left ? 'wingR' : 'wingL';
+    add(w, 'wing', left);
+    const skin = put(w, sculpted('skin', web, left), at(0, 0, 0));
+    (skin.material as MeshStandardMaterial).roughness = 0.6;
   }
-  wings(g, 0.78, -0.02, 0.98, shade(color, 0.72));
   return g;
 }
 

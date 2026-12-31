@@ -1,0 +1,562 @@
+/// Sculpts Grimtable's dragon and writes it as one GLB: `dragonsculpt OUT.glb`.
+///
+/// Every part is a blended distance field in the game's own coordinates (base top at y = 0.095,
+/// facing +z), so the game can hang each on its hinge. Vertex colour carries paint, not colour:
+/// R belly or tip, G dark, B crevice shade. The game picks the pigments.
+namespace bloodshot.dragonsculpt
+
+priv const N: u64 = 60
+priv const FINS: u64 = 24
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn smin(a: f32, b: f32, k: f32) -> f32 { bloodshot.sdf_smin_quad(a, b, k) }
+priv fn smax(a: f32, b: f32, k: f32) -> f32 { bloodshot.sdf_smax_quad(a, b, k) }
+priv fn step(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ui.clamp01((x - lo) / (hi - lo))
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// A rod from `a` to `b` whose thickness runs from `ra` to `rb`.
+priv fn rod(p: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32) -> f32 {
+    let ab = b.sub(a)
+    let ap = p.sub(a)
+    let h = ui.clamp01(ap.dot(ab) / ab.dot(ab))
+    ap.sub(ab.mul(h)).length() - mix(ra, rb, h)
+}
+priv fn ball(p: bloodshot.V3, c: bloodshot.V3, r: f32) -> f32 { p.sub(c).length() - r }
+/// A ball stretched by `s`; close enough to a distance for meshing.
+priv fn egg(p: bloodshot.V3, c: bloodshot.V3, s: bloodshot.V3) -> f32 {
+    let q = p.sub(c)
+    let k = v(q.x / s.x, q.y / s.y, q.z / s.z).length()
+    (k - 1.0) * std.f32.min(s.x, std.f32.min(s.y, s.z))
+}
+/// A tapering bent horn: three points, eased through the middle one.
+priv fn bend(a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 {
+    a.lerp(m, t).lerp(m.lerp(b, t), t)
+}
+priv fn horn(p: bloodshot.V3, a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3, r: f32, ridge: f32) -> f32 {
+    let best: f32 = 9.0
+    let from = a
+    for i in 0..9 {
+        let t0 = i.to_f32() / 9.0
+        let t1 = (i + 1).to_f32() / 9.0
+        let to = bend(a, m, b, t1)
+        let ab = to.sub(from)
+        let ap = p.sub(from)
+        let h = ui.clamp01(ap.dot(ab) / ab.dot(ab))
+        let t = mix(t0, t1, h)
+        let thick = r * (1.0 - 0.88 * t) * (1.0 + ridge * std.f32.sin(t * 62.0) * (1.0 - t))
+        best = std.f32.min(best, ap.sub(ab.mul(h)).length() - thick)
+        from = to
+    }
+    best
+}
+
+@derive(Copy)
+priv struct Fin { a: bloodshot.V3, b: bloodshot.V3, r: f32 }
+
+@derive(Copy)
+priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes }
+
+@derive(Copy)
+priv struct Dragon {
+    part: Part
+    hard: bool
+    line: [bloodshot.V3; 60]
+    rad: [f32; 60]
+    arc: [f32; 60]
+    fins: [Fin; 24]
+}
+
+/// Where the spine is nearest: the gap, how far along, and how squarely `p` is on its underside.
+@derive(Copy)
+priv struct Near { d: f32, s: f32, under: f32, tail: bool }
+
+// Tail tip, round the base, over the hips, up the neck to the back of the skull: x, y, z, radius.
+priv const SPINE: [[f32; 4]; 15] = [
+    [0.47, 0.15, 0.30, 0.008], [0.57, 0.14, 0.08, 0.022], [0.55, 0.16, -0.20, 0.036]
+    [0.38, 0.20, -0.46, 0.054], [0.14, 0.32, -0.53, 0.078], [0.0, 0.47, -0.39, 0.115]
+    [0.0, 0.57, -0.20, 0.146], [0.0, 0.62, 0.0, 0.160], [0.0, 0.69, 0.16, 0.172]
+    [0.0, 0.83, 0.25, 0.138], [0.0, 0.98, 0.25, 0.104], [0.0, 1.12, 0.23, 0.086]
+    [0.0, 1.24, 0.27, 0.078], [0.0, 1.29, 0.37, 0.072], [0.0, 1.28, 0.45, 0.066]
+]
+priv const HEAD: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.27, z: 0.49 }
+priv const NOD: f32 = 0.2
+
+priv fn catmull(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t)
+}
+
+priv fn dragon() -> Dragon {
+    let zero = v(0.0, 0.0, 0.0)
+    let d = Dragon {
+        part: .Body, hard: false, line: [zero; 60], rad: [0.0; 60], arc: [0.0; 60]
+        fins: [Fin { a: zero, b: zero, r: 0.0 }; 24]
+    }
+    let last = SPINE.len() - 1
+    for i in 0..N {
+        let u = i.to_f32() / (N - 1).to_f32() * last.to_f32()
+        let k = if u.to_u64() >= last { last - 1 } else { u.to_u64() }
+        let t = u - k.to_f32()
+        let k0 = if k == 0 { 0 } else { k - 1 }
+        let k3 = if k + 2 > last { last } else { k + 2 }
+        let at: [f32; 4] = [0.0; 4]
+        for j in 0..4 { at[j] = catmull(SPINE[k0][j], SPINE[k][j], SPINE[k + 1][j], SPINE[k3][j], t) }
+        d.line[i] = v(at[0], at[1], at[2])
+        d.rad[i] = std.f32.max(0.006, at[3])
+        if i > 0 { d.arc[i] = d.arc[i - 1] + d.line[i].sub(d.line[i - 1]).length() }
+    }
+    // Blades down the back, tallest between the shoulders and at the nape, dying away at the tail.
+    let whole = d.arc[N - 1]
+    let i: u64 = 0
+    for f in 0..FINS {
+        let u = f.to_f32() / (FINS - 1).to_f32()
+        let s = whole * mix(0.045, 0.955, u)
+        while i + 2 < N && d.arc[i + 1] < s { i += 1 }
+        let h = (s - d.arc[i]) / (d.arc[i + 1] - d.arc[i])
+        let c = d.line[i].lerp(d.line[i + 1], h)
+        let along = d.line[i + 1].sub(d.line[i]).unit()
+        let up = back(along, i)
+        let r = mix(d.rad[i], d.rad[i + 1], h)
+        let tall = (0.045 + 0.125 * step(0.05, 0.5, u)) * (1.0 - 0.35 * step(0.8, 1.0, u)) * (if f % 2 == 0 { 1.0 } else { 0.72 })
+        d.fins[f] = Fin { a: c.add(up.mul(r * 0.8)), b: c.add(up.mul(r + tall)).sub(along.mul(tall * 0.75)), r: 0.014 + tall * 0.2 }
+    }
+    d
+}
+
+/// Away from the belly, square to the spine.
+priv fn back(along: bloodshot.V3, i: u64) -> bloodshot.V3 {
+    let up = v(0.0, 1.0, 0.0)
+    if i < 22 { return up.sub(along.mul(up.dot(along))).unit() }
+    along.cross(v(1.0, 0.0, 0.0)).unit()
+}
+
+priv fn near(f: Dragon, p: bloodshot.V3) -> Near {
+    let best: f32 = 9.0
+    let at: u64 = 0
+    let part: f32 = 0.0
+    for i in 0..N - 1 {
+        let ab = f.line[i + 1].sub(f.line[i])
+        let ap = p.sub(f.line[i])
+        let h = ui.clamp01(ap.dot(ab) / ab.dot(ab))
+        let d = ap.sub(ab.mul(h)).length() - mix(f.rad[i], f.rad[i + 1], h)
+        if d < best {
+            best = d
+            at = i
+            part = h
+        }
+    }
+    let along = f.line[at + 1].sub(f.line[at]).unit()
+    let out = p.sub(f.line[at].lerp(f.line[at + 1], part)).unit()
+    Near { d: best, s: mix(f.arc[at], f.arc[at + 1], part), under: -out.dot(back(along, at)), tail: at < 22 }
+}
+
+/// Overlapping plates: each rises toward its lower edge and then drops to the next.
+priv fn plates(s: f32, every: f32) -> f32 {
+    let u = bloodshot.fract01(s / every)
+    std.f32.sqrt(u) * (1.0 - step(0.86, 1.0, u))
+}
+
+priv fn into_head(p: bloodshot.V3) -> bloodshot.V3 {
+    let q = p.sub(HEAD)
+    let (s, c) = (std.f32.sin(NOD), std.f32.cos(NOD))
+    v(std.f32.abs(q.x), q.y * c + q.z * s, q.z * c - q.y * s)
+}
+
+priv fn skull(q: bloodshot.V3) -> f32 {
+    let d = egg(q, v(0.0, 0.008, -0.02), v(0.092, 0.078, 0.115))
+    d = smin(d, rod(q, v(0.0, 0.004, 0.06), v(0.0, -0.008, 0.27), 0.066, 0.036), 0.05)
+    d = smin(d, rod(q, v(0.022, -0.006, 0.10), v(0.02, -0.012, 0.285), 0.040, 0.026), 0.03)
+    // Cheek and jaw muscle, brow, the ridge down the nose, and flared nostrils.
+    d = smin(d, egg(q, v(0.066, -0.022, -0.01), v(0.042, 0.050, 0.075)), 0.03)
+    d = smin(d, rod(q, v(0.080, 0.066, 0.005), v(0.046, 0.044, 0.140), 0.025, 0.013), 0.012)
+    d = smin(d, rod(q, v(0.0, 0.066, 0.05), v(0.0, 0.026, 0.27), 0.012, 0.009), 0.022)
+    d = smin(d, ball(q, v(0.027, 0.016, 0.280), 0.023), 0.014)
+    d = smax(d, -egg(q, v(0.043, 0.020, 0.294), v(0.012, 0.009, 0.015)), 0.006)
+    d = smax(d, -egg(q, v(0.082, 0.026, 0.080), v(0.024, 0.017, 0.030)), 0.008)
+    // Wrinkles along the lip, and a flat palate.
+    d += 0.0022 * std.f32.sin(q.z * 150.0) * step(0.03, -0.03, q.y) * step(0.04, 0.10, q.z)
+    smax(d, -(q.y + 0.036 + 0.02 * step(0.04, 0.0, q.z)) - 0.3 * step(0.05, 0.0, q.z), 0.008)
+}
+
+priv fn jaw(q: bloodshot.V3) -> f32 {
+    let d = rod(q, v(0.056, -0.040, -0.015), v(0.030, -0.058, 0.15), 0.024, 0.017)
+    d = smin(d, rod(q, v(0.030, -0.058, 0.15), v(0.0, -0.056, 0.255), 0.018, 0.020), 0.02)
+    d = smin(d, egg(q, v(0.0, -0.068, 0.10), v(0.040, 0.012, 0.13)), 0.018)
+    let tongue = rod(q, v(0.0, -0.054, 0.03), v(0.0, -0.040, 0.19), 0.016, 0.009)
+    std.f32.min(d, tongue)
+}
+
+priv fn foot(p: bloodshot.V3, c: bloodshot.V3, k: f32) -> f32 {
+    let d = egg(p, c, v(0.048 * k, 0.034, 0.055 * k))
+    for i in 0..3 {
+        let s = i.to_f32() - 1.0
+        let knuckle = c.add(v(s * 0.036 * k, 0.012, 0.058 * k))
+        let tip = c.add(v(s * 0.056 * k, -0.014, 0.112 * k))
+        d = smin(d, rod(p, c.add(v(s * 0.02, 0.006, 0.02)), knuckle, 0.022, 0.0205), 0.014)
+        d = smin(d, rod(p, knuckle, tip, 0.0205, 0.0145), 0.008)
+    }
+    smin(d, rod(p, c, c.add(v(0.0, -0.008, -0.075 * k)), 0.02, 0.013), 0.014)
+}
+priv fn claws(p: bloodshot.V3, c: bloodshot.V3, k: f32) -> f32 {
+    let d: f32 = 9.0
+    for i in 0..3 {
+        let s = i.to_f32() - 1.0
+        let a = c.add(v(s * 0.054 * k, -0.008, 0.108 * k))
+        d = std.f32.min(d, horn(p, a, a.add(v(s * 0.010, 0.012, 0.034)), a.add(v(s * 0.014, -0.020, 0.056)), 0.0125, 0.0))
+    }
+    let h = c.add(v(0.0, -0.006, -0.072 * k))
+    std.f32.min(d, horn(p, h, h.add(v(0.0, 0.004, -0.02)), h.add(v(0.0, -0.016, -0.034)), 0.010, 0.0))
+}
+
+priv const FORE_FOOT: bloodshot.V3 = bloodshot.V3 { x: 0.215, y: 0.128, z: 0.245 }
+priv const HIND_FOOT: bloodshot.V3 = bloodshot.V3 { x: 0.235, y: 0.128, z: -0.185 }
+
+priv fn fore(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.150, 0.640, 0.150), v(0.085, 0.125, 0.105))
+    d = smin(d, rod(p, v(0.170, 0.60, 0.14), v(0.235, 0.405, 0.060), 0.078, 0.052), 0.05)
+    d = smin(d, rod(p, v(0.215, 0.50, 0.125), v(0.232, 0.42, 0.095), 0.042, 0.032), 0.03)
+    d = smin(d, rod(p, v(0.235, 0.405, 0.060), v(0.218, 0.185, 0.205), 0.052, 0.031), 0.03)
+    d = smin(d, egg(p, v(0.236, 0.335, 0.105), v(0.045, 0.080, 0.050)), 0.035)
+    d = smin(d, rod(p, v(0.218, 0.185, 0.205), FORE_FOOT, 0.031, 0.034), 0.02)
+    smin(d, foot(p, FORE_FOOT, 1.0), 0.02)
+}
+priv fn hind(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.150, 0.500, -0.225), v(0.105, 0.155, 0.150))
+    d = smin(d, rod(p, v(0.170, 0.46, -0.20), v(0.255, 0.375, -0.055), 0.105, 0.058), 0.05)
+    d = smin(d, rod(p, v(0.255, 0.375, -0.055), v(0.240, 0.235, -0.285), 0.056, 0.034), 0.03)
+    d = smin(d, egg(p, v(0.248, 0.325, -0.160), v(0.045, 0.055, 0.075)), 0.03)
+    d = smin(d, rod(p, v(0.240, 0.235, -0.285), HIND_FOOT, 0.034, 0.034), 0.022)
+    smin(d, foot(p, HIND_FOOT, 1.1), 0.02)
+}
+
+// -- the wing, in its hinge's own plane: x out along the span, y up, z toward the front --
+priv const SHOULDER: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.02, z: 0.0 }
+priv const ELBOW: bloodshot.V3 = bloodshot.V3 { x: 0.26, y: 0.30, z: -0.03 }
+priv const WRIST: bloodshot.V3 = bloodshot.V3 { x: 0.58, y: 0.50, z: 0.05 }
+priv const TIPS: [bloodshot.V3; 4] = [
+    bloodshot.V3 { x: 1.20, y: 0.40, z: -0.10 }, bloodshot.V3 { x: 1.10, y: -0.04, z: -0.07 }
+    bloodshot.V3 { x: 0.76, y: -0.32, z: -0.03 }, bloodshot.V3 { x: 0.38, y: -0.40, z: 0.0 }
+]
+priv const BOWS: [bloodshot.V3; 4] = [
+    bloodshot.V3 { x: 0.98, y: 0.62, z: 0.06 }, bloodshot.V3 { x: 0.98, y: 0.34, z: 0.07 }
+    bloodshot.V3 { x: 0.78, y: 0.12, z: 0.07 }, bloodshot.V3 { x: 0.50, y: 0.04, z: 0.05 }
+]
+priv fn finger(i: u64, t: f32) -> bloodshot.V3 {
+    if i > 3 { return SHOULDER.lerp(v(0.02, -0.38, 0.0), t) }
+    bend(WRIST, BOWS[i], TIPS[i], t)
+}
+priv fn bones(p: bloodshot.V3) -> f32 {
+    let d = rod(p, SHOULDER, ELBOW, 0.058, 0.032)
+    d = smin(d, egg(p, v(0.10, 0.10, 0.0), v(0.085, 0.07, 0.055)), 0.04)
+    d = smin(d, rod(p, ELBOW, WRIST, 0.034, 0.024), 0.022)
+    d = smin(d, ball(p, WRIST, 0.033), 0.02)
+    for i in 0..4 {
+        let from = WRIST
+        for k in 1..11 {
+            let t = k.to_f32() / 10.0
+            let to = finger(i, t)
+            let knot = if k == 5 { 0.004f32 } else { 0.0f32 }
+            d = smin(d, rod(p, from, to, mix(0.0215, 0.0055, t - 0.1), mix(0.0215, 0.0055, t) + knot), 0.004)
+            from = to
+        }
+    }
+    d
+}
+/// Skin between finger and finger, slack in the middle and scalloped at the edge.
+priv fn skin() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let (rows, cols) = (14u64, 12u64)
+    for i in 0..4 {
+        let first = m.positions.len().to_u32()
+        for r in 0..rows + 1 {
+            for c in 0..cols + 1 {
+                m.positions.push(web(i, c.to_f32() / cols.to_f32(), r.to_f32() / rows.to_f32()))
+                let (a, b) = (c.to_f32() / cols.to_f32(), r.to_f32() / rows.to_f32())
+                let e: f32 = 0.01
+                let across = web(i, a + e, b).sub(web(i, a - e, b))
+                let down = web(i, a, b + e).sub(web(i, a, b - e + 0.0001))
+                m.normals.push(down.cross(across).unit())
+                m.uvs.push(bloodshot.UV3D { u: a, v: b })
+            }
+        }
+        let w = cols.to_u32() + 1
+        for r in 0..rows.to_u32() {
+            for c in 0..cols.to_u32() {
+                let q = first + r * w + c
+                for k in [q, q + w, q + 1, q + 1, q + w, q + w + 1] { m.indices.push(k) }
+            }
+        }
+    }
+    m
+}
+priv fn web(i: u64, a: f32, b: f32) -> bloodshot.V3 {
+    let sag = std.f32.sin(std.f32.PI * ui.clamp01(a))
+    let t = b * (1.0 - 0.2 * sag)
+    let p = finger(i, t).lerp(finger(i + 1, t), a)
+    if i == 3 {
+        // The last panel hangs from the arm, not from a straight line to the shoulder.
+        let arm = if a < 0.52 { WRIST.lerp(ELBOW, a / 0.52) } else { ELBOW.lerp(SHOULDER, (a - 0.52) / 0.48) }
+        p = p.add(arm.sub(WRIST.lerp(SHOULDER, a)).mul((1.0 - t) * (1.0 - t)))
+    }
+    p.add(v(0.0, 0.0, -0.075 * sag * std.f32.sqrt(ui.clamp01(t))))
+}
+
+priv fn hide(f: Dragon, p: bloodshot.V3) -> f32 {
+    match f.part {
+        .Body => {
+            let n = near(f, p)
+            let d = n.d
+            let x = v(std.f32.abs(p.x), p.y, p.z)
+            if !n.tail {
+                d = smin(d, egg(x, v(0.075, 0.665, 0.180), v(0.105, 0.135, 0.120)), 0.05)
+                d = smin(d, egg(x, v(0.120, 0.690, 0.100), v(0.080, 0.110, 0.120)), 0.06)
+                d = smin(d, egg(x, v(0.110, 0.510, -0.230), v(0.105, 0.130, 0.140)), 0.06)
+                d = smin(d, rod(x, v(0.045, 0.79, 0.10), v(0.115, 0.82, -0.03), 0.060, 0.052), 0.05)
+                // Ribs under the skin, and the two cords of the neck.
+                d -= 0.0045 * std.f32.sin(p.z * 88.0 + p.y * 14.0) * step(0.06, 0.13, x.x) * step(0.12, 0.02, std.f32.abs(p.z + 0.06)) * step(0.44, 0.52, p.y)
+            }
+            d -= 0.019 * plates(n.s, 0.046) * step(0.50, 0.72, n.under)
+            smin(d, skull(into_head(p)), 0.035)
+        }
+        .Jaw => jaw(into_head(p))
+        .Fore => fore(p)
+        .Hind => hind(p)
+        .Wing => bones(p)
+        .Eyes => ball(into_head(p), v(0.062, 0.026, 0.082), 0.0175)
+    }
+}
+
+priv fn tooth(q: bloodshot.V3, x: f32, y: f32, z: f32, long: f32) -> f32 {
+    rod(q, v(x, y, z), v(x * 0.96, y - long, z + std.f32.abs(long) * 0.12), 0.0068, 0.0022)
+}
+priv fn bony(f: Dragon, p: bloodshot.V3) -> f32 {
+    match f.part {
+        .Body => {
+            let q = into_head(p)
+            // A crown: two great horns, a lesser pair, and spikes at the brow and cheek.
+            let d = horn(q, v(0.048, 0.056, -0.050), v(0.115, 0.165, -0.150), v(0.150, 0.135, -0.400), 0.033, 0.09)
+            d = std.f32.min(d, horn(q, v(0.074, 0.026, -0.070), v(0.140, 0.060, -0.140), v(0.165, 0.020, -0.270), 0.021, 0.07))
+            d = std.f32.min(d, horn(q, v(0.086, -0.030, -0.045), v(0.130, -0.040, -0.090), v(0.140, -0.075, -0.175), 0.016, 0.0))
+            d = std.f32.min(d, horn(q, v(0.066, 0.066, 0.030), v(0.086, 0.092, 0.015), v(0.092, 0.108, -0.035), 0.012, 0.0))
+            d = std.f32.min(d, horn(q, v(0.0, 0.028, 0.255), v(0.0, 0.056, 0.262), v(0.0, 0.078, 0.238), 0.012, 0.0))
+            for i in 0..7 {
+                let u = i.to_f32() / 6.0
+                let long: f32 = if i == 5 { 0.046 } else if i % 2 == 0 { 0.026 } else { 0.034 }
+                d = std.f32.min(d, tooth(q, mix(0.054, 0.024, u), -0.030, mix(0.075, 0.292, u), long))
+            }
+            let flat = v(p.x * 2.6, p.y, p.z)
+            for k in 0..FINS {
+                let c = f.fins[k]
+                if c.a.y < 0.42 && std.f32.abs(c.a.x) > 0.03 {
+                    d = std.f32.min(d, rod(p, c.a, c.b, c.r * 0.75, 0.003))
+                } else {
+                    d = std.f32.min(d, rod(flat, v(c.a.x * 2.6, c.a.y, c.a.z), v(c.b.x * 2.6, c.b.y, c.b.z), c.r * 1.5, 0.006) / 2.6)
+                }
+            }
+            // The tail ends in a barb.
+            let tip = f.line[0]
+            for s in [-1.0f32, 1.0f32] {
+                d = std.f32.min(d, horn(p, f.line[2], tip.add(v(s * 0.045, 0.01, 0.0)), tip.add(v(0.0, 0.015, 0.10)), 0.015, 0.0))
+            }
+            d
+        }
+        .Jaw => {
+            let q = into_head(p)
+            let d: f32 = 9.0
+            for i in 0..6 {
+                let u = i.to_f32() / 5.0
+                let long: f32 = if i == 4 { -0.040 } else if i % 2 == 0 { -0.024 } else { -0.030 }
+                d = std.f32.min(d, tooth(q, mix(0.040, 0.014, u), -0.046, mix(0.090, 0.262, u), long))
+            }
+            d = std.f32.min(d, horn(q, v(0.0, -0.072, 0.235), v(0.0, -0.098, 0.225), v(0.0, -0.118, 0.180), 0.012, 0.0))
+            std.f32.min(d, horn(q, v(0.040, -0.066, 0.07), v(0.052, -0.090, 0.05), v(0.056, -0.104, 0.005), 0.011, 0.0))
+        }
+        .Fore => std.f32.min(claws(p, FORE_FOOT, 1.0), horn(p, v(0.245, 0.41, 0.03), v(0.258, 0.42, -0.02), v(0.262, 0.46, -0.06), 0.016, 0.0))
+        .Hind => std.f32.min(claws(p, HIND_FOOT, 1.1), horn(p, v(0.245, 0.24, -0.30), v(0.250, 0.25, -0.34), v(0.250, 0.29, -0.37), 0.014, 0.0))
+        .Wing => {
+            let d = horn(p, WRIST.add(v(0.0, 0.015, 0.0)), WRIST.add(v(0.0, 0.08, 0.02)), WRIST.add(v(0.07, 0.13, 0.03)), 0.020, 0.0)
+            for i in 0..4 {
+                let a = finger(i, 0.97)
+                d = std.f32.min(d, rod(p, a, a.add(finger(i, 1.0).sub(finger(i, 0.9)).unit().mul(0.06)), 0.009, 0.0025))
+            }
+            d
+        }
+        .Eyes => 9.0
+    }
+}
+
+impl bloodshot.SdfField for Dragon {
+    fn dist(f: Dragon, p: bloodshot.V3) -> f32 { if f.hard { bony(f, p) } else { hide(f, p) } }
+}
+
+/// Paint for one point: belly or horn tip, dark, and how much light reaches into the crevice.
+priv fn paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 3] {
+    let shut: f32 = 0.0
+    for k in 1..6 {
+        let h = 0.013 * k.to_f32()
+        let q = p.add(n.mul(h))
+        let open = std.f32.min(hide(f, q), bony(f, q))
+        shut += std.f32.max(0.0, h - open) / h * 0.24
+    }
+    let light = 1.0 - 0.78 * ui.clamp01(shut)
+    if f.hard {
+        // Horn darkens toward its root; claws and blades are dark throughout.
+        let root = step(0.030, 0.0, hide(f, p))
+        let q = into_head(p)
+        let headed = match f.part { .Body => q.z > -0.45 && q.y > -0.12 && p.z > 0.16 && p.y > 1.02, .Jaw => true, _ => false }
+        return [if headed { 1.0 } else { 0.0 }, 0.75 * root, light]
+    }
+    match f.part {
+        .Body => {
+            let near_ = near(f, p)
+            let q = into_head(p)
+            let headed = step(0.05, -0.02, skull(q)) * step(1.05, 1.12, p.y)
+            let belly = step(0.42, 0.66, near_.under) * (1.0 - headed)
+            let ridge = step(0.25, 0.92, -near_.under) * (1.0 - headed)
+            let brow = headed * step(0.02, 0.07, q.y)
+            let mouth = headed * step(-0.030, -0.036, q.y) * step(0.02, 0.05, q.z)
+            [belly, std.f32.max(0.8 * std.f32.max(ridge, brow), mouth), light]
+        }
+        .Jaw => {
+            let q = into_head(p)
+            let inside = step(-0.052, -0.046, q.y) * step(0.032, 0.02, q.x)
+            [step(-0.062, -0.074, q.y), inside, light]
+        }
+        .Fore => [0.0, 0.85 * step(0.30, 0.13, p.y), light]
+        .Hind => [0.0, 0.85 * step(0.30, 0.13, p.y), light]
+        .Wing => [0.0, 0.45, light]
+        .Eyes => {
+            // A slit, upright, looking out and forward.
+            let e = into_head(p).sub(v(0.062, 0.026, 0.082))
+            let across = std.f32.abs(e.z * 0.85 - e.x * 0.5)
+            [step(0.004, 0.012, across), step(0.0036, 0.0022, across), 1.0]
+        }
+    }
+}
+
+// -- writing it down --
+
+priv struct Piece { name: str, mesh: bloodshot.Mesh3D, paint: Vec<[f32; 3]> }
+
+priv fn cut(f: Dragon, name: str, lo: bloodshot.V3, hi: bloodshot.V3, cell: f32, tris: u32) -> Piece
+    needs { std.tasks.Tasks, std.sys.Stdio } fails { bloodshot.Error } {
+    let grid = bloodshot.SdfGrid {
+        min: lo, max: hi
+        nx: std.f32.ceil((hi.x - lo.x) / cell).to_u32(), ny: std.f32.ceil((hi.y - lo.y) / cell).to_u32()
+        nz: std.f32.ceil((hi.z - lo.z) / cell).to_u32(), lipschitz: 2.2
+    }
+    let whole = bloodshot.sdf_mesh_field_par(f, grid, 0u32)?.mesh
+    let mesh = whole.decimated(bloodshot.DecimateSpec { target_tris: tris, crease_deg: 180.0 })
+    bloodshot.sdf_recompute_normals(mut mesh, f, 0.002)
+    let coat: Vec<[f32; 3]> = []
+    for i in 0..mesh.positions.len() { coat.push(paint(f, mesh.positions[i], mesh.normals[i])) }
+    std.sys.Stdio.eprintln("$name: ${whole.indices.len() / 3} -> ${mesh.indices.len() / 3} triangles")
+    Piece { name: name.clone(), mesh: move mesh, paint: move coat }
+}
+
+priv const REACH: f32 = 1.5
+priv fn short(x: f32) -> i32 { std.f32.round(std.f32.clamp(x / REACH, -1.0, 1.0) * 32767.0).to_i32() }
+priv fn tiny(x: f32) -> u8 { (std.f32.round(std.f32.clamp(x, -1.0, 1.0) * 127.0).to_i32() & 255).to_u8() }
+
+/// A GLB of named meshes, quantised (KHR_mesh_quantization): 16 bytes a vertex.
+priv fn glb(pieces: [Piece]) -> Vec<u8> {
+    let bin = std.bytes.Bytes.new()
+    let (views, access, meshes, nodes, list) = ("", "", "", "", "")
+    for i in 0..pieces.len() {
+        let m = pieces[i].mesh
+        let start = bin.len()
+        let lo: [i32; 3] = [40000; 3]
+        let hi: [i32; 3] = [-40000; 3]
+        for k in 0..m.positions.len() {
+            let (p, n, c) = (m.positions[k], m.normals[k], pieces[i].paint[k])
+            let q: [i32; 3] = [short(p.x), short(p.y), short(p.z)]
+            for a in 0..3 {
+                lo[a] = if q[a] < lo[a] { q[a] } else { lo[a] }
+                hi[a] = if q[a] > hi[a] { q[a] } else { hi[a] }
+                bin.push_u16_le((q[a] & 65535).to_u16())
+            }
+            bin.push_u16_le(0)
+            for a in [n.x, n.y, n.z] { bin.push_byte(tiny(a)) }
+            bin.push_byte(0)
+            for a in c { bin.push_byte(std.f32.round(ui.clamp01(a) * 255.0).to_u8()) }
+            bin.push_byte(255)
+        }
+        let mid = bin.len()
+        for k in m.indices { bin.push_u16_le(k.to_u16()) }
+        let end = bin.len()
+        while bin.len() % 4 != 0 { bin.push_byte(0) }
+        let comma = if i > 0 { "," } else { "" }
+        let (n, vb, ab) = (m.positions.len(), i * 2, i * 4)
+        views.push("$comma{\"buffer\":0,\"byteOffset\":$start,\"byteLength\":${mid - start},\"byteStride\":16,\"target\":34962},{\"buffer\":0,\"byteOffset\":$mid,\"byteLength\":${end - mid},\"target\":34963}")
+        access.push("$comma{\"bufferView\":$vb,\"componentType\":5122,\"normalized\":true,\"count\":$n,\"type\":\"VEC3\",\"min\":[${lo[0]},${lo[1]},${lo[2]}],\"max\":[${hi[0]},${hi[1]},${hi[2]}]}")
+        access.push(",{\"bufferView\":$vb,\"byteOffset\":8,\"componentType\":5120,\"normalized\":true,\"count\":$n,\"type\":\"VEC3\"}")
+        access.push(",{\"bufferView\":$vb,\"byteOffset\":12,\"componentType\":5121,\"normalized\":true,\"count\":$n,\"type\":\"VEC4\"}")
+        access.push(",{\"bufferView\":${vb + 1},\"componentType\":5123,\"count\":${m.indices.len()},\"type\":\"SCALAR\"}")
+        meshes.push("$comma{\"primitives\":[{\"attributes\":{\"POSITION\":$ab,\"NORMAL\":${ab + 1},\"COLOR_0\":${ab + 2}},\"indices\":${ab + 3}}]}")
+        nodes.push("$comma{\"name\":\"${pieces[i].name}\",\"mesh\":$i,\"scale\":[1.5,1.5,1.5]}")
+        list.push("$comma$i")
+    }
+    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"dragonsculpt.blood\"},\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\"],\"scene\":0,\"scenes\":[{\"nodes\":[$list]}],\"nodes\":[$nodes],\"meshes\":[$meshes],\"accessors\":[$access],\"bufferViews\":[$views],\"buffers\":[{\"byteLength\":${bin.len()}}]}"
+    while json.len() % 4 != 0 { json.push(" ") }
+    let out = std.bytes.Bytes.new()
+    out.push_str("glTF")
+    out.push_u32_le(2)
+    out.push_u32_le((28 + json.len() + bin.len()).to_u32())
+    out.push_u32_le(json.len().to_u32())
+    out.push_str("JSON")
+    out.push_str(json)
+    out.push_u32_le(bin.len().to_u32())
+    out.push_u32_le(0x004E4942)
+    out.push_bytes(bin.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn sculpt(path: str) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { bloodshot.Error, std.sys.IoError } {
+    let d = dragon()
+    let (body_lo, body_hi) = (v(-0.36, 0.09, -0.64), v(0.66, 1.62, 0.86))
+    let (leg_lo, leg_hi) = (v(0.02, 0.08, -0.46), v(0.36, 0.82, 0.46))
+    let (wing_lo, wing_hi) = (v(-0.10, -0.52, -0.22), v(1.32, 0.72, 0.20))
+    let pieces: Vec<Piece> = [
+        cut(d, "body", body_lo, body_hi, 0.0055, 17000)?
+        cut(Dragon { hard: true, ..d }, "body-horn", body_lo, body_hi, 0.0042, 7500)?
+        cut(Dragon { part: .Jaw, ..d }, "jaw", v(-0.14, 1.0, 0.40), v(0.14, 1.36, 0.86), 0.004, 2200)?
+        cut(Dragon { part: .Jaw, hard: true, ..d }, "jaw-horn", v(-0.14, 1.0, 0.40), v(0.14, 1.36, 0.86), 0.003, 1300)?
+        cut(Dragon { part: .Fore, ..d }, "fore", leg_lo, leg_hi, 0.005, 3600)?
+        cut(Dragon { part: .Fore, hard: true, ..d }, "fore-horn", leg_lo, leg_hi, 0.0036, 700)?
+        cut(Dragon { part: .Hind, ..d }, "hind", leg_lo, leg_hi, 0.005, 3600)?
+        cut(Dragon { part: .Hind, hard: true, ..d }, "hind-horn", leg_lo, leg_hi, 0.0036, 700)?
+        cut(Dragon { part: .Wing, ..d }, "wing", wing_lo, wing_hi, 0.0045, 4200)?
+        cut(Dragon { part: .Wing, hard: true, ..d }, "wing-horn", wing_lo, wing_hi, 0.0036, 500)?
+        cut(Dragon { part: .Eyes, ..d }, "eyes", v(-0.12, 1.2, 0.5), v(0.12, 1.36, 0.64), 0.0022, 2400)?
+    ]
+    let web_ = skin()
+    let coat: Vec<[f32; 3]> = []
+    for uv in web_.uvs {
+        // Darker where the skin meets bone, paler where it is stretched thin.
+        let edge = std.f32.abs(uv.u - 0.5) * 2.0
+        coat.push([1.0 - edge * edge * 0.8, 0.55 * edge * edge * edge, 1.0 - 0.25 * (1.0 - uv.v)])
+    }
+    pieces.push(Piece { name: "skin", mesh: move web_, paint: move coat })
+    let bytes = glb(pieces.view_of())
+    std.sys.Fs.write(path, bytes)?
+    std.sys.Stdio.eprintln("$path: ${bytes.len()} bytes")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: dragonsculpt OUT.glb")
+            return 2u8
+        }
+        try {
+            sculpt(args[0])?
+            0u8
+        } catch {
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln("dragonsculpt: $detail"); 1u8 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("dragonsculpt: cannot write ${args[0]}"); 1u8 }
+        }
+    }
+}

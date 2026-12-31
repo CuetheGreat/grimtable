@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { Mesh, type MeshStandardMaterial } from 'three';
+import { Box3, Mesh, type MeshStandardMaterial } from 'three';
 import { bake } from '../../src/ui/board3d/bake';
 import { buildMonster } from '../../src/ui/board3d/monsters';
+import { readSculpts } from '../../src/ui/board3d/sculpts';
 import { buildFigure } from '../../src/ui/inventory/figure';
 import { buildOf } from '../../src/ui/board3d/bodies';
 import type { SrdStatBlock } from '../../src/data/monsterSource';
@@ -66,6 +67,8 @@ describe('generic monster bodies', () => {
 });
 
 describe('miniatures', () => {
+  beforeAll(() => readSculpts(new Uint8Array(readFileSync('src/ui/board3d/dragon.glb')).buffer));
+
   const meshes = (root: ReturnType<typeof buildMonster>) => {
     bake(root);
     const all: Mesh[] = [];
@@ -89,6 +92,34 @@ describe('miniatures', () => {
     expect(worn.filter((m) => 'MAIL' in m.defines!)).toHaveLength(1);
     expect(new Set(worn.map((m) => m.onBeforeCompile)).size).toBe(1);
     expect(worn[0].onBeforeCompile.toString()).toContain('wear');
+  });
+
+  test('a dragon has a jaw to breathe with, legs to walk on, and matching sides', () => {
+    const root = buildMonster(
+      looks.find((l) => l.name === 'Adult Red Dragon')!,
+      true,
+    );
+    const all = meshes(root);
+    const hinges: string[] = [];
+    root.traverse((o) => o.name && hinges.push(o.name));
+    expect(hinges.sort()).toEqual(['jaw', 'legA', 'legA', 'legB', 'legB', 'wingL', 'wingR']);
+    expect(all.some((m) => 'SCALES' in (m.material as MeshStandardMaterial).defines!)).toBe(true);
+    const span = new Box3().setFromObject(root);
+    expect(span.min.x).toBeCloseTo(-span.max.x, 1);
+    // A mirrored part turned inside out would be lit from the wrong side.
+    for (const m of all) {
+      const [p, n] = ['position', 'normal'].map((k) => m.geometry.getAttribute(k));
+      let agree = 0;
+      for (let i = 0; i < p.count; i += 3) {
+        const e = (j: number, k: number) => p.getComponent(i + j, k) - p.getComponent(i, k);
+        const dot = [0, 1, 2].reduce((sum, k) => {
+          const [a, b] = [(k + 1) % 3, (k + 2) % 3];
+          return sum + (e(1, a) * e(2, b) - e(1, b) * e(2, a)) * n.getComponent(i, k);
+        }, 0);
+        if (dot >= 0) agree++;
+      }
+      expect(agree / (p.count / 3)).toBeGreaterThan(0.95);
+    }
   });
 
   test('every kind of creature has a sound shape', () => {

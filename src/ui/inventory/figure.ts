@@ -146,6 +146,9 @@ function weather(shader: { vertexShader: string; fragmentShader: string }): void
       '#include <common>',
       `#include <common>
       varying vec3 vRaw;
+      #ifdef SCALES
+        uniform mat3 normalMatrix;
+      #endif
       float speck(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       float cloud(vec3 p) {
         vec3 i = floor(p), f = fract(p);
@@ -172,6 +175,28 @@ function weather(shader: { vertexShader: string; fragmentShader: string }): void
         // Too small to see from across the table: settle on the average.
         link = mix(0.55, link, clamp(1.4 - 2.0 * fwidth(row.y), 0.0, 1.0));
         diffuseColor.rgb *= 0.3 + 0.85 * link;
+      #endif
+      #ifdef SCALES // how many to a unit: small domes, dark where they meet
+        vec3 grid = vRaw * SCALES, lean = vec3(0.0);
+        float near1 = 9.0, near2 = 9.0;
+        for (int i = 0; i < 27; i++) {
+          vec3 cell = floor(grid) + vec3(i % 3, (i / 3) % 3, i / 9) - 1.0;
+          vec3 off = grid - cell - 0.5 - 0.7 * (vec3(speck(cell), speck(cell + 17.0), speck(cell + 43.0)) - 0.5);
+          float far = dot(off, off);
+          if (far < near1) { near2 = near1; near1 = far; lean = off; }
+          else near2 = min(near2, far);
+        }
+        float fine = clamp(1.5 - 1.6 * length(fwidth(grid)), 0.0, 1.0);
+        float dome = smoothstep(0.0, 0.32, sqrt(near2) - sqrt(near1));
+        diffuseColor.rgb *= mix(1.0, 0.5 + 0.62 * dome, fine);
+      #endif`,
+    )
+    .replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      #ifdef SCALES
+        vec3 slope = normalMatrix * lean;
+        normal = normalize(normal + 0.75 * fine * (slope - dot(slope, normal) * normal));
       #endif`,
     )
     .replace(
@@ -186,6 +211,13 @@ export const shade = (color: string, k: number) =>
 
 export const at = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
+/** A colour as paint shows it: pigment, not ink. */
+export function pigment(color: string): Color {
+  const c = new Color(color);
+  const { h, s, l } = c.getHSL({ h: 0, s: 0, l: 0 });
+  return c.setHSL(h, s * 0.72, l * 0.86);
+}
+
 /** `mail` looks like rings linked together rather than a sheet. */
 export function paint(color: string, magic = false, mail = false): MeshStandardMaterial {
   const metal = METAL.has(color);
@@ -196,8 +228,7 @@ export function paint(color: string, magic = false, mail = false): MeshStandardM
     roughness: metal ? 0.42 : 0.84,
     ...(magic ? { emissive: new Color(GLOW), emissiveIntensity: 0.42 } : {}),
   });
-  const { h, s, l } = material.color.getHSL({ h: 0, s: 0, l: 0 });
-  if (!metal) material.color.setHSL(h, s * 0.72, l * 0.86); // pigment, not ink
+  if (!metal) material.color.copy(pigment(color));
   if (mail) material.defines = { ...material.defines, MAIL: '' };
   material.onBeforeCompile = weather;
   return material;

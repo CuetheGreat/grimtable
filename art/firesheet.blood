@@ -1,0 +1,66 @@
+/// One ball of dragon fire, simulated, for Grimtable's effects sheet. `--set smoke=0` renders the
+/// flame alone on black; `--set smoke=1` renders the soot alone as a silhouette on white.
+namespace bloodshot.firesheet
+
+pub struct Blaze {
+    priv smoke: bool
+    priv panel: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for Blaze {
+    fn draw(r: Blaze, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("fire", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let mid = bloodshot.v3(0.0, 1.0, 0.0)
+            let sky: f32 = if r.smoke { 1.0 } else { 0.0 }
+            let cam = bloodshot.Camera3D { eye: bloodshot.v3(0.0, 1.0, 5.2), target: mid, fov_y_deg: 30.0, focus_distance: 5.2 }
+            stage.scene3d.begin(cam, bloodshot.Trace3D {
+                sample_key: .Some(911u64), spp: 24u32, bounces: 1u32, firefly_limit: 0.0
+                environment: bloodshot.v3(sky, sky, sky)
+                air: bloodshot.Air3D {
+                    bounds: .Some(bloodshot.AirBox3D { center: mid, half_size: bloodshot.v3(1.45, 1.45, 1.45), feather: 0.1 })
+                    sigma_s: 0.0, steps: 4u32
+                }
+            })
+            let glow: f32 = if r.smoke { 0.0 } else { 0.9 }
+            stage.scene3d.plume(r.panel, bloodshot.Plume3D {
+                resolution: 128u32, seed: 23u64, burst: 5.0, breakup: 0.45, duration_s: 0.16
+                radiance: bloodshot.v3(glow, glow, glow), albedo: bloodshot.v3(0.0, 0.0, 0.0), soot: 5.0
+                velocity: bloodshot.v3(0.0, 0.02, 0.0)
+                shape: bloodshot.PlumeShape3D { buoyancy: 0.0, vorticity: 1.8, shredding: 0.8, cooling_rate: 1.5 }
+                ..bloodshot.Plume3D.fire(bloodshot.v3(0.0, 0.86, 0.0), 0.26, 1.2, bloodshot.secs(sample.t_ns) + 0.03)
+            })
+        }
+    }
+}
+
+priv fn film(smoke: bool) -> bloodshot.Scene<Blaze> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let rig = Blaze { smoke, panel: g.add(bloodshot.Mesh3D.panel()) }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Burst")
+    seq.seek(bloodshot.ms(1500))
+    bloodshot.Scene<Blaze> {
+        title: "Dragon fire", duration_ns: bloodshot.ms(1500), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(384u32), height_px: bloodshot.EvenPx(384u32)
+            scale: bloodshot.BackingScale.OneX, ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let smoke = params.float(bloodshot.FloatParam {
+                name: "smoke", domain: .Look, initial: 0.0, min: 0.0, max: 1.0, help: "0 flame, 1 soot"
+            })?
+            let .Some(opts) = params.finish()? else { return 0u8 }
+            bloodshot.run_scene_cli(film(smoke > 0.5)?, opts)
+        } catch {
+            e => { std.sys.Stdio.eprintln("Fire: ${e.detail}"); 1u8 }
+        }
+    }
+}
