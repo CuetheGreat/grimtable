@@ -417,7 +417,27 @@ const block = (w: number, h: number, magic: boolean) =>
     magic,
   );
 
-export const MELEE: Record<string, (magic: boolean) => Group> = {
+/** A sculpted weapon: its haft and grip, then its metal. Null until the sculpts are loaded. */
+function armed(name: string, magic: boolean, haft = WOOD): Group | null {
+  const key = name.replace(' ', '-');
+  const metal = `${key}-metal`;
+  if (!sculptsHave(key)) return null;
+  const g = new Group();
+  grow(g, key, { main: haft, belly: DARK_LEATHER, dark: shade(haft, 0.3) }, null, {
+    roughness: 0.7,
+    magic: magic && !sculptsHave(metal),
+  });
+  if (sculptsHave(metal))
+    grow(g, metal, { main: STEEL, belly: BRASS, dark: DARK_STEEL }, null, {
+      metal: true,
+      roughness: 0.3,
+      magic,
+    });
+  return g;
+}
+
+/** Plain shapes, for when the sculpts could not be loaded. */
+const PLAIN: Record<string, (magic: boolean) => Group> = {
   dagger: (m) => sword(0.3, 0.05, m),
   shortsword: (m) => sword(0.5, 0.065, m),
   scimitar: (m) => sword(0.62, 0.07, m, 0.07),
@@ -479,6 +499,8 @@ export const MELEE: Record<string, (magic: boolean) => Group> = {
     return hafted(0.18, hook, 0.32);
   },
   spear: (m) => polearm([lifted(spike(0.22, m), 0.1)]),
+  pike: (m) => polearm([lifted(spike(0.22, m), 0.1)], 1.18),
+  lance: (m) => polearm([lifted(spike(0.16, m), 0.07)], 1.18),
   javelin: (m) => polearm([lifted(spike(0.16, m, 0.03), 0.07)], 0.6),
   trident: (m) =>
     polearm([-0.09, 0, 0.09].map((x) => lifted(spike(x ? 0.2 : 0.26, m, 0.026), 0.12, x))),
@@ -510,8 +532,22 @@ export const MELEE: Record<string, (magic: boolean) => Group> = {
   },
 };
 
+export const MELEE: typeof PLAIN = Object.fromEntries(
+  Object.entries(PLAIN).map(([name, plain]) => [name, (m) => armed(name, m) ?? plain(m)]),
+);
+
 function rangedWeapon(name: string, magic: boolean): { model: Group; onBack: boolean } {
   const model = new Group();
+  const [sculpt, size] = name.includes('crossbow')
+    ? ['crossbow', name.startsWith('hand') ? 0.62 : name.startsWith('heavy') ? 1.15 : 1]
+    : [/^(short|long)bow$|musket|pistol|blowgun/.test(name) ? name : 'pouch', 1];
+  const made = armed(sculpt, magic);
+  if (made) {
+    made.scale.setScalar(size);
+    if (sculpt.endsWith('tbow') || sculpt === 'longbow') made.position.x = -0.3;
+    model.add(made);
+    return { model, onBack: sculpt !== 'pouch' && sculpt !== 'pistol' };
+  }
   if (name.endsWith('bow') && !name.includes('cross')) {
     const r = name === 'longbow' ? 0.56 : 0.42;
     const arc = piece(new TorusGeometry(r, 0.02, 6, 24, Math.PI * 0.8), WOOD, magic);
@@ -1168,10 +1204,14 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     if (onBack) {
       const sling = put(root, new Group(), on(0, 1.12, -0.3), at(0, 0, 0.55));
       sling.add(model);
-      if (!spec.ranged.includes('hand')) {
+      if (spec.ranged.endsWith('bow') && !spec.ranged.includes('hand')) {
         const quiver = put(root, new Group(), on(0.1, 1.12, -0.25), at(0, 0, -0.35));
-        quiver.add(piece(new CylinderGeometry(0.06, 0.05, 0.42, 12), LEATHER));
-        for (const x of [-0.025, 0.02]) limb(quiver, at(x, 0.2, 0), at(x, 0.32, 0), 0.01, BONE);
+        const full = armed('quiver', false, BONE);
+        if (full) quiver.add(full);
+        else {
+          quiver.add(piece(new CylinderGeometry(0.06, 0.05, 0.42, 12), LEATHER));
+          for (const x of [-0.025, 0.02]) limb(quiver, at(x, 0.2, 0), at(x, 0.32, 0), 0.01, BONE);
+        }
       }
     } else put(root, model, on(0.2, 0.9, 0.08));
   }

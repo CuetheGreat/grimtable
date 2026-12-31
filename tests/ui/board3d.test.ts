@@ -5,7 +5,7 @@ import { bake } from '../../src/ui/board3d/bake';
 import { buildMonster } from '../../src/ui/board3d/monsters';
 import { readSculpts } from '../../src/ui/board3d/sculpts';
 import { TONES } from '../../src/ui/inventory/complexion';
-import { buildFigure } from '../../src/ui/inventory/figure';
+import { buildFigure, MELEE } from '../../src/ui/inventory/figure';
 import { buildOf } from '../../src/ui/board3d/bodies';
 import type { SrdStatBlock } from '../../src/data/monsterSource';
 
@@ -168,6 +168,22 @@ describe('miniatures', () => {
       }
     },
   );
+
+  test('every weapon in the rules is drawn, and glows when it is magic', () => {
+    const points = (spec: object) =>
+      meshes(buildFigure({ ...plain, species: 'Human', ...spec }).root);
+    const count = (all: Mesh[]) =>
+      all.reduce((n, m) => n + m.geometry.getAttribute('position').count, 0);
+    const bare = count(points({}));
+    for (const file of readdirSync('public/srd2024/weapons')) {
+      const weapon = file.replace('.json', '').replace('-', ' ');
+      const slot = weapon in MELEE ? 'weapon' : 'ranged';
+      const all = points({ [slot]: weapon, magic: [slot] });
+      expect(count(all) - bare, weapon).toBeGreaterThan(1500);
+      const lit = all.some((m) => (m.material as MeshStandardMaterial).emissiveIntensity === 0.42);
+      expect(lit, weapon).toBe(true);
+    }
+  });
 
   test('a complexion changes those who have one, and no one else', () => {
     const light = (species: string, complexion: string) => {

@@ -57,7 +57,7 @@ priv fn horn(p: bloodshot.V3, a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3,
 priv struct Fin { a: bloodshot.V3, b: bloodshot.V3, r: f32 }
 
 @derive(Copy)
-priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Robe, BellSleeve, Stole, Sunburst, Pelt, Collar, Cowl, Mantle, Brooch, Umber, Dwarf, Elf, Gnome, Goliath, Halfling, Orc, Tiefling, Drake, DrakeHorn, DrakeEyes, Beard, Clasp, ElfHair, GnomeHair, OrcHair, Coils, Locs, Tusks, Horns, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim }
+priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Robe, BellSleeve, Stole, Sunburst, Pelt, Collar, Cowl, Mantle, Brooch, Umber, Dwarf, Elf, Gnome, Goliath, Halfling, Orc, Tiefling, Drake, DrakeHorn, DrakeEyes, Beard, Clasp, ElfHair, GnomeHair, OrcHair, Coils, Locs, Tusks, Horns, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim, Dagger, Shortsword, Scimitar, Rapier, Greatsword, Handaxe, Battleaxe, Greataxe, LightHammer, Warhammer, Maul, WarPick, Mace, Morningstar, Flail, Club, Greatclub, Quarterstaff, Sickle, Spear, Javelin, Trident, Pike, Lance, Glaive, Halberd, Whip, Shortbow, Longbow, Crossbow, Musket, Pistol, Blowgun, Pouch, Quiver }
 
 @derive(Copy)
 priv struct Dragon {
@@ -1860,6 +1860,351 @@ priv fn marks(p: bloodshot.V3) -> f32 {
     let cheek = step(0.0075, 0.0050, std.f32.abs(q.x - 0.058 + 0.20 * (q.y + 0.03))) * step(-0.120, -0.112, q.y) * step(-0.022, -0.030, q.y) * step(0.0, 0.02, q.z)
     std.f32.max(crown, std.f32.max(bar, cheek))
 }
+// The rest of the armoury. Each is written as four fields, [wood, leather, steel, brass], about the
+// hand that holds it: the first two make its haft and the others its metal.
+priv const NONE: f32 = 9.0
+
+/// A haft from `lo` to `hi` with the grain raised along it.
+priv fn stave(p: bloodshot.V3, lo: f32, hi: f32, r: f32) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z)
+    let d = rod(p, v(0.0, lo, 0.0), v(0.0, hi, 0.0), r * 1.06, r * 0.96)
+    d - 0.0009 * std.f32.sin(turn * 5.0 + 3.0 * std.f32.sin(p.y * 9.0))
+}
+/// Leather wound round a haft of radius `r`.
+priv fn wrap(p: bloodshot.V3, lo: f32, hi: f32, r: f32) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z)
+    let d = v(p.x, 0.0, p.z).length() - r - 0.0038 - 0.0016 * std.f32.sin(p.y * 260.0 + turn)
+    smax(d * 0.85, std.f32.abs(p.y - 0.5 * (lo + hi)) - 0.5 * (hi - lo), 0.003)
+}
+/// A ring round the haft.
+priv fn band(p: bloodshot.V3, y: f32, r: f32, tall: f32) -> f32 {
+    smax(v(p.x, 0.0, p.z).length() - r, std.f32.abs(p.y - y) - tall, 0.003)
+}
+/// A straight or curved blade from `y`, `w` across each way, leaning by `curve` at its point.
+priv fn edge(p: bloodshot.V3, y: f32, long: f32, w: f32, thick: f32, tip: f32, curve: f32, belly: f32) -> f32 {
+    let t = ui.clamp01((p.y - y) / long)
+    let end = ui.clamp01((t - tip) / (1.0 - tip))
+    let wide = w * (1.0 - 0.22 * t + belly * std.f32.sin(3.1416 * std.f32.min(1.0, t * 1.15))) * (1.0 - std.f32.pow(end, 1.7))
+    let x = std.f32.abs(p.x - curve * t * t)
+    let deep = thick * (1.0 - std.f32.min(1.0, x / std.f32.max(0.002, wide))) + 0.0015
+    let d = std.f32.max((x - wide) * 0.8, std.f32.abs(p.z) - deep)
+    std.f32.max(d, std.f32.max(y - p.y, p.y - y - long))
+}
+/// The longsword's furniture, `k` times the size.
+priv fn fit_hilt(p: bloodshot.V3, k: f32) -> f32 { hilt(p.mul(1.0 / k)) * k }
+priv fn fit_grip(p: bloodshot.V3, k: f32) -> f32 { gripped(p.mul(1.0 / k)) * k }
+/// One bit of an axe at height `y`, reaching `s` out along +x, its lower corner drawn down by `beard`.
+priv fn axe(p: bloodshot.V3, y: f32, s: f32, beard: f32) -> f32 {
+    let x = p.x / s
+    let u = (p.y - y) / s
+    let spread = 0.20 + 0.62 * std.f32.max(0.0, x) * std.f32.max(0.0, x)
+    let high = u - spread
+    let low = -u - spread * (1.0 + beard * step(0.2, 0.9, x))
+    let arc = v(x + 0.35, u + 0.10 * beard, 0.0).length() - 1.52
+    let flat = std.f32.max(std.f32.max(high, low), std.f32.max(arc, -x)) * s
+    let deep = 0.0195 * (1.0 - 0.50 * ui.clamp01(x)) * (1.0 - std.f32.pow(ui.clamp01(1.0 + (arc - 0.02) / 0.26), 1.5)) + 0.0018
+    // A groove behind the edge, and a pattern cut in the cheek.
+    deep -= 0.0022 * step(0.022, 0.012, std.f32.abs(arc + 0.33))
+    let ring = v(x - 0.52, u, 0.0).length()
+    deep -= 0.0022 * step(0.030, 0.018, std.f32.abs(ring - 0.13)) * step(0.0, 0.2, x)
+    smax(flat * 0.8, std.f32.abs(p.z) - deep, 0.0025)
+}
+priv fn socket(p: bloodshot.V3, y: f32, tall: f32) -> f32 {
+    let d = band(p, y, 0.0315, tall)
+    d = smin(d, v(v(p.x, 0.0, p.z).length() - 0.0315, std.f32.abs(p.y - y) - tall + 0.005, 0.0).length() - 0.0055, 0.003)
+    d
+}
+/// A hammer's head lying along x: eight-sided, waisted, with proud faces.
+priv fn head(p: bloodshot.V3, y: f32, from: f32, to: f32, h: f32) -> f32 {
+    let (a, b) = (std.f32.abs(p.y - y), std.f32.abs(p.z))
+    let mid = 0.5 * (from + to)
+    let half = 0.5 * (to - from)
+    let u = std.f32.abs(p.x - mid) / half
+    let side = std.f32.max(std.f32.max(a, b), (a + b) * 0.740)
+    let r = h * (0.80 + 0.20 * step(0.52, 0.66, u))
+    smax((side - r) * 0.85, std.f32.abs(p.x - mid) - half, 0.006)
+}
+/// A leaf-shaped point on a socket, for poles that end at `y`.
+priv fn point(p: bloodshot.V3, y: f32, long: f32, w: f32) -> f32 {
+    let t = ui.clamp01((p.y - y) / long)
+    let wide = w * std.f32.sin(3.1416 * std.f32.pow(t, 0.62)) + 0.0035 * (1.0 - t)
+    let x = std.f32.abs(p.x)
+    let deep = 0.0125 * (1.0 - t * 0.6) * (1.0 - std.f32.min(1.0, x / std.f32.max(0.002, wide))) + 0.0018
+    let d = std.f32.max(std.f32.max((x - wide) * 0.75, std.f32.abs(p.z) - deep), std.f32.max(y - p.y, p.y - y - long))
+    smin(d, rod(p, v(0.0, y - 0.085, 0.0), v(0.0, y + 0.030, 0.0), 0.0290, 0.0110), 0.008)
+}
+priv fn shoe(p: bloodshot.V3, y: f32) -> f32 { rod(p, v(0.0, y + 0.050, 0.0), v(0.0, y - 0.024, 0.0), 0.0290, 0.0210) }
+priv fn studded(p: bloodshot.V3, c: bloodshot.V3, r: f32, long: f32, n: u64) -> f32 {
+    let q = p.sub(c)
+    let d = q.length() - r
+    for i in 0..n {
+        let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / n.to_f32()
+        let a = i.to_f32() * 2.39996
+        let k = std.f32.sqrt(1.0 - y * y)
+        let way = v(std.f32.cos(a) * k, y, std.f32.sin(a) * k)
+        d = smin(d, rod(q, way.mul(r * 0.9), way.mul(r + long), 0.0150, 0.0020), 0.004)
+    }
+    d
+}
+/// A chain link about `c`, lying along `way`; `flat` turns it on its side.
+priv fn link(p: bloodshot.V3, c: bloodshot.V3, way: bloodshot.V3, flat: bool) -> f32 {
+    let q = p.sub(c)
+    let u = q.dot(way)
+    let side = v(-way.y, way.x, 0.0)
+    let (a, b) = if flat { (q.z, q.dot(side)) } else { (q.dot(side), q.z) }
+    let long = std.f32.max(0.0, std.f32.abs(u) - 0.012)
+    v(v(long, a, 0.0).length() - 0.0145, b, 0.0).length() - 0.0058
+}
+/// Half a bow, tip curling forward: bent wood from the grip at (r, 0).
+priv fn bow_limb(p: bloodshot.V3, r: f32) -> f32 {
+    let q = v(p.x, std.f32.abs(p.y), p.z * 0.80)
+    let d = rod(q, v(r, 0.0, 0.0), v(r * 0.985, r * 0.14, 0.0), 0.0215, 0.0195)
+    let from = v(r * 0.985, r * 0.14, 0.0)
+    for i in 0..7 {
+        let t = (i + 1).to_f32() / 7.0
+        let to = bend(v(r * 0.985, r * 0.14, 0.0), v(r * 0.93, r * 0.62, 0.0), v(r * 0.34, r * 0.955, 0.0), t)
+        d = smin(d, rod(q, from, to, mix(0.0195, 0.0110, t - 0.143), mix(0.0195, 0.0110, t)), 0.004)
+        from = to
+    }
+    smin(d, horn(q, from, v(r * 0.24, r * 1.00, 0.0), v(r * 0.30, r * 1.09, 0.0), 0.0125, 0.0), 0.004)
+}
+priv fn armoury(part: Part, p: bloodshot.V3) -> [f32; 4] {
+    let q = fold(p)
+    match part {
+        .Dagger => [NONE, fit_grip(p, 0.74), edge(p, 0.050, 0.310, 0.0270, 0.0085, 0.35, 0.0, 0.10), fit_hilt(p, 0.74)]
+        .Shortsword => [NONE, fit_grip(p, 0.84), edge(p, 0.058, 0.500, 0.0350, 0.0095, 0.66, 0.0, 0.16), fit_hilt(p, 0.84)]
+        .Scimitar => {
+            let guard = horn(p, v(0.075, 0.066, 0.0), v(0.105, -0.050, 0.0), v(0.010, -0.140, 0.0), 0.0115, 0.0)
+            guard = std.f32.min(guard, rod(p, v(0.075, 0.066, 0.0), v(0.010, -0.135, 0.0).lerp(v(0.090, -0.040, 0.0), 0.7), 0.0085, 0.0080))
+            [NONE, fit_grip(p, 0.86), edge(p, 0.058, 0.640, 0.0330, 0.0085, 0.72, 0.170, 0.34), std.f32.min(fit_hilt(p, 0.86), guard)]
+        }
+        .Rapier => {
+            // A pierced cup, swept bars, and a bow over the knuckles.
+            let cup = egg(p, v(0.0, 0.052, 0.0), v(0.062, 0.040, 0.062))
+            cup = smax(smax(cup, -(cup + 0.0065), 0.002), 0.046 - p.y, 0.003)
+            let turn = std.f32.atan2(p.x, p.z)
+            cup = smax(cup, -(v((std.f32.abs(bloodshot.fract01(turn * 1.2732) - 0.5)) * 0.050, p.y - 0.068, 0.0).length() - 0.0085), 0.003)
+            let bars = horn(p, v(0.060, 0.050, 0.0), v(0.088, -0.060, 0.0), v(0.004, -0.130, 0.0), 0.0085, 0.0)
+            bars = std.f32.min(bars, rod(p, v(0.066, 0.030, 0.0), v(0.040, -0.085, 0.0), 0.0062, 0.0060))
+            [NONE, fit_grip(p, 0.80), edge(p, 0.058, 0.810, 0.0150, 0.0085, 0.55, 0.0, 0.0), std.f32.min(std.f32.min(fit_hilt(p, 0.80), cup), bars)]
+        }
+        .Greatsword => {
+            let blade = edge(p, 0.095, 1.030, 0.0560, 0.0110, 0.84, 0.0, 0.0)
+            blade = smax(blade, -(v(p.x, 0.0, std.f32.abs(p.z) - 0.0150).length() - 0.0100 + 0.02 * step(0.55, 0.66, p.y)), 0.002)
+            // Lugs above the guard, to catch another blade on.
+            blade = std.f32.min(blade, smax(horn(q, v(0.040, 0.215, 0.0), v(0.080, 0.215, 0.0), v(0.092, 0.262, 0.0), 0.0200, 0.0), std.f32.abs(p.z) - 0.0070, 0.003))
+            [NONE, fit_grip(p, 1.30), blade, fit_hilt(p, 1.30)]
+        }
+        .Handaxe => [stave(p, -0.150, 0.410, 0.0205), wrap(p, -0.125, 0.045, 0.0215), smin(smin(axe(p, 0.350, 0.135, 0.55), socket(p, 0.350, 0.034), 0.006), head(p, 0.350, -0.058, 0.0, 0.0220), 0.006), band(p, 0.300, 0.0265, 0.006)]
+        .Battleaxe => [stave(p, -0.170, 0.650, 0.0220), wrap(p, -0.140, 0.085, 0.0230), smin(smin(axe(p, 0.560, 0.200, 0.60), socket(p, 0.560, 0.052), 0.006), horn(p, v(-0.020, 0.560, 0.0), v(-0.080, 0.565, 0.0), v(-0.115, 0.525, 0.0), 0.0230, 0.0), 0.006), std.f32.min(band(p, 0.488, 0.0290, 0.007), shoe(p, -0.175))]
+        .Greataxe => [stave(p, -0.200, 0.930, 0.0235), wrap(p, -0.165, 0.110, 0.0245), smin(smin(axe(q, 0.840, 0.225, 0.40), socket(p, 0.840, 0.072), 0.008), rod(p, v(0.0, 0.900, 0.0), v(0.0, 1.040, 0.0), 0.0250, 0.0020), 0.008), std.f32.min(std.f32.min(band(p, 0.745, 0.0305, 0.008), band(p, 0.715, 0.0290, 0.005)), shoe(p, -0.205))]
+        .LightHammer => [stave(p, -0.145, 0.370, 0.0195), wrap(p, -0.120, 0.045, 0.0205), smin(head(p, 0.335, -0.075, 0.085, 0.0430), socket(p, 0.335, 0.048), 0.004), band(p, 0.278, 0.0260, 0.006)]
+        .Warhammer => {
+            let beak = horn(p, v(-0.030, 0.590, 0.0), v(-0.120, 0.605, 0.0), v(-0.185, 0.530, 0.0), 0.0400, 0.0)
+            let top = rod(p, v(0.0, 0.620, 0.0), v(0.0, 0.760, 0.0), 0.0230, 0.0020)
+            [stave(p, -0.170, 0.640, 0.0220), wrap(p, -0.140, 0.075, 0.0230), smin(smin(head(p, 0.590, -0.045, 0.135, 0.0580), beak, 0.010), smin(top, socket(p, 0.580, 0.068), 0.006), 0.006), std.f32.min(band(p, 0.500, 0.0290, 0.007), shoe(p, -0.175))]
+        }
+        .Maul => {
+            let bands = std.f32.max(head(p, 0.850, -0.185, 0.185, 0.1040), std.f32.abs(std.f32.abs(p.x) - 0.060) - 0.0130)
+            [stave(p, -0.200, 0.900, 0.0250), wrap(p, -0.165, 0.110, 0.0260), smin(head(p, 0.850, -0.180, 0.180, 0.1060), socket(p, 0.850, 0.112), 0.006), std.f32.min(bands, shoe(p, -0.205))]
+        }
+        .WarPick => {
+            let beak = horn(p, v(0.0, 0.550, 0.0), v(-0.170, 0.590, 0.0), v(-0.290, 0.455, 0.0), 0.0340, 0.0)
+            [stave(p, -0.160, 0.600, 0.0210), wrap(p, -0.130, 0.070, 0.0220), smin(smin(beak, head(p, 0.550, 0.0, 0.095, 0.0340), 0.010), socket(p, 0.550, 0.050), 0.006), std.f32.min(band(p, 0.485, 0.0280, 0.006), shoe(p, -0.165))]
+        }
+        .Mace => {
+            // Seven flanges, each drawn out to a point at its shoulder.
+            let turn = std.f32.atan2(p.x, p.z)
+            let far = v(p.x, 0.0, p.z).length()
+            let a = (bloodshot.fract01(turn * 1.1141) - 0.5) / 1.1141
+            let y = p.y - 0.480
+            let out = 0.034 + 0.062 * std.f32.max(0.0, 1.0 - std.f32.abs(y - 0.012) / (if y > 0.012 { 0.075 } else { 0.105 }))
+            let wing = smax(smax((far - out) * 0.7, std.f32.abs(a) * far - 0.0065 + 0.05 * std.f32.max(0.0, far - 0.05), 0.003), std.f32.abs(y) - 0.090, 0.003)
+            let core = smin(rod(p, v(0.0, 0.380, 0.0), v(0.0, 0.560, 0.0), 0.0280, 0.0330), rod(p, v(0.0, 0.565, 0.0), v(0.0, 0.625, 0.0), 0.0250, 0.0040), 0.008)
+            [stave(p, -0.160, 0.400, 0.0205), wrap(p, -0.130, 0.055, 0.0215), smin(wing, core, 0.004), std.f32.min(std.f32.min(band(p, 0.376, 0.0330, 0.009), band(p, 0.080, 0.0275, 0.007)), ball(p, v(0.0, -0.165, 0.0), 0.0310))]
+        }
+        .Morningstar => [stave(p, -0.160, 0.440, 0.0210), wrap(p, -0.130, 0.060, 0.0220), std.f32.min(studded(p, v(0.0, 0.520, 0.0), 0.0740, 0.0540, 22), rod(p, v(0.0, 0.380, 0.0), v(0.0, 0.460, 0.0), 0.0270, 0.0330)), std.f32.min(band(p, 0.385, 0.0320, 0.009), shoe(p, -0.165))]
+        .Flail => {
+            let c = [v(-0.030, 0.492, 0.0), v(-0.072, 0.482, 0.0), v(-0.112, 0.458, 0.0), v(-0.144, 0.424, 0.0), v(-0.166, 0.384, 0.0)]
+            let d = studded(p, v(-0.190, 0.290, 0.0), 0.0640, 0.0420, 18)
+            for i in 0..5 {
+                let to = if i == 4 { v(-0.184, 0.342, 0.0) } else { c[i + 1] }
+                d = std.f32.min(d, link(p, c[i], to.sub(c[i]).unit(), i % 2 == 0))
+            }
+            [stave(p, -0.160, 0.460, 0.0215), wrap(p, -0.130, 0.065, 0.0225), d, std.f32.min(std.f32.min(rod(p, v(0.0, 0.425, 0.0), v(0.0, 0.485, 0.0), 0.0280, 0.0240), band(p, 0.420, 0.0310, 0.008)), shoe(p, -0.165))]
+        }
+        .Club => {
+            let d = rod(p, v(0.0, -0.140, 0.0), v(0.010, 0.420, 0.0), 0.0190, 0.0540)
+            d = smin(d, ball(p, v(0.045, 0.300, 0.012), 0.0230), 0.018)
+            d = smin(d, ball(p, v(-0.036, 0.385, 0.030), 0.0260), 0.018)
+            d = smin(d, ball(p, v(0.010, 0.215, -0.034), 0.0190), 0.016)
+            d -= 0.0024 * std.f32.sin(std.f32.atan2(p.x, p.z) * 7.0 + 4.0 * std.f32.sin(p.y * 13.0))
+            [d, wrap(p, -0.115, 0.045, 0.0225), NONE, NONE]
+        }
+        .Greatclub => {
+            let d = rod(p, v(0.0, -0.170, 0.0), v(0.0, 0.300, 0.0), 0.0230, 0.0480)
+            d = smin(d, rod(p, v(0.0, 0.300, 0.0), v(0.015, 0.790, 0.0), 0.0500, 0.0920), 0.03)
+            d = smin(d, ball(p, v(0.070, 0.560, 0.030), 0.0330), 0.025)
+            d = smin(d, ball(p, v(-0.066, 0.690, -0.030), 0.0380), 0.025)
+            d -= 0.0036 * std.f32.sin(std.f32.atan2(p.x, p.z) * 9.0 + 4.0 * std.f32.sin(p.y * 9.0))
+            let iron = NONE
+            for i in 0..12 {
+                let a = i.to_f32() * 2.39996
+                let y = 0.520 + 0.026 * i.to_f32()
+                let r = mix(0.0560, 0.0900, (y - 0.42) / 0.37)
+                let way = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+                iron = std.f32.min(iron, rod(p, way.mul(r * 0.9).add(v(0.010, y, 0.0)), way.mul(r + 0.042).add(v(0.010, y + 0.006, 0.0)), 0.0130, 0.0022))
+            }
+            iron = std.f32.min(iron, smax(smax(d - 0.0070, -(d + 0.006), 0.002), std.f32.abs(p.y - 0.460) - 0.0170, 0.003))
+            [d, wrap(p, -0.140, 0.110, 0.0310), iron, NONE]
+        }
+        .Quarterstaff => {
+            // Gnarled at the head, with a ring of twisted root there.
+            let d = stave(p, -0.900, 0.560, 0.0215)
+            d = smin(d, ball(p, v(0.010, 0.120, 0.008), 0.0200), 0.02)
+            d = smin(d, ball(p, v(-0.010, -0.420, -0.006), 0.0195), 0.02)
+            d = smin(d, horn(p, v(0.0, 0.540, 0.0), v(0.120, 0.640, 0.0), v(0.050, 0.790, 0.0), 0.0270, 0.0), 0.012)
+            d = smin(d, horn(p, v(0.050, 0.785, 0.0), v(-0.020, 0.860, 0.0), v(-0.062, 0.760, 0.0), 0.0180, 0.0), 0.010)
+            d = smin(d, horn(p, v(0.0, 0.540, 0.0), v(-0.085, 0.620, 0.012), v(-0.055, 0.735, 0.0), 0.0230, 0.0), 0.012)
+            d = smin(d, rod(p, v(0.060, 0.660, 0.0), v(0.062, 0.745, 0.0), 0.0190, 0.0170), 0.012)
+            d -= 0.0016 * std.f32.sin(std.f32.atan2(p.x, p.z) * 4.0 + p.y * 60.0) * step(0.48, 0.58, p.y)
+            [d, wrap(p, -0.090, 0.090, 0.0225), NONE, std.f32.min(std.f32.min(shoe(p, -0.900), band(p, 0.500, 0.0285, 0.012)), ball(p, v(0.004, 0.700, 0.0), 0.0490))]
+        }
+        .Sickle => {
+            let c = v(p.x + 0.105, p.y - 0.270, 0.0)
+            let a = std.f32.atan2(c.y, c.x)
+            let t = ui.clamp01((a + 0.90) / 3.70)
+            let far = c.length() - 0.135
+            let wide = 0.0260 * std.f32.pow(std.f32.max(0.0, 1.0 - t), 0.6) + 0.0010
+            let deep = 0.0065 * ui.clamp01((far + wide) / (2.0 * wide)) + 0.0014
+            let d = std.f32.max((std.f32.abs(far) - wide) * 0.8, std.f32.abs(p.z) - deep)
+            d = std.f32.max(d, if a < -0.90 || a > 2.80 { std.f32.max(0.004, std.f32.abs(far) * 0.5) } else { -0.01 })
+            d = smin(d, rod(p, v(0.0, 0.080, 0.0), v(-0.014, 0.185, 0.0), 0.0150, 0.0110), 0.010)
+            [stave(p, -0.125, 0.090, 0.0205), wrap(p, -0.100, 0.055, 0.0215), d, std.f32.min(band(p, 0.085, 0.0280, 0.010), shoe(p, -0.120))]
+        }
+        .Spear => [stave(p, -0.920, 0.860, 0.0205), std.f32.min(wrap(p, -0.110, 0.110, 0.0215), wrap(p, 0.720, 0.790, 0.0215)), smin(point(p, 0.880, 0.270, 0.0480), smax(horn(q, v(0.010, 0.850, 0.0), v(0.055, 0.850, 0.0), v(0.074, 0.895, 0.0), 0.0150, 0.0), std.f32.abs(p.z) - 0.0070, 0.003), 0.005), std.f32.min(shoe(p, -0.920), band(p, 0.800, 0.0310, 0.008))]
+        .Javelin => [stave(p, -0.620, 0.600, 0.0165), wrap(p, -0.080, 0.080, 0.0175), point(p, 0.640, 0.190, 0.0270), band(p, 0.560, 0.0270, 0.007)]
+        .Pike => [stave(p, -0.920, 1.180, 0.0215), wrap(p, -0.130, 0.130, 0.0225), std.f32.min(point(p, 1.230, 0.220, 0.0290), smax(std.f32.abs(q.x - 0.0225) - 0.0040, std.f32.max(std.f32.abs(p.z) - 0.0090, std.f32.abs(p.y - 1.020) - 0.150), 0.002)), std.f32.min(shoe(p, -0.920), band(p, 1.145, 0.0320, 0.008))]
+        .Lance => {
+            let shaft = rod(p, v(0.0, 0.120, 0.0), v(0.0, 1.180, 0.0), 0.0440, 0.0170)
+            shaft -= 0.0040 * std.f32.sin(std.f32.atan2(p.x, p.z) * 4.0 + p.y * 14.0)
+            let far = v(p.x, 0.0, p.z).length()
+            let cone = smax(smax(std.f32.abs(far - 0.030 - 0.75 * (0.175 - p.y)) * 0.8 - 0.0055, std.f32.abs(p.y - 0.115) - 0.055, 0.003), -0.01 - far, 0.002)
+            [std.f32.min(shaft, rod(p, v(0.0, -0.420, 0.0), v(0.0, 0.120, 0.0), 0.0330, 0.0200)), wrap(p, -0.075, 0.055, 0.0230), std.f32.min(cone, point(p, 1.220, 0.150, 0.0230)), std.f32.min(v(far - 0.1135, p.y - 0.062, 0.0).length() - 0.0075, band(p, 1.130, 0.0310, 0.009))]
+        }
+        .Trident => {
+            let fork = rod(p, v(0.0, 0.820, 0.0), v(0.0, 1.180, 0.0), 0.0175, 0.0100)
+            fork = smin(fork, horn(q, v(0.0, 0.900, 0.0), v(0.120, 0.900, 0.0), v(0.105, 1.060, 0.0), 0.0165, 0.0), 0.008)
+            fork = smin(fork, rod(q, v(0.100, 0.990, 0.0), v(0.104, 1.100, 0.0), 0.0115, 0.0095), 0.006)
+            let barb = std.f32.min(edge(v(q.x - 0.104, p.y, p.z), 1.085, 0.110, 0.0230, 0.0070, 0.05, 0.0, 0.0), edge(p, 1.165, 0.140, 0.0270, 0.0080, 0.05, 0.0, 0.0))
+            [stave(p, -0.920, 0.850, 0.0210), wrap(p, -0.110, 0.110, 0.0220), smin(std.f32.min(fork, barb), rod(p, v(0.0, 0.790, 0.0), v(0.0, 0.900, 0.0), 0.0280, 0.0200), 0.006), std.f32.min(shoe(p, -0.920), band(p, 0.795, 0.0320, 0.009))]
+        }
+        .Glaive => {
+            // One long edge, a hook at its back.
+            let t = ui.clamp01((p.y - 0.720) / 0.500)
+            let front = 0.030 + 0.062 * std.f32.sin(3.1416 * std.f32.pow(t, 1.25) * 0.86)
+            let rear = -0.026 + 0.066 * t * t
+            let flat = std.f32.max(p.x - front, rear - p.x)
+            let deep = 0.0100 * std.f32.pow(ui.clamp01((front - p.x) / 0.065), 0.8) + 0.0016
+            let d = std.f32.max(std.f32.max(flat * 0.75, std.f32.abs(p.z) - deep), std.f32.max(0.700 - p.y, p.y - 1.220))
+            d = std.f32.min(d, smax(horn(p, v(-0.010, 0.860, 0.0), v(-0.075, 0.880, 0.0), v(-0.070, 0.960, 0.0), 0.0220, 0.0), std.f32.abs(p.z) - 0.0060, 0.002))
+            [stave(p, -0.920, 0.710, 0.0215), wrap(p, -0.120, 0.120, 0.0225), smin(d, rod(p, v(0.0, 0.620, 0.0), v(0.002, 0.735, 0.0), 0.0280, 0.0220), 0.006), std.f32.min(shoe(p, -0.920), std.f32.min(band(p, 0.625, 0.0320, 0.009), band(p, 0.690, 0.0310, 0.006)))]
+        }
+        .Halberd => {
+            let d = smin(axe(p, 0.760, 0.180, 0.30), socket(p, 0.750, 0.085), 0.006)
+            d = smin(d, smax(horn(p, v(-0.015, 0.775, 0.0), v(-0.115, 0.800, 0.0), v(-0.150, 0.700, 0.0), 0.0330, 0.0), std.f32.abs(p.z) - 0.0100, 0.003), 0.005)
+            d = smin(d, edge(p, 0.820, 0.330, 0.0220, 0.0120, 0.05, 0.0, 0.0), 0.006)
+            [stave(p, -0.920, 0.820, 0.0215), wrap(p, -0.120, 0.120, 0.0225), d, std.f32.min(shoe(p, -0.920), band(p, 0.640, 0.0300, 0.010))]
+        }
+        .Whip => {
+            // Coiled over the fist, its tail hanging.
+            let coil = NONE
+            for i in 0..3 {
+                let k = i.to_f32()
+                let c = p.sub(v(-0.020 - 0.006 * k, -0.055 - 0.018 * k, 0.026 + 0.012 * k))
+                let far = v(c.x * (1.0 + 0.1 * k), c.y * 0.86, 0.0).length() - 0.098 - 0.013 * k
+                let turn = std.f32.atan2(c.x, c.y)
+                coil = std.f32.min(coil, v(far, c.z + 0.010 * std.f32.sin(turn * 2.0 + k * 2.0), 0.0).length() - 0.0115 + 0.0018 * std.f32.sin(turn * 46.0))
+            }
+            coil = std.f32.min(coil, horn(p, v(-0.090, -0.150, 0.040), v(-0.170, -0.300, 0.050), v(-0.060, -0.420, 0.030), 0.0115, 0.10))
+            [NONE, std.f32.min(coil, wrap(p, -0.130, 0.110, 0.0185)), NONE, std.f32.min(ball(p, v(0.0, -0.145, 0.0), 0.0265), band(p, 0.112, 0.0265, 0.009))]
+        }
+        .Shortbow => bow_of(p, 0.42)
+        .Longbow => bow_of(p, 0.56)
+        .Crossbow => {
+            let stock = smax(smax(std.f32.abs(p.x) - 0.0270 - 0.010 * step(-0.12, -0.28, p.y), std.f32.abs(p.z + 0.030 * step(-0.10, -0.30, p.y)) - 0.0300 - 0.018 * step(-0.12, -0.30, p.y), 0.012), std.f32.max(-0.330 - p.y, p.y - 0.290), 0.010)
+            stock = smax(stock, -rod(p, v(0.0, -0.060, 0.036), v(0.0, 0.300, 0.036), 0.0085, 0.0085), 0.003)
+            let prod = horn(v(q.x, p.y, p.z * 0.65), v(0.0, 0.250, 0.0), v(0.180, 0.260, 0.0), v(0.275, 0.090, 0.0), 0.0260, 0.0)
+            let stirrup = v(v(p.x * 1.1, p.y - 0.325, 0.0).length() - 0.0420, p.z, 0.0).length() - 0.0075
+            let trigger = horn(p, v(0.0, -0.060, -0.025), v(0.0, -0.120, -0.075), v(0.0, -0.190, -0.050), 0.0095, 0.0)
+            let string = rod(q, v(0.268, 0.100, 0.0), v(0.0, -0.045, 0.036), 0.0050, 0.0050)
+            let bolt = rod(p, v(0.0, -0.030, 0.038), v(0.0, 0.330, 0.038), 0.0070, 0.0065)
+            [std.f32.min(stock, bolt), std.f32.min(string, smax(stock - 0.0050, std.f32.abs(p.y - 0.205) - 0.030, 0.003)), std.f32.min(std.f32.min(prod, stirrup), std.f32.min(trigger, rod(p, v(0.0, 0.325, 0.038), v(0.0, 0.385, 0.038), 0.0130, 0.0020))), smax(stock - 0.0040, std.f32.abs(p.y + 0.055) - 0.0180, 0.003)]
+        }
+        .Musket => gun(p, 0.62)
+        .Pistol => gun(p, 0.20)
+        .Blowgun => [rod(p, v(0.0, -0.420, 0.0), v(0.0, 0.420, 0.0), 0.0170, 0.0150) - 0.0040 * step(0.012, 0.004, std.f32.abs(bloodshot.fract01(p.y * 5.0) - 0.5) * 0.2), std.f32.min(wrap(p, -0.080, 0.040, 0.0170), wrap(p, 0.330, 0.390, 0.0165)), NONE, band(p, -0.425, 0.0260, 0.014)]
+        .Pouch => {
+            let d = egg(p, v(0.0, -0.010, 0.0), v(0.062, 0.070, 0.044))
+            d -= 0.0040 * std.f32.sin(std.f32.atan2(p.x, p.z) * 9.0) * step(0.00, 0.05, p.y)
+            d = smin(d, v(v(p.x, 0.0, p.z * 1.2).length() - 0.030, p.y - 0.062, 0.0).length() - 0.0090, 0.010)
+            [NONE, d, NONE, std.f32.min(v(v(p.x, 0.0, p.z * 1.2).length() - 0.036, p.y - 0.046, 0.0).length() - 0.0055, ball(p, v(0.0, 0.040, 0.034), 0.0110))]
+        }
+        .Quiver => {
+            let far = v(p.x, 0.0, p.z).length()
+            let r = 0.052 + 0.020 * (p.y + 0.21) / 0.42
+            let d = smax(smax(far - r, std.f32.abs(p.y) - 0.210, 0.008), -std.f32.max(far - r + 0.008, 0.150 - p.y), 0.003)
+            d = smin(d, v(far - r, std.f32.abs(p.y - 0.010) - 0.190, 0.0).length() - 0.0085, 0.003)
+            d += 0.0030 * step(0.0050, 0.0025, std.f32.abs(p.x)) * step(0.0, 0.02, p.z)
+            let shafts = NONE
+            for i in 0..5 {
+                let a = i.to_f32() * 1.2566
+                let c = v(std.f32.cos(a) * 0.028, 0.0, std.f32.sin(a) * 0.028)
+                let top = 0.330 + 0.018 * (i % 3).to_f32()
+                shafts = std.f32.min(shafts, rod(p, c.add(v(0.0, 0.05, 0.0)), c.mul(1.35).add(v(0.0, top, 0.0)), 0.0055, 0.0055))
+                // Three vanes to each.
+                let o = p.sub(c.mul(1.28).add(v(0.0, top - 0.045, 0.0)))
+                let turn = std.f32.atan2(o.x, o.z) + a
+                let f = v(o.x, 0.0, o.z).length()
+                let thin = std.f32.abs(bloodshot.fract01(turn * 0.47746) - 0.5) * 2.0944 * f - 0.0032
+                shafts = std.f32.min(shafts, std.f32.max(std.f32.max(thin, f - 0.0220 - 0.10 * -o.y * 0.5), std.f32.abs(o.y) - 0.038) * 0.8)
+            }
+            [shafts, d, NONE, band(p, -0.215, 0.050, 0.010)]
+        }
+        _ => [NONE, NONE, NONE, NONE]
+    }
+}
+priv fn bow_of(p: bloodshot.V3, r: f32) -> [f32; 4] {
+    let q = v(p.x, std.f32.abs(p.y), p.z)
+    let string = rod(q, v(r * 0.27, 0.0, 0.0), v(r * 0.27, r * 1.02, 0.0), 0.0050, 0.0050)
+    let turn = std.f32.atan2(p.x - r, p.z)
+    let grip = smax(v((p.x - r) * 1.0, 0.0, p.z * 0.85).length() - 0.0255 - 0.0014 * std.f32.sin(p.y * 260.0 + turn), std.f32.abs(p.y) - 0.052, 0.003)
+    let tips = rod(q, v(r * 0.30, r * 0.972, 0.0), v(r * 0.27, r * 1.005, 0.0), 0.0165, 0.0155)
+    [bow_limb(p, r), std.f32.min(string, grip), NONE, tips]
+}
+/// A flintlock with `long` of barrel past the hand, its stock below.
+priv fn gun(p: bloodshot.V3, long: f32) -> [f32; 4] {
+    let rifle = long > 0.4
+    let stock = rod(p, v(0.0, 0.0, 0.0), v(0.0, long * 0.78, 0.0), 0.0250, 0.0190)
+    let butt = if rifle { rod(p, v(0.0, 0.0, -0.004), v(0.0, -0.300, -0.060), 0.0270, 0.0480) } else { horn(p, v(0.0, 0.010, 0.0), v(0.0, -0.090, -0.010), v(0.0, -0.150, -0.110), 0.0290, 0.0) - 0.004 }
+    stock = smax(smin(stock, butt, 0.02), std.f32.abs(p.x) - 0.0220, 0.010)
+    let barrel = rod(p, v(0.0, 0.010, 0.026), v(0.0, long, 0.026), 0.0180, 0.0140)
+    barrel = smin(barrel, v(v(p.x, 0.0, p.z - 0.026).length() - 0.0150, p.y - long, 0.0).length() - 0.0050, 0.003)
+    barrel = smax(barrel, -rod(p, v(0.0, long - 0.04, 0.026), v(0.0, long + 0.05, 0.026), 0.0080, 0.0080), 0.002)
+    // The cock, holding its flint, and the pan it strikes.
+    let lock = horn(p, v(0.026, -0.010, 0.012), v(0.030, -0.040, 0.060), v(0.026, 0.020, 0.066), 0.0120, 0.0)
+    lock = std.f32.min(lock, egg(p, v(0.026, 0.034, 0.030), v(0.0095, 0.0200, 0.0170)))
+    let trigger = v(v(p.y + 0.020, 0.0, p.z + 0.034).length() - 0.0210, p.x, 0.0).length() - 0.0048
+    let bands = NONE
+    let many: u64 = if rifle { 3 } else { 1 }
+    for i in 0..many {
+        let y = long * (0.72 - 0.24 * i.to_f32())
+        bands = std.f32.min(bands, smax(std.f32.min(stock, barrel) - 0.0035, std.f32.abs(p.y - y) - 0.0085, 0.002))
+    }
+    let cap = if rifle { smax(stock - 0.0030, p.y + 0.315, 0.003) } else { ball(p, v(0.0, -0.150, -0.106), 0.0250) }
+    [stock, NONE, std.f32.min(barrel, lock), std.f32.min(std.f32.min(trigger, bands), cap)]
+}
+
 priv fn man_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
     let q = fold(p)
     let k = folk(f.part)
@@ -1944,7 +2289,12 @@ priv fn man_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
             [0.45 * cuff, std.f32.max(0.55 * strap, step(0.020, 0.016, p.y))]
         }
         .ShieldFace => [charge(p) * step(-0.002, 0.002, bow(p)), 0.0]
-        _ => [0.0, 0.0]
+        _ => {
+            // Leather on a haft, and brass on its metal, are the second ink; the seam is dark.
+            let a = armoury(f.part, p)
+            if std.f32.min(a[0], a[1]) > 8.0 && std.f32.min(a[2], a[3]) > 8.0 { return [0.0, 0.0] }
+            if f.hard { [step(0.0010, -0.0010, a[3] - a[2]), 0.0] } else { [step(0.0010, -0.0010, a[1] - a[0]), 0.35 * step(-0.2, -0.9, n.y)] }
+        }
     }
 }
 
@@ -2032,7 +2382,10 @@ priv fn beast_hide(f: Dragon, p: bloodshot.V3) -> f32 {
         .Grip => gripped(p)
         .ShieldFace => shield_face(p)
         .ShieldRim => shield_rim(p)
-        _ => 9.0
+        _ => {
+            let a = armoury(f.part, p)
+            std.f32.min(a[0], a[1])
+        }
     }
 }
 priv fn beast_bone(f: Dragon, p: bloodshot.V3) -> f32 {
@@ -2166,7 +2519,10 @@ priv fn beast_bone(f: Dragon, p: bloodshot.V3) -> f32 {
             d = std.f32.min(d, tooth(q, 0.013, -0.050, 0.110, -0.018))
             std.f32.min(d, scratch(x, HOOKS))
         }
-        _ => 9.0
+        _ => {
+            let a = armoury(f.part, p)
+            std.f32.min(a[2], a[3])
+        }
     }
 }
 priv fn beast_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
@@ -2335,6 +2691,11 @@ priv fn paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 3] {
         shut += std.f32.max(0.0, h - open) / h * 0.24
     }
     let light = 1.0 - 0.78 * ui.clamp01(shut)
+    let held = armoury(f.part, p)
+    if std.f32.min(std.f32.min(held[0], held[1]), std.f32.min(held[2], held[3])) < 8.0 {
+        let c = man_paint(f, p, n)
+        return [c[0], c[1], light]
+    }
     let other = match f.part { .Body => false, .Jaw => false, .Fore => false, .Hind => false, .Wing => false, .Eyes => false, _ => true }
     if other {
         let coat = beast_paint(f, p, n)
@@ -2591,6 +2952,75 @@ priv fn heroes(path: str) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } f
         cut(Dragon { part: .Grip, ..d }, "grip", v(-0.030, -0.140, -0.030), v(0.030, 0.080, 0.030), 0.0022, 700)?
         cut(Dragon { part: .ShieldFace, ..d }, "shield-face", v(-0.250, -0.430, -0.140), v(0.250, 0.320, 0.050), 0.004, 2600)?
         cut(Dragon { part: .ShieldRim, ..d }, "shield-rim", v(-0.270, -0.440, -0.150), v(0.270, 0.330, 0.080), 0.0036, 3600)?
+        cut(Dragon { part: .Dagger, ..d }, "dagger", v(-0.1, -0.200, -0.04), v(0.1, 0.38, 0.04), 0.003, 800)?
+        cut(Dragon { part: .Dagger, hard: true, ..d }, "dagger-metal", v(-0.1, -0.200, -0.04), v(0.1, 0.38, 0.04), 0.0024, 1200)?
+        cut(Dragon { part: .Shortsword, ..d }, "shortsword", v(-0.12, -0.220, -0.04), v(0.12, 0.58, 0.04), 0.003, 800)?
+        cut(Dragon { part: .Shortsword, hard: true, ..d }, "shortsword-metal", v(-0.12, -0.220, -0.04), v(0.12, 0.58, 0.04), 0.0024, 1200)?
+        cut(Dragon { part: .Scimitar, ..d }, "scimitar", v(-0.12, -0.230, -0.04), v(0.26, 0.72, 0.04), 0.003, 800)?
+        cut(Dragon { part: .Scimitar, hard: true, ..d }, "scimitar-metal", v(-0.12, -0.230, -0.04), v(0.26, 0.72, 0.04), 0.0024, 1500)?
+        cut(Dragon { part: .Rapier, ..d }, "rapier", v(-0.12, -0.220, -0.08), v(0.12, 0.88, 0.08), 0.003, 800)?
+        cut(Dragon { part: .Rapier, hard: true, ..d }, "rapier-metal", v(-0.12, -0.220, -0.08), v(0.12, 0.88, 0.08), 0.0024, 2400)?
+        cut(Dragon { part: .Greatsword, ..d }, "greatsword", v(-0.18, -0.310, -0.05), v(0.18, 1.14, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Greatsword, hard: true, ..d }, "greatsword-metal", v(-0.18, -0.310, -0.05), v(0.18, 1.14, 0.05), 0.0024, 1700)?
+        cut(Dragon { part: .Handaxe, ..d }, "handaxe", v(-0.08, -0.210, -0.05), v(0.19, 0.52, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Handaxe, hard: true, ..d }, "handaxe-metal", v(-0.08, -0.210, -0.05), v(0.19, 0.52, 0.05), 0.0024, 1200)?
+        cut(Dragon { part: .Battleaxe, ..d }, "battleaxe", v(-0.14, -0.240, -0.05), v(0.27, 0.8, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Battleaxe, hard: true, ..d }, "battleaxe-metal", v(-0.14, -0.240, -0.05), v(0.27, 0.8, 0.05), 0.0024, 1200)?
+        cut(Dragon { part: .Greataxe, ..d }, "greataxe", v(-0.3, -0.270, -0.05), v(0.3, 1.08, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Greataxe, hard: true, ..d }, "greataxe-metal", v(-0.3, -0.270, -0.05), v(0.3, 1.08, 0.05), 0.0024, 1800)?
+        cut(Dragon { part: .LightHammer, ..d }, "light-hammer", v(-0.1, -0.210, -0.06), v(0.11, 0.41, 0.06), 0.003, 800)?
+        cut(Dragon { part: .LightHammer, hard: true, ..d }, "light-hammer-metal", v(-0.1, -0.210, -0.06), v(0.11, 0.41, 0.06), 0.0024, 1200)?
+        cut(Dragon { part: .Warhammer, ..d }, "warhammer", v(-0.21, -0.240, -0.08), v(0.16, 0.78, 0.08), 0.003, 800)?
+        cut(Dragon { part: .Warhammer, hard: true, ..d }, "warhammer-metal", v(-0.21, -0.240, -0.08), v(0.16, 0.78, 0.08), 0.0024, 1200)?
+        cut(Dragon { part: .Maul, ..d }, "maul", v(-0.21, -0.270, -0.13), v(0.21, 0.98, 0.13), 0.003, 800)?
+        cut(Dragon { part: .Maul, hard: true, ..d }, "maul-metal", v(-0.21, -0.270, -0.13), v(0.21, 0.98, 0.13), 0.0024, 1500)?
+        cut(Dragon { part: .WarPick, ..d }, "war-pick", v(-0.32, -0.230, -0.06), v(0.12, 0.66, 0.06), 0.003, 800)?
+        cut(Dragon { part: .WarPick, hard: true, ..d }, "war-pick-metal", v(-0.32, -0.230, -0.06), v(0.12, 0.66, 0.06), 0.0024, 1200)?
+        cut(Dragon { part: .Mace, ..d }, "mace", v(-0.12, -0.240, -0.12), v(0.12, 0.65, 0.12), 0.003, 800)?
+        cut(Dragon { part: .Mace, hard: true, ..d }, "mace-metal", v(-0.12, -0.240, -0.12), v(0.12, 0.65, 0.12), 0.0024, 1800)?
+        cut(Dragon { part: .Morningstar, ..d }, "morningstar", v(-0.15, -0.230, -0.15), v(0.15, 0.67, 0.15), 0.003, 800)?
+        cut(Dragon { part: .Morningstar, hard: true, ..d }, "morningstar-metal", v(-0.15, -0.230, -0.15), v(0.15, 0.67, 0.15), 0.0024, 2600)?
+        cut(Dragon { part: .Flail, ..d }, "flail", v(-0.32, -0.230, -0.13), v(0.06, 0.54, 0.13), 0.003, 800)?
+        cut(Dragon { part: .Flail, hard: true, ..d }, "flail-metal", v(-0.32, -0.230, -0.13), v(0.06, 0.54, 0.13), 0.0024, 3600)?
+        cut(Dragon { part: .Club, ..d }, "club", v(-0.09, -0.210, -0.09), v(0.09, 0.5, 0.09), 0.003, 1000)?
+        cut(Dragon { part: .Greatclub, ..d }, "greatclub", v(-0.18, -0.250, -0.18), v(0.18, 0.91, 0.18), 0.003, 2000)?
+        cut(Dragon { part: .Greatclub, hard: true, ..d }, "greatclub-metal", v(-0.18, -0.250, -0.18), v(0.18, 0.91, 0.18), 0.0024, 1300)?
+        cut(Dragon { part: .Quarterstaff, ..d }, "quarterstaff", v(-0.12, -0.970, -0.06), v(0.13, 0.9, 0.06), 0.0034, 1800)?
+        cut(Dragon { part: .Quarterstaff, hard: true, ..d }, "quarterstaff-metal", v(-0.12, -0.970, -0.06), v(0.13, 0.9, 0.06), 0.0028, 1200)?
+        cut(Dragon { part: .Sickle, ..d }, "sickle", v(-0.28, -0.190, -0.05), v(0.08, 0.45, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Sickle, hard: true, ..d }, "sickle-metal", v(-0.28, -0.190, -0.05), v(0.08, 0.45, 0.05), 0.0024, 1200)?
+        cut(Dragon { part: .Spear, ..d }, "spear", v(-0.1, -0.990, -0.05), v(0.1, 1.17, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Spear, hard: true, ..d }, "spear-metal", v(-0.1, -0.990, -0.05), v(0.1, 1.17, 0.05), 0.0028, 1200)?
+        cut(Dragon { part: .Javelin, ..d }, "javelin", v(-0.05, -0.690, -0.05), v(0.05, 0.85, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Javelin, hard: true, ..d }, "javelin-metal", v(-0.05, -0.690, -0.05), v(0.05, 0.85, 0.05), 0.0028, 1200)?
+        cut(Dragon { part: .Trident, ..d }, "trident", v(-0.15, -0.990, -0.05), v(0.15, 1.32, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Trident, hard: true, ..d }, "trident-metal", v(-0.15, -0.990, -0.05), v(0.15, 1.32, 0.05), 0.0028, 1700)?
+        cut(Dragon { part: .Pike, ..d }, "pike", v(-0.06, -0.990, -0.05), v(0.06, 1.47, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Pike, hard: true, ..d }, "pike-metal", v(-0.06, -0.990, -0.05), v(0.06, 1.47, 0.05), 0.0028, 1200)?
+        cut(Dragon { part: .Lance, ..d }, "lance", v(-0.14, -0.510, -0.14), v(0.14, 1.39, 0.14), 0.0034, 1300)?
+        cut(Dragon { part: .Lance, hard: true, ..d }, "lance-metal", v(-0.14, -0.510, -0.14), v(0.14, 1.39, 0.14), 0.0028, 1600)?
+        cut(Dragon { part: .Glaive, ..d }, "glaive", v(-0.12, -0.990, -0.05), v(0.13, 1.24, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Glaive, hard: true, ..d }, "glaive-metal", v(-0.12, -0.990, -0.05), v(0.13, 1.24, 0.05), 0.0028, 1900)?
+        cut(Dragon { part: .Halberd, ..d }, "halberd", v(-0.18, -0.990, -0.05), v(0.25, 1.17, 0.05), 0.0034, 800)?
+        cut(Dragon { part: .Halberd, hard: true, ..d }, "halberd-metal", v(-0.18, -0.990, -0.05), v(0.25, 1.17, 0.05), 0.0028, 1200)?
+        cut(Dragon { part: .Whip, ..d }, "whip", v(-0.22, -0.490, -0.1), v(0.14, 0.15, 0.1), 0.003, 2600)?
+        cut(Dragon { part: .Whip, hard: true, ..d }, "whip-metal", v(-0.22, -0.490, -0.1), v(0.14, 0.15, 0.1), 0.0024, 1200)?
+        cut(Dragon { part: .Shortbow, ..d }, "shortbow", v(0.06, -0.530, -0.05), v(0.48, 0.5, 0.05), 0.003, 1500)?
+        cut(Dragon { part: .Shortbow, hard: true, ..d }, "shortbow-metal", v(0.06, -0.530, -0.05), v(0.48, 0.5, 0.05), 0.0024, 1200)?
+        cut(Dragon { part: .Longbow, ..d }, "longbow", v(0.09, -0.680, -0.05), v(0.62, 0.65, 0.05), 0.003, 1600)?
+        cut(Dragon { part: .Longbow, hard: true, ..d }, "longbow-metal", v(0.09, -0.680, -0.05), v(0.62, 0.65, 0.05), 0.0024, 1200)?
+        cut(Dragon { part: .Crossbow, ..d }, "crossbow", v(-0.32, -0.390, -0.11), v(0.32, 0.41, 0.11), 0.003, 1500)?
+        cut(Dragon { part: .Crossbow, hard: true, ..d }, "crossbow-metal", v(-0.32, -0.390, -0.11), v(0.32, 0.41, 0.11), 0.0024, 1500)?
+        cut(Dragon { part: .Musket, ..d }, "musket", v(-0.07, -0.410, -0.13), v(0.07, 0.66, 0.13), 0.003, 900)?
+        cut(Dragon { part: .Musket, hard: true, ..d }, "musket-metal", v(-0.07, -0.410, -0.13), v(0.07, 0.66, 0.13), 0.0024, 1700)?
+        cut(Dragon { part: .Pistol, ..d }, "pistol", v(-0.07, -0.250, -0.16), v(0.07, 0.24, 0.16), 0.003, 700)?
+        cut(Dragon { part: .Pistol, hard: true, ..d }, "pistol-metal", v(-0.07, -0.250, -0.16), v(0.07, 0.24, 0.16), 0.0024, 1500)?
+        cut(Dragon { part: .Blowgun, ..d }, "blowgun", v(-0.05, -0.490, -0.05), v(0.05, 0.46, 0.05), 0.003, 800)?
+        cut(Dragon { part: .Blowgun, hard: true, ..d }, "blowgun-metal", v(-0.05, -0.490, -0.05), v(0.05, 0.46, 0.05), 0.0024, 300)?
+        cut(Dragon { part: .Pouch, ..d }, "pouch", v(-0.08, -0.130, -0.07), v(0.08, 0.09, 0.07), 0.003, 900)?
+        cut(Dragon { part: .Pouch, hard: true, ..d }, "pouch-metal", v(-0.08, -0.130, -0.07), v(0.08, 0.09, 0.07), 0.0024, 400)?
+        cut(Dragon { part: .Quiver, ..d }, "quiver", v(-0.09, -0.280, -0.09), v(0.09, 0.42, 0.09), 0.003, 2600)?
+        cut(Dragon { part: .Quiver, hard: true, ..d }, "quiver-metal", v(-0.09, -0.280, -0.09), v(0.09, 0.42, 0.09), 0.0024, 300)?
     ]
     save(path, pieces.view_of())?
 }
