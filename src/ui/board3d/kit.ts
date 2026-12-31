@@ -16,6 +16,7 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { paint } from '../inventory/figure';
 import dirt from './dirt.jpg';
+import beasts from './beasts.glb?url';
 import dragon from './dragon.glb?url';
 import file from './dungeon.glb?url';
 import fire from './fire.webp';
@@ -53,9 +54,11 @@ async function read(): Promise<Kit> {
     photo(stone),
     photo(dirt),
     photo(fire),
-    fetch(dragon)
-      .then((r) => r.arrayBuffer())
-      .then(readSculpts),
+    ...[dragon, beasts].map((src) =>
+      fetch(src)
+        .then((r) => r.arrayBuffer())
+        .then(readSculpts),
+    ),
   ]);
   const parts = new Map<string, BufferGeometry>();
   let skin: Texture | null = null;

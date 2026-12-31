@@ -189,6 +189,12 @@ function weather(shader: { vertexShader: string; fragmentShader: string }): void
         float fine = clamp(1.5 - 1.6 * length(fwidth(grid)), 0.0, 1.0);
         float dome = smoothstep(0.0, 0.32, sqrt(near2) - sqrt(near1));
         diffuseColor.rgb *= mix(1.0, 0.5 + 0.62 * dome, fine);
+      #endif
+      #ifdef FUR // strands, combed back and down
+        vec3 comb = vec3(vRaw.x, 0.87 * vRaw.y - 0.5 * vRaw.z, 0.0) * 130.0;
+        comb.z = (0.5 * vRaw.y + 0.87 * vRaw.z) * 13.0;
+        float strand = 0.65 * cloud(comb) + 0.35 * cloud(comb * vec3(2.3, 2.3, 1.7));
+        diffuseColor.rgb *= mix(1.0, 0.45 + 1.1 * strand, clamp(1.5 - 0.7 * length(fwidth(comb)), 0.0, 1.0));
       #endif`,
     )
     .replace(

@@ -1,6 +1,6 @@
 # Sculpted art
 
-`src/ui/board3d/dragon.glb` and `fire.webp` are made here, ahead of time, with
+`src/ui/board3d/dragon.glb`, `beasts.glb` and `fire.webp` are made here, ahead of time, with
 [Bloodshot](https://github.com/anomalyco/bloodshot) (MIT) at commit `ae59219`. The game never needs
 it: only run this to change the art. Needs an Apple Silicon Mac, ffmpeg and cwebp.
 
@@ -8,8 +8,9 @@ In a Bloodshot checkout, after `./scripts/bloodshot setup --no-oidn`, copy `*.bl
 `src/examples/flagship/`. Then, with `GAME` set to this repo:
 
 ```sh
-./scripts/bloodshot build dragonsculpt && ./target/dragonsculpt dragon.glb
+./scripts/bloodshot build dragonsculpt && ./target/dragonsculpt dragon.glb beasts.glb
 cat dragon.glb > "$GAME/src/ui/board3d/dragon.glb"
+cat beasts.glb > "$GAME/src/ui/board3d/beasts.glb"
 
 ./scripts/bloodshot build firesheet
 at=$(seq -s, -f 'f%g' 1 2 71 | sed 's/,$//')
