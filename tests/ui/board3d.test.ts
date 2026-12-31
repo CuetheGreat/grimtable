@@ -154,6 +154,21 @@ describe('miniatures', () => {
     }
   });
 
+  test.each(['Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard'])(
+    'a %s is robed, and in plate wears no robe',
+    (cls) => {
+      const wear = (armor?: string) => buildFigure({ ...plain, species: 'Human', cls, armor }).root;
+      const [robed, clad] = [wear(), wear('plate armor')];
+      expect(robed.userData.stride).toBeLessThan(clad.userData.stride);
+      for (const root of [robed, clad]) {
+        const hinges: string[] = [];
+        meshes(root);
+        root.traverse((o) => o.name && hinges.push(o.name));
+        expect(hinges.sort()).toEqual(['armL', 'armR', 'legA', 'legB']);
+      }
+    },
+  );
+
   test('a complexion changes those who have one, and no one else', () => {
     const light = (species: string, complexion: string) => {
       let sum = 0;

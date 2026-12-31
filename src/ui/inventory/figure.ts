@@ -131,7 +131,31 @@ export const GROUND = '#5d584d';
 export const OURS = '#d6ccb2';
 export const THEIRS = '#8f3327';
 
-const ROBED = new Set(['Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard']);
+const GILT = '#d2a548';
+/** What each robed class wears over its robe: the sculpt, its colour, and its embroidery. */
+const VESTMENTS: Record<string, [name: string, color: string, trim?: string][]> = {
+  Cleric: [
+    ['stole', '#97352b', GILT],
+    ['sunburst', BRASS],
+  ],
+  Druid: [
+    ['pelt', '#6d4a2d', '#b08a5c'],
+    ['brooch', BRASS],
+  ],
+  Sorcerer: [
+    ['collar', '#4a1826', GILT],
+    ['brooch', BRASS],
+  ],
+  Warlock: [
+    ['cowl', '#2c2140'],
+    ['brooch', BRASS],
+  ],
+  Wizard: [
+    ['mantle', '#22325f', GILT],
+    ['brooch', BRASS],
+  ],
+};
+const ROBED = new Set(Object.keys(VESTMENTS));
 const HEAVY = new Set(['plate armor', 'splint armor', 'chain mail', 'ring mail']);
 const LIGHT = new Set(['leather armor', 'studded leather armor', 'padded armor', 'hide armor']);
 
@@ -795,9 +819,8 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   const shell = light ? LEATHER : mail ? DARK_STEEL : STEEL;
   const robed = ROBED.has(spec.cls) && !heavy;
 
-  // Goblins, the undead and robes are not sculpted yet.
-  const portrait = spec.species in FACES && sculptsHave('man');
-  const fine = portrait && !robed;
+  // Goblins and the undead are not sculpted yet.
+  const fine = spec.species in FACES && sculptsHave('man');
   const flush = tone?.coiled ? 0.4 : 0.55; // deep skin shows less of the blood under it
   const skin =
     spec.species === 'Dragonborn'
@@ -840,7 +863,7 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     const winged = spec.boots === 'Winged Boots';
     const shoe = spec.boots ? (winged ? BRASS : LEATHER) : '#3b2f27';
     if (fine) {
-      grow(leg, 'trouser', dyed('#4a3a2c'), null, { mirror: side < 0, roughness: 0.9 });
+      if (!robed) grow(leg, 'trouser', dyed('#4a3a2c'), null, { mirror: side < 0, roughness: 0.9 });
       if (plated === 'full')
         grow(leg, 'greave', dyed(STEEL), null, { ...forged, mirror: side < 0 });
       else grow(leg, 'boot', dyed(shoe), null, { mirror: side < 0, roughness: 0.62 });
@@ -899,8 +922,24 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   if (fine) {
     if (mail) {
       grow(body, 'hauberk', dyed(DARK_STEEL), null, rings);
-      grow(body, 'tabard', dyed(cloth), null, { roughness: 0.9 });
-    } else grow(body, 'tunic', dyed(cloth), null, { roughness: 0.9 });
+      if (!robed) grow(body, 'tabard', dyed(cloth), null, { roughness: 0.9 });
+    } else if (!robed) grow(body, 'tunic', dyed(cloth), null, { roughness: 0.9 });
+    if (robed) {
+      grow(body, 'robe', dyed(cloth), null, { roughness: 0.9 });
+      for (const [name, color, trim] of VESTMENTS[spec.cls]) {
+        if (name === 'sunburst' && plated) continue; // under the breastplate
+        if (name === 'brooch' && spec.cloak) continue; // the cloak has its own clasp
+        // The collar stands too high for the sculpt file, so it is kept lower and lifted here.
+        const to = name === 'collar' ? put(body, new Group(), at(0, 1.4, 0)) : body;
+        grow(
+          to,
+          name,
+          { main: color, belly: trim ?? color, dark: shade(color, 0.2) },
+          null,
+          color === BRASS ? { metal: true, roughness: 0.38 } : { roughness: 0.9 },
+        );
+      }
+    }
     if (light) grow(body, 'jerkin', dyed(LEATHER), null, { roughness: 0.6, magic: armorMagic });
     if (plated) grow(body, 'cuirass', dyed(STEEL), null, forged);
     grow(body, 'belt', dyed(DARK_LEATHER), null, { roughness: 0.6 });
@@ -1000,7 +1039,8 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
     const arm = (side < 0 ? armR : armL).body;
     if (fine) {
       const mirror = side < 0;
-      if (mail) grow(arm, 'sleeve', dyed(DARK_STEEL), null, { ...rings, mirror });
+      if (robed) grow(arm, 'bell-sleeve', dyed(cloth), null, { roughness: 0.9, mirror });
+      else if (mail) grow(arm, 'sleeve', dyed(DARK_STEEL), null, { ...rings, mirror });
       else grow(arm, 'sleeve', dyed(cloth), null, { roughness: 0.9, mirror });
       const bracers = spec.gloves?.startsWith('Bracers');
       const flesh = { ...skin, main: spec.gloves && !bracers ? hand : b.skin };
@@ -1009,7 +1049,7 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
         grow(arm, 'armplate', dyed(STEEL), null, { ...forged, mirror });
       else if (bracers)
         grow(arm, 'bracer', dyed(BRASS), null, { metal: true, roughness: 0.38, mirror });
-      else grow(arm, 'bracer', dyed(DARK_LEATHER), null, { roughness: 0.6, mirror });
+      else if (!robed) grow(arm, 'bracer', dyed(DARK_LEATHER), null, { roughness: 0.6, mirror });
       continue;
     }
     limb(arm, at(side * 0.232, 1.335, 0), elbow, 0.066, sleeve, heavy && armorMagic, 0.05, 0.05);
@@ -1057,10 +1097,10 @@ export function buildFigure(spec: FigureSpec): { root: Group; anchors: Record<Ge
   }
 
   // Head.
-  if (!portrait) put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
+  if (!fine) put(root, piece(new CapsuleGeometry(0.052, 0.08, 4, 14), b.skin), on(0, 1.49, 0));
   const head = put(
     root,
-    portrait ? sculptHead(spec.species, b, skin, !!tone?.coiled) : buildHead(spec.species, b),
+    fine ? sculptHead(spec.species, b, skin, !!tone?.coiled) : buildHead(spec.species, b),
     on(0, 1.5, 0).add(at(0, 0.125, 0.015)),
   );
   head.scale.setScalar(b.head * 0.88);

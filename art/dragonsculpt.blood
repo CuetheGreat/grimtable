@@ -57,7 +57,7 @@ priv fn horn(p: bloodshot.V3, a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3,
 priv struct Fin { a: bloodshot.V3, b: bloodshot.V3, r: f32 }
 
 @derive(Copy)
-priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Umber, Dwarf, Elf, Gnome, Goliath, Halfling, Orc, Tiefling, Drake, DrakeHorn, DrakeEyes, Beard, Clasp, ElfHair, GnomeHair, OrcHair, Coils, Locs, Tusks, Horns, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim }
+priv enum Part { Body, Jaw, Fore, Hind, Wing, Eyes, Wolf, WolfJaw, WolfFore, WolfHind, Rack, Hawk, HawkWing, Snake, SnakeJaw, Spider, SpiderLegs, Ooze, Horse, HorseFore, HorseHind, Spire, Antler, Rat, RatFore, RatHind, Bat, Cat, CatJaw, CatFore, CatHind, Mane, Sabers, Bear, BearJaw, BearFore, BearHind, Lizard, LizardJaw, LizardFore, LizardHind, Man, ManHair, ManEyes, Robe, BellSleeve, Stole, Sunburst, Pelt, Collar, Cowl, Mantle, Brooch, Umber, Dwarf, Elf, Gnome, Goliath, Halfling, Orc, Tiefling, Drake, DrakeHorn, DrakeEyes, Beard, Clasp, ElfHair, GnomeHair, OrcHair, Coils, Locs, Tusks, Horns, Tunic, Belt, Buckle, Hauberk, Tabard, Cuirass, Jerkin, Sleeve, Hand, Bracer, Armplate, Trouser, Boot, Greave, Blade, Hilt, Grip, ShieldFace, ShieldRim }
 
 @derive(Copy)
 priv struct Dragon {
@@ -426,6 +426,7 @@ priv fn form(part: Part, p: bloodshot.V3) -> f32 {
         .Bat => bat_form(p)
         .ManHair => hair_form(p)
         .Beard => beard_form(p)
+        .Pelt => pelt_form(p)
         .ElfHair => elf_form(p)
         .GnomeHair => gnome_form(p)
         .OrcHair => orc_form(p)
@@ -1496,6 +1497,179 @@ priv fn jerkin(p: bloodshot.V3) -> f32 {
     smin(d, smax(smax(thong, 1.04 - p.y, 0.004), std.f32.max(p.y - 1.33, 0.02 - p.z), 0.004), 0.003)
 }
 
+// Robes, and what each calling wears over them.
+
+/// The outside of a gown that falls from the belt to the ankle, and how far out it is there.
+priv fn gown(p: bloodshot.V3) -> f32 {
+    let t = ui.clamp01((0.96 - p.y) / 0.84)
+    let turn = std.f32.atan2(p.x, p.z)
+    let folds = std.f32.sin(turn * 11.0 + 1.6 * std.f32.sin(turn * 2.0 + 0.6) + 0.8 * std.f32.sin(p.y * 5.0)) + 0.5 * std.f32.sin(turn * 6.0 + 2.0)
+    let r = 0.166 + 0.150 * std.f32.pow(t, 1.40) + 0.0190 * t * t * folds + 0.0040 * step(0.0, 0.12, t) * folds
+    (v(p.x, 0.0, p.z * mix(1.26, 1.10, t * t)).length() - r) * 0.75
+}
+/// The border: a band at the hem and another down the front where the gown crosses over.
+priv fn gown_trim(p: bloodshot.V3) -> f32 {
+    let hem = step(0.186, 0.182, p.y)
+    let front = step(0.0290, 0.0250, std.f32.abs(p.x - 0.012)) * step(0.0, 0.05, p.z)
+    let line = step(0.0040, 0.0020, std.f32.abs(std.f32.abs(p.x - 0.012) - 0.0170)) * step(0.0, 0.05, p.z) * step(0.19, 0.20, p.y)
+    std.f32.max(hem, front) - 0.6 * line
+}
+priv fn robe(p: bloodshot.V3) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z)
+    let d = smax(trunk(p) - 0.006, 0.93 - p.y, 0.01)
+    d -= 0.0045 * std.f32.sin(turn * 13.0 + 2.0 * std.f32.sin(p.y * 16.0)) * step(1.20, 1.03, p.y)
+    d -= 0.0030 * std.f32.sin((p.y + std.f32.abs(p.x) * 1.3) * 62.0) * step(1.18, 1.30, p.y) * step(0.06, 0.13, std.f32.abs(p.x))
+    let g = gown(p)
+    let low = smax(smax(g, -(g + 0.012), 0.004), p.y - 0.965, 0.01)
+    d = smax(smin(d, low, 0.012), 0.125 - p.y, 0.006)
+    d -= 0.0045 * gown_trim(p) * step(1.44, 1.42, p.y)
+    let c = v(p.x, p.y - 1.448 - 0.12 * p.z, p.z * 1.05 + 0.018)
+    smin(d, v(v(c.x, 0.0, c.z).length() - 0.074, c.y * 0.6, 0.0).length() - 0.0125, 0.010)
+}
+priv const CUFF: f32 = 0.70
+/// A sleeve that widens from the elbow and hangs open at the wrist.
+priv fn bell_sleeve(p: bloodshot.V3) -> f32 {
+    let d = egg(p, v(0.236, 1.320, -0.004), v(0.078, 0.092, 0.080))
+    d = smin(d, rod(p, v(0.240, 1.315, 0.0), ELBOW_, 0.070, 0.066), 0.03)
+    let end = ELBOW_.lerp(FIST, CUFF)
+    let dir = FIST.sub(ELBOW_).unit()
+    let u = p.sub(end).dot(dir)
+    let bell = rod(p, ELBOW_, end.add(dir.mul(0.05)), 0.066, 0.074)
+    bell = smin(bell, rod(p, ELBOW_.add(v(0.0, -0.010, 0.0)), end.add(dir.mul(0.05)).add(v(0.006, -0.105, 0.0)), 0.056, 0.046), 0.05)
+    bell -= 0.0050 * std.f32.sin(std.f32.atan2(p.x - end.x, p.y - end.y + 0.05) * 7.0) * step(-0.16, -0.02, u)
+    d = smin(d, bell, 0.02)
+    let along = p.sub(v(0.240, 1.315, 0.0)).dot(ELBOW_.sub(v(0.240, 1.315, 0.0)).unit())
+    d -= 0.0050 * std.f32.sin(along * 80.0 + p.z * 40.0) * step(0.08, 0.18, along) * step(-0.10, -0.16, u)
+    d -= 0.0040 * step(-0.036, -0.032, u)
+    // Cut square at the wrist, and hollow behind that.
+    d = smax(d, u, 0.005)
+    smax(d, -smax(bell + 0.012, -0.085 - u, 0.010), 0.004)
+}
+/// Two bands from round the neck to the shins.
+priv fn stole_mark(p: bloodshot.V3) -> f32 {
+    let x = std.f32.abs(p.x) - 0.078 - 0.030 * step(0.95, 0.45, p.y)
+    let edge = step(0.0250, 0.0275, std.f32.abs(x))
+    let y = p.y - 0.500
+    let up = std.f32.max(std.f32.abs(x) - 0.0055 - 0.10 * std.f32.abs(y), std.f32.abs(y) - 0.040)
+    let over = std.f32.max(std.f32.abs(y - 0.008) - 0.0055 - 0.10 * std.f32.abs(x), std.f32.abs(x) - 0.019)
+    let bars = step(0.0050, 0.0035, std.f32.abs(std.f32.abs(p.y - 0.415) - 0.012))
+    std.f32.max(edge, std.f32.max(bars, step(0.0015, -0.0015, std.f32.min(up, over))))
+}
+priv fn stole(p: bloodshot.V3) -> f32 {
+    let body = trunk(p) - 0.020
+    let low = gown(p) - 0.012
+    let d = smin(smax(body, 0.955 - p.y, 0.02), smax(low, p.y - 0.965, 0.02), 0.015)
+    d = smax(d, -(d + 0.0100), 0.003) - 0.0035 * stole_mark(p) * step(0.0, 0.03, p.z)
+    let x = std.f32.abs(p.x) - 0.078 - 0.030 * step(0.95, 0.45, p.y)
+    let front = smax(smax(std.f32.abs(x) - 0.034, 0.385 - p.y, 0.004), -p.z - 0.02, 0.004)
+    // Behind, it only crosses the neck.
+    let back_ = smax(1.370 - p.y, p.z, 0.004)
+    smax(smax(d, std.f32.min(front, back_), 0.004), -(v(p.x, 0.0, p.z * 1.05 + 0.018).length() - 0.084), 0.004)
+}
+/// A thing pinned to the chest at height `y`: how far out from its middle, and off the cloth.
+priv fn sunburst(p: bloodshot.V3) -> f32 {
+    let (x, y) = (p.x, p.y - 1.205)
+    let far = v(x, y, 0.0).length()
+    let turn = std.f32.atan2(x, y)
+    let ray = 0.040 + 0.024 * (1.0 - 2.0 * std.f32.abs(bloodshot.fract01(turn * 1.9099 + 0.5) - 0.5)) * 1.0
+    let lift = trunk(p) - 0.030
+    let d = smax((far - ray) * 0.55, std.f32.abs(lift) - 0.0060, 0.003)
+    d = smin(d, smax(far - 0.030, std.f32.abs(lift) - 0.0120, 0.006), 0.003)
+    // The chain it hangs from.
+    let q = fold(p)
+    let link = std.f32.abs(q.x - 0.012 - 0.30 * std.f32.max(0.0, y - 0.050)) - 0.0045 - 0.0016 * std.f32.sin(p.y * 420.0)
+    d = std.f32.min(d, smax(smax(link * 0.8, std.f32.abs(trunk(p) - 0.027) - 0.0045, 0.002), std.f32.max(0.050 - y, y - 0.215), 0.003))
+    smax(d, -p.z, 0.004)
+}
+priv fn brooch(p: bloodshot.V3) -> f32 {
+    let (x, y) = (p.x, p.y - 1.345)
+    let far = v(x, y, 0.0).length()
+    let lift = trunk(p) - 0.040
+    let d = v(far - 0.0240, lift, 0.0).length() - 0.0068
+    d = std.f32.min(d, egg(v(x, y, lift), v(0.0, 0.0, 0.002), v(0.0185, 0.0185, 0.0125)))
+    smax(d, -p.z, 0.004)
+}
+/// Over both shoulders, as a cape lies.
+priv fn shoulders(p: bloodshot.V3) -> f32 {
+    let x = fold(p)
+    let d = smin(trunk(p), egg(x, v(0.236, 1.310, -0.004), v(0.082, 0.098, 0.084)), 0.05)
+    smin(d, egg(p, v(0.0, 1.220, -0.010), v(0.290, 0.150, 0.130)), 0.06)
+}
+priv fn mantle_hem(p: bloodshot.V3) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z * 1.6)
+    1.155 + 0.034 * std.f32.abs(std.f32.sin(turn * 4.0)) - 0.03 * step(0.0, -0.10, p.z)
+}
+priv fn star(p: bloodshot.V3) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z * 1.6)
+    let a = (bloodshot.fract01(turn * 1.2732) - 0.5) * 0.7854 * 0.25
+    let b = p.y - 1.262
+    let r = std.f32.sqrt(std.f32.abs(a)) + std.f32.sqrt(std.f32.abs(b))
+    step(0.182, 0.170, r) * step(0.215, 0.195, std.f32.abs(p.x))
+}
+priv fn mantle_mark(p: bloodshot.V3) -> f32 {
+    let edge = step(0.0220, 0.0185, p.y - mantle_hem(p))
+    let front = step(0.0220, 0.0185, std.f32.abs(p.x)) * step(0.0, 0.04, p.z)
+    std.f32.max(star(p), std.f32.max(edge, front))
+}
+priv fn mantle(p: bloodshot.V3) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z * 1.6)
+    let d = shoulders(p) - 0.022 - 0.0060 * std.f32.sin(turn * 8.0 + 1.0) * step(1.36, 1.20, p.y)
+    d = smax(d, -(d + 0.0110), 0.003) - 0.0030 * mantle_mark(p)
+    d = smax(d, mantle_hem(p) - p.y, 0.005)
+    let c = v(p.x, 0.0, p.z * 1.05 + 0.018).length()
+    d = smax(d, -(c - 0.082), 0.005)
+    // A rolled collar.
+    smin(d, v(c - 0.094, p.y - 1.442 - 0.14 * p.z, 0.0).length() - 0.0165, 0.012)
+}
+priv fn pelt_form(p: bloodshot.V3) -> f32 {
+    let turn = std.f32.atan2(p.x, p.z * 1.6)
+    let d = shoulders(p) - 0.020
+    d = smax(d, -(d + 0.020), 0.004)
+    let hem = 1.190 + 0.030 * std.f32.sin(turn * 5.0) - 0.10 * step(0.02, -0.12, p.z)
+    d = smax(d, hem - p.y, 0.014)
+    let c = v(p.x, 0.0, p.z * 1.05 + 0.018).length()
+    d = smax(d, -(c - 0.086), 0.010)
+    smin(d, v(c - 0.112, p.y - 1.425 - 0.16 * p.z, 0.0).length() - 0.030, 0.02)
+}
+/// A tall collar that stands behind the head and opens to the front. Written down 1.4 lower than
+/// it sits: `short` holds nothing beyond REACH.
+priv fn collar_(p: bloodshot.V3) -> f32 {
+    let y = p.y - 1.420
+    let c = v(p.x, 0.0, (p.z + 0.020) * 1.05)
+    let turn = std.f32.abs(std.f32.atan2(p.x, p.z + 0.020))
+    let r = 0.092 + 0.42 * std.f32.max(0.0, y) + 0.8 * y * y
+    let d = std.f32.abs(c.length() - r) * 0.85 - 0.0070
+    let top = 0.030 + 0.190 * step(0.75, 1.75, turn) - 0.030 * step(2.2, 3.1, turn)
+    let edge = y - top
+    d = smax(d, edge * 0.7, 0.004)
+    d = smin(d, v(c.length() - r, edge, 0.0).length() * 0.8 - 0.0085, 0.004)
+    d = smax(d, -y - 0.020, 0.006)
+    // Wings of it lie on the shoulders.
+    let x = fold(p)
+    let lap = shoulders(p) - 0.018
+    lap = smax(smax(lap, -(lap + 0.011), 0.003), 1.335 + 0.55 * std.f32.abs(x.x - 0.150) - p.y, 0.005)
+    lap = smax(lap, -(c.length() - 0.086), 0.005)
+    smin(d, lap, 0.010)
+}
+/// A deep hood, thrown back.
+priv fn cowl(p: bloodshot.V3) -> f32 {
+    let z = p.z + 0.030
+    let c = v(p.x, 0.0, z * 0.95).length()
+    let turn = std.f32.atan2(p.x, z)
+    let slope = p.y - 1.415 - 0.22 * std.f32.max(-0.12, -z)
+    let d = v((c - 0.128) * 0.9, slope, 0.0).length() - 0.040
+    d -= 0.0080 * std.f32.sin(slope * 105.0 + 1.5 * std.f32.sin(turn * 3.0)) * step(0.0, 0.05, c - 0.09)
+    // The bag of it hangs behind, folded on itself to a point.
+    let bag = egg(p, v(0.0, 1.330, -0.180), v(0.125, 0.130, 0.056))
+    bag = smin(bag, rod(p, v(0.0, 1.280, -0.190), v(0.0, 1.090, -0.178), 0.060, 0.012), 0.05)
+    bag -= 0.0060 * std.f32.sin((p.y + 1.1 * p.x * p.x * 10.0) * 85.0)
+    d = smin(d, bag, 0.03)
+    let lap = shoulders(p) - 0.018
+    lap = smax(smax(lap, -(lap + 0.011), 0.003), 1.255 + 0.020 * std.f32.sin(turn * 6.0) - p.y, 0.006)
+    d = smin(d, lap, 0.02)
+    smax(d, -(v(p.x, 0.0, p.z * 1.05 + 0.018).length() - 0.080), 0.008)
+}
+
 // Arms.
 priv fn sleeve(p: bloodshot.V3) -> f32 {
     let d = egg(p, v(0.236, 1.320, -0.004), v(0.076, 0.090, 0.078))
@@ -1730,6 +1904,20 @@ priv fn man_paint(f: Dragon, p: bloodshot.V3, n: bloodshot.V3) -> [f32; 2] {
             let collar = step(1.432, 1.440, p.y - 0.12 * p.z) * step(0.105, 0.095, v(p.x, 0.0, p.z).length())
             [std.f32.max(hem, collar), 0.0]
         }
+        .Robe => {
+            let collar = step(1.432, 1.440, p.y - 0.12 * p.z) * step(0.105, 0.095, v(p.x, 0.0, p.z).length())
+            [std.f32.max(collar, ui.clamp01(gown_trim(p))), 0.0]
+        }
+        .BellSleeve => [step(-0.037, -0.033, p.sub(ELBOW_.lerp(FIST, CUFF)).dot(FIST.sub(ELBOW_).unit())), 0.0]
+        .Stole => [stole_mark(p) * step(0.0, 0.03, p.z), 0.0]
+        .Mantle => [mantle_mark(p), 0.0]
+        .Collar => {
+            let y = p.y - 0.020
+            let turn = std.f32.abs(std.f32.atan2(p.x, p.z + 0.020))
+            let top = 0.030 + 0.190 * step(0.75, 1.75, turn) - 0.030 * step(2.2, 3.1, turn)
+            [step(-0.012, -0.007, y - top) * step(-0.01, 0.01, y), 0.0]
+        }
+        .Pelt => [0.55 * step(0.0, 0.9, n.y), 0.5 * step(1.24, 1.12, p.y)]
         .Tabard => {
             [step(0.35, 0.65, stitched(p)), 0.0]
         }
@@ -1794,6 +1982,15 @@ priv fn beast_hide(f: Dragon, p: bloodshot.V3) -> f32 {
         .LizardFore => lizard_fore(p)
         .LizardHind => lizard_hind(p)
         .Man => face(folk(f.part), p)
+        .Robe => robe(p)
+        .BellSleeve => bell_sleeve(p)
+        .Stole => stole(p)
+        .Sunburst => sunburst(p)
+        .Pelt => coat(.Pelt, p, 0.026, 1.35, 0.026, 0.085)
+        .Collar => collar_(p.add(v(0.0, 1.4, 0.0)))
+        .Cowl => cowl(p)
+        .Mantle => mantle(p)
+        .Brooch => brooch(p)
         .Umber => face(folk(f.part), p)
         .Dwarf => face(folk(f.part), p)
         .Elf => face(folk(f.part), p)
@@ -2366,6 +2563,15 @@ priv fn heroes(path: str) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } f
         cut(Dragon { part: .Locs, ..d }, "locs", v(-0.18, -0.34, -0.21), v(0.18, 0.20, 0.16), 0.003, 8000)?
         cut(Dragon { part: .Tusks, ..d }, "tusks", v(-0.06, -0.12, 0.09), v(0.06, -0.02, 0.16), 0.0018, 600)?
         cut(Dragon { part: .Horns, ..d }, "horns", v(-0.18, 0.03, -0.18), v(0.18, 0.26, 0.14), 0.0028, 2600)?
+        cut(Dragon { part: .Robe, ..d }, "robe", v(-0.40, 0.09, -0.36), v(0.40, 1.52, 0.36), 0.0056, 11000)?
+        cut(Dragon { part: .BellSleeve, ..d }, "bell-sleeve", v(0.10, 0.78, -0.14), v(0.52, 1.45, 0.30), 0.0044, 3600)?
+        cut(Dragon { part: .Stole, ..d }, "stole", v(-0.20, 0.35, -0.18), v(0.20, 1.50, 0.34), 0.0036, 5500)?
+        cut(Dragon { part: .Sunburst, ..d }, "sunburst", v(-0.10, 1.12, 0.02), v(0.10, 1.44, 0.20), 0.0022, 2400)?
+        cut(Dragon { part: .Brooch, ..d }, "brooch", v(-0.05, 1.29, 0.02), v(0.05, 1.40, 0.20), 0.002, 700)?
+        cut(Dragon { part: .Pelt, ..d }, "pelt", v(-0.40, 1.00, -0.26), v(0.40, 1.52, 0.26), 0.0046, 9000)?
+        cut(Dragon { part: .Collar, ..d }, "collar", v(-0.36, -0.16, -0.32), v(0.36, 0.28, 0.24), 0.0036, 5000)?
+        cut(Dragon { part: .Cowl, ..d }, "cowl", v(-0.36, 1.04, -0.28), v(0.36, 1.52, 0.22), 0.0042, 6500)?
+        cut(Dragon { part: .Mantle, ..d }, "mantle", v(-0.38, 1.08, -0.24), v(0.38, 1.50, 0.24), 0.0036, 8000)?
         cut(Dragon { part: .Tunic, ..d }, "tunic", v(-0.320, 0.570, -0.280), v(0.320, 1.520, 0.280), 0.005, 6500)?
         cut(Dragon { part: .Belt, ..d }, "belt", v(-0.260, 0.780, -0.220), v(0.260, 1.050, 0.240), 0.0036, 2600)?
         cut(Dragon { part: .Buckle, ..d }, "buckle", v(-0.120, 0.780, 0.100), v(0.220, 1.040, 0.220), 0.0024, 700)?
